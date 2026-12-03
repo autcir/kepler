@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest something yoji should do.
+description: Suggest something Kepler should do.
 labels: [enhancement]
 body:
   - type: textarea

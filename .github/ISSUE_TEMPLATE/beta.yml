@@ -1,11 +1,11 @@
-name: VDO beta bug
+name: Kepler desktop beta bug
 description: Report a reproducible problem with the desktop beta
 body:
   - type: input
     id: environment
     attributes:
-      label: VDO version, distro and installer
-      placeholder: 0.1.5-beta.1, Omarchy, AppImage
+      label: Kepler version, distro and installer
+      placeholder: 0.1.5-beta.5, Omarchy, AppImage
     validations:
       required: true
   - type: textarea

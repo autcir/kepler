@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in yoji doesn't work as it should.
+description: Something in Kepler doesn't work as it should.
 labels: [bug]
 body:
   - type: markdown
@@ -10,7 +10,7 @@ body:
     id: what
     attributes:
       label: What happened
-      description: What you did, what you expected, and what yoji did instead.
+      description: What you did, what you expected, and what Kepler did instead.
     validations:
       required: true
   - type: textarea
@@ -26,14 +26,14 @@ body:
   - type: input
     id: version
     attributes:
-      label: yoji version or commit
+      label: Kepler version or commit
       description: The release version, or the commit you built from (git rev-parse --short HEAD).
     validations:
       required: true
   - type: dropdown
     id: build
     attributes:
-      label: How you run yoji
+      label: How you run Kepler
       options:
         - A release from GitHub Releases
         - Built from source (pnpm build:mac)

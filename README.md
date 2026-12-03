@@ -1,12 +1,12 @@
 # KEPLER by AutCir
 
-**AI Engineering Command Center**
+![Kepler by AutCir — AI Engineering Command Center](docs/brand/kepler-banner.png)
 
-KEPLER brings project workflows, engineering intelligence, agent sessions, code editing and review into one Electron workspace. The Central Brain plans work in its project context. Herdr runs local CLI sessions, and EROS and other configured integrations provide their own services.
+Kepler is an open-source desktop workspace for working with engineering agents. Open a repository, launch a Herdr mission in its own worktree, and review the plan, diff, and browser evidence in the same project. Connect n8n to draft, test, and run workflows from that workspace.
 
-[GitHub releases](https://github.com/autcir/kepler/releases) · [First project walkthrough](docs/vdo-beta.md) · [Report a bug](https://github.com/autcir/kepler/issues/new/choose)
+[Quickstart](#run-kepler-desktop-from-source) · [Roadmap](docs/kepler-release-plan.md) · [Contributing](CONTRIBUTING.md) · [Report an issue](https://github.com/autcir/kepler/issues/new/choose)
 
-![KEPLER workflow editor with a connected canvas, properties inspector, and execution log](docs/kepler-workflows.png)
+![Kepler workflow editor showing the graph, node settings, and execution log](docs/kepler-workflows.png)
 
 ## Kepler roadmap
 

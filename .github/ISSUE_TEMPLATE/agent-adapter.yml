@@ -1,11 +1,11 @@
 name: Agent adapter request
-description: Ask for yoji to connect to another coding agent or agent service.
+description: Ask for Kepler to connect to another coding agent or agent service.
 labels: [agent-adapter]
 body:
   - type: markdown
     attributes:
       value: |
-        yoji connects to Capy Captains through its adapter interface; docs/agents.md describes it. Ask here for another agent.
+        Kepler connects to Capy Captains through its adapter interface; docs/agents.md describes it. Ask here for another agent.
   - type: input
     id: agent
     attributes:
@@ -57,7 +57,7 @@ body:
   - type: textarea
     id: why
     attributes:
-      label: How you'd use it in yoji
+      label: How you'd use it in Kepler
   - type: checkboxes
     id: help
     attributes:
