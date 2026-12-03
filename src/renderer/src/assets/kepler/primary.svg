@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 245 64">
+  <ellipse cx="32" cy="32" rx="26" ry="13" transform="rotate(-32 32 32)" fill="none" stroke="#f0b85a" stroke-width="2.7"/>
+  <path d="M22 51c-6-5-7-17-2-29C25 10 34 4 41 8c6 4 8 15 4 26" fill="none" stroke="#4fa3ff" stroke-width="1.5" opacity=".8"/>
+  <circle cx="31" cy="33" r="8" fill="#f0b85a"/>
+  <circle cx="31" cy="31" r="4" fill="#fff1cf" opacity=".72"/>
+  <circle cx="52" cy="15" r="5" fill="#fff1cf" stroke="#f0b85a" stroke-width="1.5"/>
+  <circle cx="12" cy="47" r="3" fill="#fff1cf"/><g transform="translate(73 15)"><path d="M0 0v18m18-18L5 9l13 9M27 0h19M27 9h15M27 18h19M27 0v18M56 18V0h13q6 0 6 5t-6 5H56M85 0v18h18M113 0h19m-19 9h15m-15 9h19M113 0v18M142 18V0h13q6 0 6 5t-6 5h-13m11 0 9 8" fill="none" stroke="#e6edf7" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g><text x="73" y="48" fill="#e6edf7" font-family="sans-serif" font-size="9" letter-spacing="3">BY AUTCIR</text>
+</svg>

@@ -1,0 +1,16 @@
+yoji
+Copyright 2026 Firecrawl
+
+This product includes software developed at Firecrawl.
+
+Third-party software and assets included in yoji are listed, with their
+licenses, in THIRD_PARTY_NOTICES.md.
+
+The yoji name, logo, blossom mark and app icons are trademarks of Firecrawl
+and are not licensed under the Apache License 2.0. See TRADEMARKS.md.
+
+Kepler
+Copyright 2026 AutCir
+
+Kepler includes modifications to VDO and the Apache-licensed yoji code.
+The upstream attributions above apply to their corresponding components.

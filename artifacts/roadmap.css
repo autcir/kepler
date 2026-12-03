@@ -1,0 +1,31 @@
+:root {
+  color-scheme: light;
+  font: 16px/1.5 system-ui, sans-serif;
+  color: #172620;
+  background: #f5f4ed;
+  --line: #c6d0c3;
+  --accent: #185940;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.wrap { width: min(100% - 2rem, 67rem); margin-inline: auto; }
+header { background: #142a21; color: #f6f7ed; padding: 2rem 0 2.4rem; }
+.brand { color: #c0e79e; font-weight: 750; letter-spacing: .16em; }
+h1 { margin: 0; font-size: clamp(2.6rem, 7vw, 5rem); line-height: 1.05; letter-spacing: -.06em; }
+header p:last-child { margin-bottom: 0; }
+main { padding-bottom: 3rem; }
+nav { display: flex; flex-wrap: wrap; gap: 1rem; border-bottom: 1px solid var(--line); padding-bottom: 1rem; }
+a { color: var(--accent); font-weight: 650; }
+article { background: #fffef9; border: 1px solid var(--line); padding: 1rem; margin-block: .8rem; }
+h2, h3 { letter-spacing: -.025em; }
+h3 { margin: 0; }
+.meta { color: #41544a; margin: .25rem 0; }
+summary { color: var(--accent); cursor: pointer; font-weight: 650; padding-block: .5rem; }
+form { display: grid; gap: .55rem; margin-block: .8rem; max-width: 39rem; }
+label { display: grid; gap: .25rem; font-weight: 620; }
+input, textarea, select, button { font: inherit; padding: .5rem .7rem; border: 1px solid #718478; border-radius: .25rem; }
+textarea { min-height: 5rem; resize: vertical; }
+button { justify-self: start; color: white; background: var(--accent); cursor: pointer; min-height: 2.65rem; }
+:focus-visible { outline: 3px solid #00699d; outline-offset: 3px; }
+.comment { border-inline-start: 3px solid var(--line); padding-inline-start: .7rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+section { scroll-margin-block: 1rem; }
