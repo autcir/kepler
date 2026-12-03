@@ -17,7 +17,7 @@ export function autostartEntry(command: string): string {
   return [
     '[Desktop Entry]',
     'Type=Application',
-    'Name=KEPLER',
+    'Name=Kepler',
     'Comment=AI Engineering Command Center',
     `Exec=${quoteExec(command)}`,
     'Terminal=false',

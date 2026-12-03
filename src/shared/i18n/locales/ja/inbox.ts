@@ -1,5 +1,5 @@
 // 日本語: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, yoji Agent, Captain, Capy, Convex, Slack, Asana. Polite form (です・ます).
+// Product names stay as they are: Kepler, Kepler Agent, Captain, Capy, Convex, Slack, Asana. Polite form (です・ます).
 // Japanese has one plural form, so plural messages carry only other. inbox.kind.* follows the author's name, so it
 // starts with its particle (が).
 import type { Area } from '..';

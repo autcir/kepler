@@ -1,5 +1,5 @@
 // 日本語: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, Convex. Polite form (です・ます).
+// Product names stay as they are: Kepler, Convex. Polite form (です・ます).
 import type { Area } from '..';
 import type en from '../en/pairing';
 

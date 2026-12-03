@@ -1,5 +1,5 @@
 // 日本語: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, yoji Agent, Captain, Capy, Convex, Slack, Asana, Google, Google Calendar, Markdown. Polite form (です・ます).
+// Product names stay as they are: Kepler, Kepler Agent, Captain, Capy, Convex, Slack, Asana, Google, Google Calendar, Markdown. Polite form (です・ます).
 // Japanese has one plural form, so plural messages carry only other.
 import type { Area } from '..';
 import type en from '../en/calendar';

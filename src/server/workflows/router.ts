@@ -603,7 +603,7 @@ export function createWorkflowRouter(store: CommandCenterStore, helpers: BrainRo
         launchRun(run, workflow, ordered, version.graph, schedule.input);
       }
     } catch {
-      console.error('KEPLER workflow scheduler could not advance its state.');
+      console.error('Kepler workflow scheduler could not advance its state.');
     } finally {
       armSchedule(5000);
     }
@@ -619,7 +619,7 @@ export function createWorkflowRouter(store: CommandCenterStore, helpers: BrainRo
       try {
         saveRun({ ...current, status: 'interrupted', finishedAt: new Date().toISOString() });
       } catch {
-        console.error('KEPLER workflow state could not be written. Reopen the workspace to recover the run.');
+        console.error('Kepler workflow state could not be written. Reopen the workspace to recover the run.');
       }
     });
   }

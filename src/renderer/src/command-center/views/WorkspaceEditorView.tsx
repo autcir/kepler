@@ -429,7 +429,7 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
           onChange={(event) => setCloneSlug(event.target.value)} /></label>
         <button type="submit" className="cc-btn" disabled={busy}>Choose destination and clone</button>
       </form>}
-      {!bridge && <p>Open KEPLER desktop to edit local files.</p>}
+      {!bridge && <p>Open Kepler desktop to edit local files.</p>}
       <p role="status">{message}</p>
       {root && <div className={explorerHost ? "vdo-editor-layout vdo-editor-layout-docked" : "vdo-editor-layout"}>
         {explorerHost ? createPortal(explorer, explorerHost) : explorer}

@@ -1,5 +1,5 @@
 // Español: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, yoji Agent, Captain, Capy, Convex, Slack, Asana, Google Calendar, GitHub, Markdown, Finder, Mac.
+// Product names stay as they are: Kepler, Kepler Agent, Captain, Capy, Convex, Slack, Asana, Google Calendar, GitHub, Markdown, Finder, Mac.
 import type { Area } from '..';
 import type en from '../en/docs';
 
@@ -83,7 +83,7 @@ export default {
   'docs.discardReload': 'Descartar y recargar',
   'docs.keepEditing': 'Seguir editando',
   'docs.recoveryOff': 'La recuperación de borradores locales no está disponible. Deja esta ventana abierta hasta que se guarden tus cambios.',
-  'docs.recoveryOffPhone': 'La recuperación de borradores no está disponible. Deja yoji abierto hasta que se guarden tus cambios.',
+  'docs.recoveryOffPhone': 'La recuperación de borradores no está disponible. Deja Kepler abierto hasta que se guarden tus cambios.',
   'docs.deletedElsewhere': 'Este documento se eliminó en otra ventana. Tu borrador abierto sigue aquí.',
   'docs.deletedElsewherePhone': 'Este documento se eliminó en otro lugar. Tu borrador abierto sigue aquí.',
   'docs.saveCopy': 'Guardar una copia',
@@ -155,7 +155,7 @@ export default {
   'docs.link.clearHint': 'Vacía el campo para quitar el enlace.',
 
   'docs.camera.off': 'El acceso a la cámara está desactivado',
-  'docs.camera.allow': 'Permite que yoji use la cámara en Ajustes para hacer fotos para documentos y descripciones de tareas.',
+  'docs.camera.allow': 'Permite que Kepler use la cámara en Ajustes para hacer fotos para documentos y descripciones de tareas.',
   'docs.camera.notNow': 'Ahora no',
   'docs.camera.openSettings': 'Abrir Ajustes',
 

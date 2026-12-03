@@ -1,9 +1,9 @@
 // Deutsch: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, yoji Agent, Captain, Capy, Convex, Slack, Asana. Du, as macOS and iOS use.
+// Product names stay as they are: Kepler, Kepler Agent, Captain, Capy, Convex, Slack, Asana. Du, as macOS and iOS use.
 export default {
   'chats.new': 'Neuer Chat',
   'chats.newWithAgent': 'Neuer Chat mit einem Agenten',
-  'chats.intro': 'Ein einfacher Chat mit einem Modell für kurze Fragen. Er sieht deine Aufgaben, deinen Kalender und deinen Posteingang nicht. Frag dafür yoji Agent.',
+  'chats.intro': 'Ein einfacher Chat mit einem Modell für kurze Fragen. Er sieht deine Aufgaben, deinen Kalender und deinen Posteingang nicht. Frag dafür Kepler Agent.',
   'chats.reply': 'Antworten…',
   'chats.ask': 'Frag etwas',
   'chats.message': 'Nachricht',
@@ -19,5 +19,5 @@ export default {
   'chats.web.noKeyPhone': 'Chats können noch nicht im Web suchen. Füge auf dem Mac in Einstellungen › Chats einen Firecrawl-Schlüssel hinzu, um es einzuschalten.',
   'chats.web.off': 'Die Websuche ist für Chats aus. Schalte sie in Einstellungen › Chats ein.',
   'chats.web.on': 'Dieser Chat sucht im Web, wenn eine Frage etwas Aktuelles braucht, und verlinkt die genutzten Seiten.',
-  'chats.web.unavailable': 'Chats können noch nicht im Web suchen: Dein Workspace stellt die Websuche bereit, antwortet aber noch nicht. yoji versucht es innerhalb einer Stunde erneut.',
+  'chats.web.unavailable': 'Chats können noch nicht im Web suchen: Dein Workspace stellt die Websuche bereit, antwortet aber noch nicht. Kepler versucht es innerhalb einer Stunde erneut.',
 };

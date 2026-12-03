@@ -1,7 +1,7 @@
 // Tasks and projects on the Mac and phone: the list and board, groups and filters, the task page, subtasks, Quick add,
 // Display options, the task and project menus, sessions and the toasts their actions show. Keys say where a string
 // shows; the same words on both apps share a key. Status and priority names here are what people see; SNAME and
-// PRIOS in src/shared/types.ts stay English for yoji Agent and imports.
+// PRIOS in src/shared/types.ts stay English for Kepler Agent and imports.
 export default {
   'tasks.title': 'Tasks',
   'tasks.status.backlog': 'Backlog',

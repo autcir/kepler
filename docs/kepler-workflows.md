@@ -1,4 +1,4 @@
-# KEPLER workflow workspace
+# Kepler workflow workspace
 
 ## Implementation map
 
@@ -20,7 +20,7 @@ Brain collaboration creates a project-scoped session and sends the workflow topo
 
 ## Compatibility
 
-KEPLER has its own Electron application ID, desktop launcher, application profile, Linux autostart entry, and `kepler://` deep-link registration. VDO retains its existing profile and launcher. KEPLER uses the same workspace state format and ships the upstream license and attribution. The KEPLER updater selects KEPLER AppImages.
+Kepler has its own Electron application ID, desktop launcher, application profile, Linux autostart entry, and `kepler://` deep-link registration. VDO retains its existing profile and launcher. Kepler uses the same workspace state format and ships the upstream license and attribution. The Kepler updater selects Kepler AppImages.
 
 ## Scheduled and inbound runs
 

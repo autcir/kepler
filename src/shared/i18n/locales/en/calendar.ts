@@ -14,9 +14,9 @@ export default {
   'calendar.weekNumber': 'W{n}',
   'calendar.connectGoogle': 'Connect Google Calendar',
   'calendar.hide': 'Hide',
-  'calendar.offline.day': 'Can’t reach your yoji server. Your day shows as soon as it’s back.',
-  'calendar.offline.week': 'Can’t reach your yoji server. Your week shows as soon as it’s back.',
-  'calendar.offline.month': 'Can’t reach your yoji server. Your month shows as soon as it’s back.',
+  'calendar.offline.day': 'Can’t reach your Kepler server. Your day shows as soon as it’s back.',
+  'calendar.offline.week': 'Can’t reach your Kepler server. Your week shows as soon as it’s back.',
+  'calendar.offline.month': 'Can’t reach your Kepler server. Your month shows as soon as it’s back.',
   'calendar.new': 'New',
   'calendar.newTask': 'New task',
   'calendar.newEvent': 'New event',
@@ -53,7 +53,7 @@ export default {
   'calendar.event.delete': 'Delete event',
   'calendar.event.editTime': 'Edit event time',
   'calendar.event.viewOnly': 'Event · view only',
-  'calendar.event.readOnly': 'yoji can’t edit events on {calendar}.',
+  'calendar.event.readOnly': 'Kepler can’t edit events on {calendar}.',
   'calendar.event.gone': 'This event is no longer on your calendar.',
 
   'calendar.card.going': 'Going',
@@ -76,7 +76,7 @@ export default {
   'calendar.card.copyFailed': 'Couldn’t copy',
   'calendar.card.allDayDays': { one: 'All day · {count} day', other: 'All day · {count} days' },
   'calendar.card.zone': '{range} in {place}',
-  'calendar.card.yojiSession': 'yoji session',
+  'calendar.card.yojiSession': 'Kepler session',
   'calendar.card.alsoOnGoogle': 'Also on Google Calendar',
 
   'calendar.choice.type': 'Type',
@@ -84,7 +84,7 @@ export default {
   'calendar.choice.event': 'Event',
   'calendar.choice.calendar': 'Calendar',
   'calendar.choice.sessionGoogle': 'Session · also on Google Calendar',
-  'calendar.choice.sessionYoji': 'Session · only in yoji',
+  'calendar.choice.sessionYoji': 'Session · only in Kepler',
   'calendar.choice.eventPick': 'Event · pick a calendar',
   'calendar.choice.alsoShow': 'Also show on Google Calendar',
   'calendar.choice.onlyYojiNote': 'Only in yoji. To show sessions on Google Calendar, pick a calendar in Settings → Integrations.',
@@ -93,7 +93,7 @@ export default {
   'calendar.new.addsTo': 'Adds the event to {calendar} in Google Calendar.',
   'calendar.new.addsToAccount': 'Adds the event to {calendar} ({account}) in Google Calendar.',
   'calendar.new.plansTask': 'Plans this task for the time above, like dragging it onto the calendar.',
-  'calendar.new.sessionNote': 'A yoji session: name it, tag tasks in, or both.',
+  'calendar.new.sessionNote': 'A Kepler session: name it, tag tasks in, or both.',
 
 
 

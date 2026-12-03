@@ -61,7 +61,7 @@ export async function probeMcpServer(
   const modernTools = modern.ok ? toolNames(responseFor(modern, 3)) : undefined;
   if (modernTools) return { ok: true, latencyMs: Date.now() - started, tools: modernTools };
 
-  const init = await post('initialize', { protocolVersion: version, capabilities: {}, clientInfo: { name: 'KEPLER', version: '0.1' } }, 1);
+  const init = await post('initialize', { protocolVersion: version, capabilities: {}, clientInfo: { name: 'Kepler', version: '0.1' } }, 1);
   const initReply = responseFor(init, 1);
   const negotiated = initReply?.result?.protocolVersion;
   if (!init.ok || !negotiated || !['2025-11-25', '2025-06-18', '2025-03-26'].includes(negotiated)) return failed('initialize', init, initReply);

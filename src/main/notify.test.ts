@@ -67,7 +67,7 @@ describe('a new sign-in on another device', () => {
     notifySignIns([fresh], open);
     notifySignIns([fresh], open);
     expect(shown).toHaveLength(1);
-    expect(shown[0]!.opts).toMatchObject({ title: 'New sign-in to yoji' });
+    expect(shown[0]!.opts).toMatchObject({ title: 'New sign-in to Kepler' });
     expect((shown[0]!.opts as { body?: string }).body).toMatch(/^Ada’s iPad \(iOS\) signed in (at|on) .*\. Not you\? Review it in Settings › Devices\.$/);
     shown[0]!.handlers.click!();
     expect(open).toHaveBeenCalledWith(fresh);

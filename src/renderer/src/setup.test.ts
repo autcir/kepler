@@ -30,7 +30,7 @@ const cfg = (patch: Partial<ConfigState>): ConfigState => ({
 
 describe('setup screen copy', () => {
   it('shows first run and Convex errors as before', () => {
-    expect(setupCopy(null).intro).toMatch(/Connect yoji/);
+    expect(setupCopy(null).intro).toMatch(/Connect Kepler/);
     expect(setupCopy(cfg({}), 'Network down').error).toBe('Network down');
   });
 

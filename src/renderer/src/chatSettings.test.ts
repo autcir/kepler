@@ -6,7 +6,7 @@ import type { WebSearchStatus } from '../../shared/agentClient';
 
 // Settings › Chats replaced Settings › Models, in plain words: the default chat model, the providers you added, and a
 // way to add one. Nothing else: no background model, no server addresses. An old link to Models opens Chats.
-// Settings › yoji Agent keeps the instructions and skills and links to Chats for the model.
+// Settings › Kepler Agent keeps the instructions and skills and links to Chats for the model.
 
 vi.hoisted(() => {
   const saved = new Map<string, string>();
@@ -81,7 +81,7 @@ describe('Settings › Chats', () => {
     const main = html.slice(html.indexOf('<h1>Chats</h1>'));
     expect([...main.matchAll(/<b>([^<]*)<\/b>|<h2 class="st-h2">([^<]*)<\/h2>/g)].map((m) => m[1] ?? `## ${m[2]}`)).toEqual(['Default chat model', '## Providers', 'Anthropic', 'OpenAI', 'OpenAI-compatible', '## Add a provider', 'Provider', 'API key', 'Web search', 'Firecrawl']);
     expect(html).toContain('aria-label="Model, Default chat model: claude-sonnet-9"');
-    expect(html).toContain('New chats and yoji Agent use this model.');
+    expect(html).toContain('New chats and Kepler Agent use this model.');
     expect(html).toMatch(/role="radio"[^>]*>Other</);
     expect(html).toContain('>Add</button>');
     expect(main).not.toMatch(/Advanced|Background|ollama\.local|11434|In use|Change model|Check key|through your|stored encrypted|[\u2013\u2014]/);
@@ -94,7 +94,7 @@ describe('Settings › Chats', () => {
     state.agent = { pick: { provider: 'o1', kind: 'openai', name: 'OpenAI', model: 'gpt-4.1' }, missing: false };
     expect(page('chats')).toContain('aria-label="Model, Default chat model: gpt-4.1"');
     state.agent = { pick: { provider: 'o9', kind: 'openai', name: 'OpenAI', model: 'gpt-5.2' }, missing: true };
-    expect(page('chats')).toContain('gpt-5.2’s OpenAI key was removed, so yoji Agent uses claude-sonnet-9 for now.');
+    expect(page('chats')).toContain('gpt-5.2’s OpenAI key was removed, so Kepler Agent uses claude-sonnet-9 for now.');
   });
 
   it('reads Connect a model with nothing connected, and lists no providers', () => {
@@ -115,7 +115,7 @@ describe('Settings › Chats', () => {
     expect(main).not.toMatch(/<b>Brain<\/b>|Sign in/);
   });
 
-  it('leaves yoji Agent’s page to the instructions and skills, with a link to Chats for the model', () => {
+  it('leaves Kepler Agent’s page to the instructions and skills, with a link to Chats for the model', () => {
     state.status = status;
     state.agent = { pick: null, missing: false };
     const html = page('agent');

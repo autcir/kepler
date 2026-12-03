@@ -131,7 +131,7 @@ describe('release workflow', () => {
   it('ships the Windows preview with no updater and checks both previews for the release fuses', () => {
     const win = steps('windows')[at('windows', /name: Verify/)];
     expect(win).toMatch(/test ! -e "\$res\/app-update\.yml"/);
-    expect(win).toMatch(/node scripts\/fuses\.mjs dist\/win-unpacked\/KEPLER\.exe --asar-integrity/);
+    expect(win).toMatch(/node scripts\/fuses\.mjs dist\/win-unpacked\/Kepler\.exe --asar-integrity/);
     const linux = steps('linux')[at('linux', /name: Verify/)];
     expect(linux).toMatch(/node scripts\/fuses\.mjs dist\/linux-unpacked\/kepler$/m);
     for (const job of ['windows', 'linux']) expect(jobs[job]).toMatch(/--publish never/);

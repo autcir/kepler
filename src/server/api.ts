@@ -104,12 +104,12 @@ export function createApiRouter(
   const router = express.Router();
   if (options.allowHostWorkspace === false) {
     router.use(['/autonomous/herdr', '/repositories/attach-local'], (_req, res) => {
-      res.status(403).json({ error: 'Host workspace controls are available on the local KEPLER server.' });
+      res.status(403).json({ error: 'Host workspace controls are available on the local Kepler server.' });
     });
     router.post('/repositories/:id/index', (req, res, next) => {
       const repository = store.getState().repositories.find((repo) => repo.id === req.params.id);
       if (repository?.localPath) {
-        res.status(403).json({ error: 'Local repositories can only be indexed from local KEPLER.' });
+        res.status(403).json({ error: 'Local repositories can only be indexed from local Kepler.' });
         return;
       }
       next();

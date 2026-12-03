@@ -17,7 +17,7 @@ const options: AgentModelOption[] = [
   { provider: 'r1', kind: 'openaiCompatible', name: 'OpenAI-compatible', baseUrl: 'https://openrouter.ai/api/v1', active: false, models: ['anthropic/claude-sonnet-9', 'llama3.3'] },
 ];
 
-describe('yoji Agent model picker list', () => {
+describe('Kepler Agent model picker list', () => {
   it('offers the models each connected key lists, grouped by company, newest first, and maps each back to its key', () => {
     const built = agentModelList(status, options, { pick: null, missing: false })!;
     expect(built.list.items.map((m) => [m.id, m.billing])).toEqual([
@@ -58,9 +58,9 @@ describe('yoji Agent model picker list', () => {
     const gone = { pick: { provider: 'x9', kind: 'openai', name: 'OpenAI', model: 'gpt-5.2' }, missing: true };
     const built = agentModelList(status, options, gone)!;
     expect(built.value).toBeNull();
-    expect(agentModelNote(status, gone)).toBe('gpt-5.2’s OpenAI key was removed, so yoji Agent uses claude-sonnet-9 for now.');
-    expect(agentModelNote(status, { pick: { provider: 'r9', kind: 'openaiCompatible', name: 'OpenAI-compatible', model: 'llama3.3' }, missing: true })).toBe('llama3.3’s server was removed, so yoji Agent uses claude-sonnet-9 for now.');
-    expect(agentModelNote(status, { pick: { provider: 'brain', kind: 'house', name: 'Brain', model: 'house' }, missing: true })).toBe('Brain needs your agent sign-in again, so yoji Agent uses claude-sonnet-9 for now.');
+    expect(agentModelNote(status, gone)).toBe('gpt-5.2’s OpenAI key was removed, so Kepler Agent uses claude-sonnet-9 for now.');
+    expect(agentModelNote(status, { pick: { provider: 'r9', kind: 'openaiCompatible', name: 'OpenAI-compatible', model: 'llama3.3' }, missing: true })).toBe('llama3.3’s server was removed, so Kepler Agent uses claude-sonnet-9 for now.');
+    expect(agentModelNote(status, { pick: { provider: 'brain', kind: 'house', name: 'Brain', model: 'house' }, missing: true })).toBe('Brain needs your agent sign-in again, so Kepler Agent uses claude-sonnet-9 for now.');
     expect(agentModelNote(status, { pick: null, missing: false })).toBeNull();
     expect(agentModelList({ active: null, providers: [], house: null }, [], { pick: null, missing: false })).toBeNull();
   });

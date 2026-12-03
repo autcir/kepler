@@ -2,7 +2,7 @@
 export default {
   'chats.new': 'New chat',
   'chats.newWithAgent': 'New chat with an agent',
-  'chats.intro': 'A plain chat with a model, for quick questions. It can’t see your tasks, calendar or Inbox. Ask yoji Agent for those.',
+  'chats.intro': 'A plain chat with a model, for quick questions. It can’t see your tasks, calendar or Inbox. Ask Kepler Agent for those.',
   'chats.reply': 'Reply…',
   'chats.ask': 'Ask anything',
   'chats.message': 'Message',
@@ -18,5 +18,5 @@ export default {
   'chats.web.noKeyPhone': 'Chats can’t search the web yet. Add a Firecrawl key in Settings › Chats on the Mac to turn it on.',
   'chats.web.off': 'Web search is off for Chats. Turn it on in Settings › Chats.',
   'chats.web.on': 'This chat searches the web when a question needs something recent, and links the pages it used.',
-  'chats.web.unavailable': 'Chats can’t search the web yet: your workspace provides web search but doesn’t answer yet. yoji tries again within the hour.',
+  'chats.web.unavailable': 'Chats can’t search the web yet: your workspace provides web search but doesn’t answer yet. Kepler tries again within the hour.',
 };

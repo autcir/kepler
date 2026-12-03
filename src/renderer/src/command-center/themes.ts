@@ -25,7 +25,7 @@ export interface ThemePalettePreview {
 export interface AutCirThemeDefinition {
   id: AutCirThemeId;
   name: string;
-  family: 'KEPLER' | 'Antigravity' | 'Design.md' | 'Omarchy';
+  family: 'Kepler' | 'Antigravity' | 'Design.md' | 'Omarchy';
   mode: 'dark' | 'light';
   tagline: string;
   inspiration: string;
@@ -39,11 +39,11 @@ export const THEME_STORAGE_KEY = 'autcir_theme_id';
 export const AUTCIR_THEMES: AutCirThemeDefinition[] = [
   {
     id: 'vdo-studio',
-    name: 'KEPLER',
-    family: 'KEPLER',
+    name: 'Kepler',
+    family: 'Kepler',
     mode: 'dark',
     tagline: 'Deep-space navy with gold controls',
-    inspiration: 'KEPLER by AutCir',
+    inspiration: 'Kepler',
     palette: {
       bg: '#0a0f19',
       surface: '#111927',

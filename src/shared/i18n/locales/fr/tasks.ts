@@ -1,5 +1,5 @@
 // Français: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, yoji Agent, Captain, Capy, Convex, Slack, Asana. Vous, as macOS and iOS use.
+// Product names stay as they are: Kepler, Kepler Agent, Captain, Capy, Convex, Slack, Asana. Vous, as macOS and iOS use.
 // French counts 0 and 1 as singular, so {count} = 0 picks one. Typing examples for the date parser (fri, oct 20, 45m) stay English: it reads English.
 import type { Area } from '..';
 import type en from '../en/tasks';

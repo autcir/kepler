@@ -197,7 +197,7 @@ function defaultIntegrations(): StoredIntegration[] {
       id: 'slack',
       name: 'Slack Operations Alerts',
       tier: 'P2',
-      description: 'Slack alert delivery is not available in the KEPLER desktop workspace.',
+      description: 'Slack alert delivery is not available in the Kepler desktop workspace.',
       status: 'not_implemented',
       capabilities: ['incident_alerts', 'approval_notifications'],
     },
@@ -471,14 +471,14 @@ export class CommandCenterStore {
       lock = openSync(lockPath, 'wx', 0o600);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-        throw new WorkspaceWriteConflict('The workspace state is locked. Close other KEPLER processes and verify the lock before retrying.', { cause: error });
+        throw new WorkspaceWriteConflict('The workspace state is locked. Close other Kepler processes and verify the lock before retrying.', { cause: error });
       }
       throw error;
     }
     const tmp = `${this.filePath}.${randomUUID()}.tmp`;
     try {
       if (this.readSnapshot() !== this.diskSnapshot) {
-        throw new WorkspaceWriteConflict('The workspace changed on disk. Reopen KEPLER before saving again.');
+        throw new WorkspaceWriteConflict('The workspace changed on disk. Reopen Kepler before saving again.');
       }
       const snapshot = JSON.stringify(next, null, 2);
       writeFileSync(tmp, snapshot, { mode: 0o600, flag: 'wx' });

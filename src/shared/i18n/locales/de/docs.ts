@@ -1,5 +1,5 @@
 // Deutsch: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, yoji Agent, Captain, Capy, Convex, Slack, Asana, Google, Google Calendar, GitHub, Markdown, Finder, Mac. Addresses the reader as du.
+// Product names stay as they are: Kepler, Kepler Agent, Captain, Capy, Convex, Slack, Asana, Google, Google Calendar, GitHub, Markdown, Finder, Mac. Addresses the reader as du.
 import type { Area } from '..';
 import type en from '../en/docs';
 
@@ -83,7 +83,7 @@ export default {
   'docs.discardReload': 'Verwerfen und neu laden',
   'docs.keepEditing': 'Weiter bearbeiten',
   'docs.recoveryOff': 'Die lokale Wiederherstellung von Entwürfen ist nicht verfügbar. Lass dieses Fenster offen, bis deine Änderungen gesichert sind.',
-  'docs.recoveryOffPhone': 'Die Wiederherstellung von Entwürfen ist nicht verfügbar. Lass yoji offen, bis deine Änderungen gesichert sind.',
+  'docs.recoveryOffPhone': 'Die Wiederherstellung von Entwürfen ist nicht verfügbar. Lass Kepler offen, bis deine Änderungen gesichert sind.',
   'docs.deletedElsewhere': 'Dieses Dokument wurde in einem anderen Fenster gelöscht. Dein offener Entwurf ist noch da.',
   'docs.deletedElsewherePhone': 'Dieses Dokument wurde anderswo gelöscht. Dein offener Entwurf ist noch da.',
   'docs.saveCopy': 'Kopie sichern',
@@ -155,7 +155,7 @@ export default {
   'docs.link.clearHint': 'Leere das Feld, um den Link zu entfernen.',
 
   'docs.camera.off': 'Kamerazugriff ist aus',
-  'docs.camera.allow': 'Erlaube yoji in den Einstellungen den Kamerazugriff, um Fotos für Dokumente und Aufgabenbeschreibungen aufzunehmen.',
+  'docs.camera.allow': 'Erlaube Kepler in den Einstellungen den Kamerazugriff, um Fotos für Dokumente und Aufgabenbeschreibungen aufzunehmen.',
   'docs.camera.notNow': 'Nicht jetzt',
   'docs.camera.openSettings': 'Einstellungen öffnen',
 

@@ -11,7 +11,7 @@ import { ipcHandle } from './guard';
 const execute = promisify(execFile);
 
 function launcherAppImage() {
-  return join(homedir(), '.local', 'share', 'kepler', 'KEPLER.AppImage');
+  return join(homedir(), '.local', 'share', 'kepler', 'Kepler.AppImage');
 }
 
 export function canReplaceLauncherAppImage() {
@@ -23,10 +23,10 @@ export function registerVerifiedAppImageUpdate(isMain: (window: BrowserWindow | 
   let updating = false;
   let restartRequired = false;
   ipcHandle('workspace-update:install', async ({ sender }, input: unknown) => {
-    if (!isMain(BrowserWindow.fromWebContents(sender))) throw new Error('Open the KEPLER main window to update.');
-    if (restartRequired) throw new Error('Restart KEPLER to use the update already installed.');
+    if (!isMain(BrowserWindow.fromWebContents(sender))) throw new Error('Open the Kepler main window to update.');
+    if (restartRequired) throw new Error('Restart Kepler to use the update already installed.');
     if (updating) throw new Error('An update is already running.');
-    if (typeof input !== 'string' || input.length > 40) throw new Error('Invalid KEPLER version.');
+    if (typeof input !== 'string' || input.length > 40) throw new Error('Invalid Kepler version.');
     const current = releaseVersion(app.getVersion());
     const next = releaseVersion(input);
     if (!current || !next || compareReleaseVersions(next, current) <= 0 ||
@@ -34,7 +34,7 @@ export function registerVerifiedAppImageUpdate(isMain: (window: BrowserWindow | 
 
     const target = launcherAppImage();
     if (!canReplaceLauncherAppImage()) {
-      throw new Error('Automatic replacement is available for the per-user KEPLER AppImage. Update Arch packages through pacman.');
+      throw new Error('Automatic replacement is available for the per-user Kepler AppImage. Update Arch packages through pacman.');
     }
 
     updating = true;
@@ -52,18 +52,18 @@ export function registerVerifiedAppImageUpdate(isMain: (window: BrowserWindow | 
       try {
         await gh(['verify', tag]);
       } catch {
-        throw new Error('GitHub CLI could not verify an immutable KEPLER release. The installed AppImage was left intact.');
+        throw new Error('GitHub CLI could not verify an immutable Kepler release. The installed AppImage was left intact.');
       }
       staging = await mkdtemp(join(dirname(target), '.update-'));
       const names = workspaceAppImageNames(input);
       const { stdout } = await gh(['view', tag, '--json', 'assets']);
       const release = JSON.parse(stdout) as { assets: { name: string }[] };
       const name = names.find((expected) => release.assets.some((asset) => asset.name === expected));
-      if (!name) throw new Error('The verified release has no compatible KEPLER AppImage.');
+      if (!name) throw new Error('The verified release has no compatible Kepler AppImage.');
       const candidate = join(staging, name);
       await gh(['download', tag, '--pattern', name, '--dir', staging], 180000);
       const downloaded = await lstat(candidate);
-      if (!downloaded.isFile() || downloaded.size > 400 * 1024 * 1024) throw new Error('Invalid KEPLER AppImage asset.');
+      if (!downloaded.isFile() || downloaded.size > 400 * 1024 * 1024) throw new Error('Invalid Kepler AppImage asset.');
       await gh(['verify-asset', tag, candidate]);
       try {
         await execute('gh', [
@@ -72,14 +72,14 @@ export function registerVerifiedAppImageUpdate(isMain: (window: BrowserWindow | 
           '--source-ref', `refs/tags/${tag}`, '--deny-self-hosted-runners',
         ], { env, timeout: 30000, maxBuffer: 128 * 1024 });
       } catch {
-        throw new Error('Could not verify KEPLER build provenance. The installed AppImage was left intact.');
+        throw new Error('Could not verify Kepler build provenance. The installed AppImage was left intact.');
       }
       const latest = await lstat(target);
       if (latest.ino !== previous.ino || latest.mtimeMs !== previous.mtimeMs) {
         throw new Error('The installed AppImage changed while verifying the update.');
       }
       await chmod(candidate, 0o755);
-      const backup = join(dirname(target), `KEPLER.previous-${app.getVersion()}-${Date.now()}.AppImage`);
+      const backup = join(dirname(target), `Kepler.previous-${app.getVersion()}-${Date.now()}.AppImage`);
       await copyFile(target, backup, constants.COPYFILE_EXCL);
       await rename(candidate, target);
       restartRequired = true;

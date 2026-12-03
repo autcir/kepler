@@ -103,7 +103,7 @@ describe('the account switcher', () => {
   });
 
   it('says where signing out leaves you', () => {
-    expect(signOutCopy(accounts, work.id)).toMatch(/yoji switches to Personal\.$/);
+    expect(signOutCopy(accounts, work.id)).toMatch(/Kepler switches to Personal\.$/);
     expect(signOutCopy(accounts, home.id)).toMatch(/open tabs and drafts\.$/);
     expect(signOutCopy({ active: work.id, list: [work] }, work.id)).toMatch(/goes back to the sign-in screen\.$/);
   });

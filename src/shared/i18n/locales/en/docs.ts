@@ -81,7 +81,7 @@ export default {
   'docs.discardReload': 'Discard and reload',
   'docs.keepEditing': 'Keep editing',
   'docs.recoveryOff': 'Local draft recovery is unavailable. Keep this window open until your changes are saved.',
-  'docs.recoveryOffPhone': 'Draft recovery is unavailable. Keep yoji open until your changes are saved.',
+  'docs.recoveryOffPhone': 'Draft recovery is unavailable. Keep Kepler open until your changes are saved.',
   'docs.deletedElsewhere': 'This document was deleted in another window. Your open draft is still here.',
   'docs.deletedElsewherePhone': 'This document was deleted elsewhere. Your open draft is still here.',
   'docs.saveCopy': 'Save a copy',
@@ -153,7 +153,7 @@ export default {
   'docs.link.clearHint': 'Clear it to remove the link.',
 
   'docs.camera.off': 'Camera access is off',
-  'docs.camera.allow': 'Allow yoji to use the camera in Settings to take photos for documents and task descriptions.',
+  'docs.camera.allow': 'Allow Kepler to use the camera in Settings to take photos for documents and task descriptions.',
   'docs.camera.notNow': 'Not now',
   'docs.camera.openSettings': 'Open Settings',
 

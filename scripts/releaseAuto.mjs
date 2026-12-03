@@ -41,8 +41,8 @@ export const MAC_DIGESTS = join('dist', 'mac-digests.txt');
  * always serves the newest release. copies maps release aliases to the artifacts they duplicate.
  */
 export const releaseFiles = (version) => {
-  const mac = [`KEPLER-${version}-arm64.dmg`, `KEPLER-${version}-arm64-mac.zip`, `KEPLER-${version}-arm64-mac.zip.blockmap`, 'latest-mac.yml'];
-  const previews = [`KEPLER-${version}-win-x64-setup.exe`, `KEPLER-${version}-linux-x86_64.AppImage`, `kepler_${version}_amd64.deb`, `kepler-${version}.x86_64.rpm`];
+  const mac = [`Kepler-${version}-arm64.dmg`, `Kepler-${version}-arm64-mac.zip`, `Kepler-${version}-arm64-mac.zip.blockmap`, 'latest-mac.yml'];
+  const previews = [`Kepler-${version}-win-x64-setup.exe`, `Kepler-${version}-linux-x86_64.AppImage`, `kepler_${version}_amd64.deb`, `kepler-${version}.x86_64.rpm`];
   return {
     mac,
     previews,

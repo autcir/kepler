@@ -25,8 +25,8 @@ describe('catalogs', () => {
     }
   });
 
-  it('keep yoji and its product names as they are', () => {
-    for (const l of LANGUAGES) for (const k of ['settings.profile.footPhone', 'settings.language.foot'] as Key[]) expect(JSON.stringify(catalogs[l][k])).toMatch(/yoji/);
+  it('keep Kepler and its product names as they are', () => {
+    for (const l of LANGUAGES) for (const k of ['settings.profile.footPhone', 'settings.language.foot'] as Key[]) expect(JSON.stringify(catalogs[l][k])).toMatch(/Kepler/);
   });
 });
 

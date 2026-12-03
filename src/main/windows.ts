@@ -213,7 +213,7 @@ export function mainWindow(): BrowserWindow {
     minWidth: MAIN_MIN.width,
     minHeight: MAIN_MIN.height,
     show: false,
-    title: 'KEPLER by AutCir',
+    title: 'Kepler',
     ...frame(),
     backgroundColor: windowBg(),
     webPreferences: web(),

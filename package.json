@@ -1,10 +1,10 @@
 {
   "name": "kepler",
-  "productName": "KEPLER",
+  "productName": "Kepler",
   "version": "0.1.5-beta.5",
   "private": true,
   "packageManager": "pnpm@11.29.0",
-  "description": "KEPLER by AutCir, the AI Engineering Command Center.",
+  "description": "Kepler, the AI Engineering Command Center.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/autcir/kepler",
   "repository": {

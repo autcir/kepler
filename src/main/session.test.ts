@@ -45,7 +45,7 @@ const server = {
   /** What claim:request answers, one read each; the last one stays. */
   answers: ['waiting'] as RequestState[],
   n: 0,
-  /** What pairing:start does: hand out a code, refuse with a reason, or (an older yoji) refuse the refresh token argument. */
+  /** What pairing:start does: hand out a code, refuse with a reason, or (an older Kepler) refuse the refresh token argument. */
   pairing: 'code' as 'code' | 'refused' | 'older',
 };
 
@@ -324,7 +324,7 @@ describe('pairing a new device from this Mac', () => {
     ]);
   });
 
-  it('says why when the deployment refuses, and asks an older yoji again without the refresh token', async () => {
+  it('says why when the deployment refuses, and asks an older Kepler again without the refresh token', async () => {
     signedInBefore();
     const app = await relaunch();
     server.pairing = 'refused';
@@ -493,7 +493,7 @@ describe('first run and the getting-started checklist', () => {
     expect(app.firstRun()).toBe(true);
   });
 
-  it('tells apart an unreachable server, a Convex deployment without yoji and an older yoji', async () => {
+  it('tells apart an unreachable server, a Convex deployment without yoji and an older Kepler', async () => {
     const { checkServer } = (await relaunch()).session;
     expect(await checkServer('yourdeployment')).toMatchObject({ ok: false, error: expect.stringMatching(/full URL/) });
     expect(await checkServer(' Happy-Otter-123 ')).toEqual({ ok: true, url: 'https://happy-otter-123.convex.cloud', hasOwner: true, claimNeedsCode: false });
@@ -502,9 +502,9 @@ describe('first run and the getting-started checklist', () => {
     server.yoji = 'offline';
     expect(await checkServer(URL_)).toEqual({ ok: false, error: 'Couldn’t reach example.convex.cloud. Check the URL and your connection, then try again.' });
     server.yoji = 'none';
-    expect(await checkServer(URL_)).toEqual({ ok: false, error: 'That’s a Convex deployment, but yoji isn’t on it yet.', noYoji: true });
+    expect(await checkServer(URL_)).toEqual({ ok: false, error: 'That’s a Convex deployment, but Kepler isn’t on it yet.', noYoji: true });
     server.yoji = 'older';
-    expect(await checkServer(URL_)).toMatchObject({ ok: false, error: expect.stringMatching(/older yoji/) });
+    expect(await checkServer(URL_)).toMatchObject({ ok: false, error: expect.stringMatching(/older Kepler/) });
     server.yoji = 'current';
     expect(await checkServer(URL_)).toEqual({ ok: true, url: URL_, hasOwner: true, claimNeedsCode: false });
     expect(server.calls.every((c) => c.auth === null)).toBe(true);

@@ -13,7 +13,7 @@ describe('launch at login on Linux', () => {
   it('writes an XDG autostart entry, quoting a path with spaces', () => {
     expect(autostartEntry('/opt/yoji/yoji')).toContain('\nExec=/opt/yoji/yoji\n');
     expect(autostartEntry('/home/ana/My Apps/yoji 100%.AppImage')).toContain('\nExec="/home/ana/My Apps/yoji 100%%.AppImage"\n');
-    expect(autostartEntry('/opt/yoji/yoji')).toMatch(/^\[Desktop Entry\]\nType=Application\nName=KEPLER\n/);
+    expect(autostartEntry('/opt/yoji/yoji')).toMatch(/^\[Desktop Entry\]\nType=Application\nName=Kepler\n/);
   });
 
   it('turns on and off by adding and removing ~/.config/autostart/kepler.desktop', () => {

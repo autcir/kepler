@@ -1,6 +1,6 @@
-// yoji Agent's way in on Mac: a row under each Agents chat's composer, at its bottom-right edge. The small blossom-and-
+// Kepler Agent's way in on Mac: a row under each Agents chat's composer, at its bottom-right edge. The small blossom-and-
 // "Agent" button toggles the panel like ⌘J, and reads as active only while the panel is on screen. To its left, chips for
-// the most recent yoji Agent chats, at most RECENT_CHATS, the newest next to the button: a click opens that chat in the
+// the most recent Kepler Agent chats, at most RECENT_CHATS, the newest next to the button: a click opens that chat in the
 // panel. Each chip is drawn by the button's own class, so it is the button's size. When the row runs out of room under a
 // narrow composer, chips leave from the oldest end instead of shrinking. Like an inbox item, a chip clears with
 // the × that opens a slot of its own after the title on hover or focus, a middle-click, ⌫, or Clear, Clear others and
@@ -113,7 +113,7 @@ export function AgentButton(): ReactElement {
           </button>
         );
       })}
-      <button type="button" className={`ya-entry ${on ? 'on' : ''}`} aria-label="yoji Agent" aria-pressed={on} title={keyText('yoji Agent  ⌘J')} onClick={() => setUI(agentToggled)}>
+      <button type="button" className={`ya-entry ${on ? 'on' : ''}`} aria-label="Kepler Agent" aria-pressed={on} title={keyText('Kepler Agent  ⌘J')} onClick={() => setUI(agentToggled)}>
         <AgentMark size={14} live={working} />
         <span>{t('agents.chip.agent')}</span>
       </button>

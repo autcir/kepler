@@ -58,7 +58,7 @@ jobs:
       # The checks the signed app has to pass too (scripts/release-mac.sh), run here so a broken build fails before signing.
       - name: Verify
         run: |
-          app=dist/mac-arm64/KEPLER.app
+          app=dist/mac-arm64/Kepler.app
           release_id=$(node -p "require('./scripts/buildConfig.cjs').RELEASE_APP_ID")
           test -f "$app/Contents/Resources/app-update.yml"
           for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt VDO_TERMINAL_LICENSES.txt LGPL-3.0.txt GPL-3.0.txt Inter-OFL.txt GeistMono-OFL.txt; do
@@ -70,7 +70,7 @@ jobs:
           node scripts/fuses.mjs "$app/Contents/Frameworks/Electron Framework.framework/Electron Framework" --asar-integrity
 
       - name: Pack the app
-        run: tar -C dist/mac-arm64 -cf "$RUNNER_TEMP/yoji-app.tar" KEPLER.app
+        run: tar -C dist/mac-arm64 -cf "$RUNNER_TEMP/yoji-app.tar" Kepler.app
 
       # Kept for a week, so the maintainer has time to sign it on their Mac.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -128,14 +128,14 @@ jobs:
             test -s "$res/licenses/$f" || { echo "::error::$res is missing licenses/$f (yoji › Acknowledgements)."; exit 1; }
           done
           test ! -e "$res/app-update.yml" || { echo "::error::The unsigned Windows preview must not update itself."; exit 1; }
-          node scripts/fuses.mjs dist/win-unpacked/KEPLER.exe --asar-integrity
-          ls dist/KEPLER-*-win-x64-setup.exe
+          node scripts/fuses.mjs dist/win-unpacked/Kepler.exe --asar-integrity
+          ls dist/Kepler-*-win-x64-setup.exe
 
       # Kept for a week: pnpm release:publish checks the draft's previews against these files.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: yoji-windows
-          path: dist/KEPLER-*-win-x64-setup.exe
+          path: dist/Kepler-*-win-x64-setup.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -187,12 +187,12 @@ jobs:
             test -s "$res/licenses/$f" || { echo "::error::$res is missing licenses/$f (yoji › Acknowledgements)."; exit 1; }
           done
           node scripts/fuses.mjs dist/linux-unpacked/kepler
-          appimage=$(ls dist/KEPLER-*-linux-x86_64.AppImage)
+          appimage=$(ls dist/Kepler-*-linux-x86_64.AppImage)
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$appimage" --appimage-extract > /dev/null)
           squash="$RUNNER_TEMP/squashfs-root/resources"
           deb=$(ls dist/kepler_*_amd64.deb)
           mkdir "$RUNNER_TEMP/deb" && dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
-          for f in "$res" "$squash" "$RUNNER_TEMP/deb/opt/KEPLER/resources"; do
+          for f in "$res" "$squash" "$RUNNER_TEMP/deb/opt/Kepler/resources"; do
             test ! -e "$f/app-update.yml" || { echo "::error::The unsigned Linux previews must not update themselves ($f/app-update.yml)."; exit 1; }
           done
           test ! -e dist/preview-linux.yml || { echo "::error::The unsigned Linux previews must not have an update feed."; exit 1; }
@@ -203,7 +203,7 @@ jobs:
         with:
           name: yoji-linux
           path: |
-            dist/KEPLER-*-linux-x86_64.AppImage
+            dist/Kepler-*-linux-x86_64.AppImage
             dist/kepler_*_amd64.deb
             dist/kepler-*.x86_64.rpm
           if-no-files-found: error
@@ -236,8 +236,8 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: |
-            ${{ runner.temp }}/previews/KEPLER-*-win-x64-setup.exe
-            ${{ runner.temp }}/previews/KEPLER-*-linux-x86_64.AppImage
+            ${{ runner.temp }}/previews/Kepler-*-win-x64-setup.exe
+            ${{ runner.temp }}/previews/Kepler-*-linux-x86_64.AppImage
             ${{ runner.temp }}/previews/kepler_*_amd64.deb
             ${{ runner.temp }}/previews/kepler-*.x86_64.rpm
 
@@ -248,19 +248,19 @@ jobs:
           NOTES: |
             **Windows:** the installer isn't code-signed, so SmartScreen shows "Windows protected your PC" the first time you run it. Choose **More info**, then **Run anyway**.
 
-            **Windows updates are manual:** KEPLER doesn't update itself on Windows. To update, download the new installer from the newest release and run it.
+            **Windows updates are manual:** Kepler doesn't update itself on Windows. To update, download the new installer from the newest release and run it.
 
             **Linux updates:** deb, rpm, Arch and standalone AppImage installs are updated manually. The supported per-user AppImage launcher can install a newer immutable release after GitHub CLI verifies the release and its asset.
         run: |
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
             [ "$draft" = true ] || { echo "::error::Release $TAG is already published, and published releases don't change. Cut a new version."; exit 1; }
           else
-            gh release create "$TAG" --draft --verify-tag --title "KEPLER ${TAG#v}" --notes "$NOTES" --generate-notes
+            gh release create "$TAG" --draft --verify-tag --title "Kepler ${TAG#v}" --notes "$NOTES" --generate-notes
           fi
           version=${TAG#v}
           cd "$RUNNER_TEMP/previews"
-          cp "KEPLER-$version-win-x64-setup.exe" yoji-win-x64-setup.exe
-          cp "KEPLER-$version-linux-x86_64.AppImage" yoji-linux-x86_64.AppImage
+          cp "Kepler-$version-win-x64-setup.exe" yoji-win-x64-setup.exe
+          cp "Kepler-$version-linux-x86_64.AppImage" yoji-linux-x86_64.AppImage
           cp "kepler_${version}_amd64.deb" yoji-linux-amd64.deb
           cp "kepler-$version.x86_64.rpm" yoji-linux-x86_64.rpm
           gh release upload "$TAG" --clobber ./*

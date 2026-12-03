@@ -1,10 +1,10 @@
 // Español: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, Convex.
+// Product names stay as they are: Kepler, Convex.
 import type { Area } from '..';
 import type en from '../en/pairing';
 
 export default {
-  'pairing.add.title': 'Vincular con otro yoji',
+  'pairing.add.title': 'Vincular con otro Kepler',
   'pairing.add.why': 'Usa el Mac que tiene la sesión iniciada en ese yoji. Sus tareas, conexiones y ajustes vienen con él, y tus otras cuentas siguen vinculadas.',
   'pairing.overview.mac': 'En tu Mac, muestra un código de vinculación.',
   'pairing.overview.done': 'Tus tareas, bandeja de entrada y agentes aparecen aquí.',
@@ -19,20 +19,20 @@ export default {
   'pairing.mac.shows': 'Tu Mac muestra entonces un servidor y un código, como estos:',
   'pairing.mac.sample': 'Ejemplo del servidor y el código que muestra tu Mac',
   'pairing.mac.next': 'Ya veo el código',
-  'pairing.mac.noMac': '¿Aún no tienes yoji en tu Mac? Descárgalo de yoji.sh y configúralo primero.',
+  'pairing.mac.noMac': '¿Aún no tienes Kepler en tu Mac? Descárgalo de yoji.sh y configúralo primero.',
   'pairing.phone.body': 'Escribe el servidor y el código que muestra tu Mac.',
   'pairing.phone.serverPlaceholder': 'como aparece en tu Mac',
   'pairing.phone.hint': 'Mayúsculas y guiones dan igual. Un código sirve una vez, durante 10 minutos.',
   'pairing.phone.checking': 'Vinculando con tu Mac…',
   'pairing.phone.badServer': 'Escribe el servidor tal como lo muestra tu Mac, por ejemplo calm-otter-512.',
   'pairing.phone.pair': 'Vincular',
-  'pairing.phone.claim': '¿Estás configurando un servidor de yoji nuevo? Escribe en su lugar el código de reclamación que mostró pnpm run setup.',
+  'pairing.phone.claim': '¿Estás configurando un servidor de Kepler nuevo? Escribe en su lugar el código de reclamación que mostró pnpm run setup.',
   'pairing.failed': 'No se pudo vincular',
   'pairing.failedHint': 'Revisa el código en tu Mac. Si dice Caducado o Usado, haz clic allí en {new} y escribe el código nuevo.',
   'pairing.retry': 'Reintentar',
   'pairing.done.title': 'Vinculado',
   'pairing.done.body': 'Tus tareas, bandeja de entrada, calendario y agentes ya vienen en camino.',
-  'pairing.done.open': 'Abrir yoji',
+  'pairing.done.open': 'Abrir Kepler',
   'pairing.settings.row': 'Vinculación',
   'pairing.settings.rowPaired': 'Vinculado',
   'pairing.settings.with': 'con {name}',

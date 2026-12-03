@@ -41,7 +41,7 @@ const bundled = [...withDependencies(Object.keys(require('./package.json').depen
 
 module.exports = {
   appId,
-  productName: 'KEPLER',
+  productName: 'Kepler',
   directories: {
     output: 'dist',
     buildResources: 'resources',
@@ -87,7 +87,7 @@ module.exports = {
   asarUnpack: ['resources/icon.png', 'resources/vdo.png', 'node_modules/node-pty/**/*'],
   npmRebuild: false,
   // vdo://<agent>?board=…&chat=… opens an agent chat from outside the app.
-  protocols: [{ name: 'KEPLER', schemes: ['kepler'] }],
+  protocols: [{ name: 'Kepler', schemes: ['kepler'] }],
   afterPack: 'scripts/sign.cjs',
   publish: release ? github : null,
   mac: {
@@ -96,7 +96,7 @@ module.exports = {
       { target: 'zip', arch: 'arm64' },
     ],
     category: 'public.app-category.productivity',
-    artifactName: 'KEPLER-${version}-${arch}-mac.${ext}',
+    artifactName: 'Kepler-${version}-${arch}-mac.${ext}',
     icon: 'resources/icon.icns',
     darkModeSupport: true,
     // afterPack signs with the configured identity and hardened runtime on Macs with that certificate, and
@@ -114,7 +114,7 @@ module.exports = {
       // Show session notifications as alerts so Open and Snooze stay on screen.
       NSUserNotificationAlertStyle: 'alert',
       // yoji Agent's mic. The hardened runtime also needs the audio-input entitlement.
-      NSMicrophoneUsageDescription: 'KEPLER uses the microphone only while you dictate to its assistant.',
+      NSMicrophoneUsageDescription: 'Kepler uses the microphone only while you dictate to its assistant.',
       // Markdown files open in yoji's Documents (main/markdownFiles.ts): Open With lists yoji, and Get Info → Open
       // with → Change All makes it the default. The imported type covers Macs where no other app declares Markdown.
       CFBundleDocumentTypes: [{
@@ -134,8 +134,8 @@ module.exports = {
     },
   },
   dmg: {
-    artifactName: 'KEPLER-${version}-${arch}.${ext}',
-    title: 'KEPLER',
+    artifactName: 'Kepler-${version}-${arch}.${ext}',
+    title: 'Kepler',
   },
   win: {
     target: [{ target: 'nsis', arch: 'x64' }],
@@ -145,7 +145,7 @@ module.exports = {
   },
   nsis: {
     artifactName: '${productName}-${version}-win-${arch}-setup.${ext}',
-    shortcutName: 'KEPLER',
+    shortcutName: 'Kepler',
   },
   linux: {
     target: [

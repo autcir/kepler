@@ -19,7 +19,7 @@ describe('update card', () => {
     const html = renderToStaticMarkup(createElement(UpdateCard));
     expect(html).toContain('class="upd"');
     expect(html).toContain('<b>Update available</b>');
-    expect(html).toContain('A new version of yoji is ready.');
+    expect(html).toContain('A new version of Kepler is ready.');
     expect(html).toContain('>Restart to update</button>');
     expect(html).toContain('aria-label="Dismiss update"');
     expect(html).toContain('>Not now</button>');

@@ -113,12 +113,12 @@ describe('session card fields', () => {
     expect(f).toMatchObject({ date: 'Thu, Oct 15', time: '9:00 – 10:30 AM', length: '1h 30m' });
     expect(f.tasks?.list.map((t) => t.code)).toEqual(['YJ-1', 'YJ-2', 'YJ-3', 'YJ-4', 'YJ-5', 'YJ-6']);
     expect(f.tasks?.more).toBe(2);
-    expect(f).toMatchObject({ source: 'yoji session', sourceDetail: 'Also on Google Calendar' });
+    expect(f).toMatchObject({ source: 'Kepler session', sourceDetail: 'Also on Google Calendar' });
   });
 
   it('leaves out a single task that is already its name, and anything it does not have', () => {
     const f = sessionCard({ name: 'Task 1', color: 'red', day: '2026-10-15', start: 600, end: 630, onGoogle: false, tasks: [task(1)] });
-    expect(f).toEqual({ title: 'Task 1', color: 'red', date: 'Thu, Oct 15', time: '10:00 – 10:30 AM', length: '30m', source: 'yoji session' });
+    expect(f).toEqual({ title: 'Task 1', color: 'red', date: 'Thu, Oct 15', time: '10:00 – 10:30 AM', length: '30m', source: 'Kepler session' });
   });
 });
 

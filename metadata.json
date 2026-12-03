@@ -1,5 +1,5 @@
 {
-  "name": "KEPLER by AutCir",
+  "name": "Kepler",
   "description": "Operational engineering and DevOps command center for the AutCir / EROS ecosystem — projects, GitHub repositories, engineering tasks, AI agent supervision, runs, human-in-the-loop approvals, incidents, runbooks, and RBAC governance.",
   "requestFramePermissions": []
 }

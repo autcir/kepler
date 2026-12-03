@@ -2,7 +2,7 @@
 
 yoji has two parts: the desktop app, and a backend that holds your data and talks to Google, Slack, Asana and your agents. The backend is a [Convex](https://www.convex.dev) deployment that you own. Nobody else runs a server for you, and your data stays in your deployment.
 
-KEPLER ships a desktop beta for Arch and Omarchy. Windows and other Linux builds are previews. The phone app isn't part of the open-source release. The backend still carries a little code that only the phone app uses; [Code the phone app uses](#code-the-phone-app-uses) says what it is and why it stays idle.
+Kepler ships a desktop beta for Arch and Omarchy. Windows and other Linux builds are previews. The phone app isn't part of the open-source release. The backend still carries a little code that only the phone app uses; [Code the phone app uses](#code-the-phone-app-uses) says what it is and why it stays idle.
 
 Each deployment has one owner, who signs in to it with a yoji account. Don't share a deployment between people.
 

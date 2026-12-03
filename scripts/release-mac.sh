@@ -205,7 +205,7 @@ run=$(gh run list -R "$repo" --workflow release.yml --commit "$sha" --status suc
 echo "release-mac: taking the unsigned app from run $run"
 gh run download "$run" -R "$repo" -n yoji-mac-unsigned -D "$work"
 tar -C "$work" -xf "$work/yoji-app.tar"
-app="$work/KEPLER.app"
+app="$work/Kepler.app"
 [ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version" ] || fail "run $run built another version."
 
 # No dependency's install script runs on the signing Mac. Only the packager and yoji's own signing scripts run below.
@@ -228,7 +228,7 @@ close_keychain
 # The zip is what installed copies update from, so its app is checked as well as the one the dmg was made from.
 mkdir "$work/zip"
 ditto -x -k dist/*-mac.zip "$work/zip"
-zipped="$work/zip/KEPLER.app"
+zipped="$work/zip/Kepler.app"
 release_id=$(node -p "require('./scripts/buildConfig.cjs').RELEASE_APP_ID")
 for bundle in "$app" "$zipped"; do
   codesign --verify --deep --strict --verbose=2 "$bundle"

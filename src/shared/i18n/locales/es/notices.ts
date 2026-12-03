@@ -1,5 +1,5 @@
 // Español: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, yoji Agent, Captain, Capy, Convex, Slack, Asana.
+// Product names stay as they are: Kepler, Kepler Agent, Captain, Capy, Convex, Slack, Asana.
 import type { Area } from '..';
 import type en from '../en/notices';
 
@@ -21,7 +21,7 @@ export default {
   'notice.where': '{author} · {where}',
   'notice.many': { one: '{count} nuevo en la bandeja de entrada', other: '{count} nuevos en la bandeja de entrada' },
   'notice.andMore': '{names} y más',
-  'notice.signIn.title': 'Nuevo inicio de sesión en yoji',
+  'notice.signIn.title': 'Nuevo inicio de sesión en Kepler',
   'notice.signIn.body': '{device} inició sesión {when}. ¿No fuiste tú? Revísalo en Ajustes › Dispositivos.',
   'notice.signIn.newDevice': 'Un dispositivo nuevo',
 } satisfies Area<typeof en>;

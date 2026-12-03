@@ -1,6 +1,6 @@
-# KEPLER by AutCir
+# Kepler
 
-![Kepler by AutCir — AI Engineering Command Center](docs/brand/kepler-banner.png)
+![Kepler — AI Engineering Command Center](docs/brand/kepler-banner.png)
 
 Kepler is an open-source desktop workspace for working with engineering agents. Open a repository, launch a Herdr mission in its own worktree, and review the plan, diff, and browser evidence in the same project. Connect n8n to draft, test, and run workflows from that workspace.
 
@@ -12,7 +12,7 @@ Kepler is an open-source desktop workspace for working with engineering agents. 
 
 Open the [release plan](docs/kepler-release-plan.md) for milestones and acceptance criteria. Run `node scripts/kepler-roadmap.mjs` to open the interactive roadmap on `http://127.0.0.1:4179/` and record comments or task assignments. Read open Codex tasks with `node scripts/kepler-roadmap.mjs --queue`.
 
-## Run KEPLER desktop from source
+## Run Kepler desktop from source
 
 ```sh
 git clone https://github.com/autcir/kepler.git
@@ -21,7 +21,7 @@ pnpm install --frozen-lockfile
 pnpm dev:electron
 ```
 
-KEPLER desktop opens the local workspace using your operating-system session. The desktop backend stores its state in the app data directory. The web server requires a workspace account. Herdr and curl must be available on the same machine to hand browser work to a local agent.
+Kepler desktop opens the local workspace using your operating-system session. The desktop backend stores its state in the app data directory. The web server requires a workspace account. Herdr and curl must be available on the same machine to hand browser work to a local agent.
 
 The [team pilot guide](docs/vdo-team.md) covers repository onboarding, Herdr execution, browser checks and review. For desktop development use `pnpm dev:electron` or `bun run dev:electron`. The `dev` script starts the web server.
 
@@ -47,17 +47,17 @@ Open **Editor** from Agent Manager. Choose **Open folder** or **Clone GitHub rep
 
 Use **Project tasks and Docker Compose** to run a package's `dev`, `test` or `build` script or to start, inspect and stop its root Compose project. The terminal output panel shows command output and exit codes. Open the reported local port in **Browser**. **Save screenshot for Review** keeps a PNG with the selected mission after browser access is revoked.
 
-In **Brain → Review**, enter the connected GitHub repository, pushed branch and reviewed commit before creating a PR. KEPLER compares the current GitHub branch with that commit and checks the PR response before marking the plan delivered.
+In **Brain → Review**, enter the connected GitHub repository, pushed branch and reviewed commit before creating a PR. Kepler compares the current GitHub branch with that commit and checks the PR response before marking the plan delivered.
 
 ## Omarchy and Arch
 
-KEPLER ships a desktop beta for Arch and Omarchy. Windows and other Linux builds are previews. The phone app isn't part of the open-source release.
+Kepler ships a desktop beta for Arch and Omarchy. Windows and other Linux builds are previews. The phone app isn't part of the open-source release.
 
-Get the x86_64 AppImage or Arch package from [GitHub Releases](https://github.com/autcir/kepler/releases). For the AppImage, make the file executable and run it. The Arch package also adds KEPLER to the application launcher.
+Get the x86_64 AppImage or Arch package from [GitHub Releases](https://github.com/autcir/kepler/releases). For the AppImage, make the file executable and run it. The Arch package also adds Kepler to the application launcher.
 
-From an x86_64 checkout with dependencies installed, run `scripts/build-vdo-arch.sh`. It builds the AppImage and an Arch package under `dist/arch/`, including the KEPLER launcher and icon. The Arch package can be installed with `sudo pacman -U dist/arch/kepler-*.pkg.tar.zst`. On Omarchy, open **KEPLER by AutCir** from **Super + Space**.
+From an x86_64 checkout with dependencies installed, run `scripts/build-vdo-arch.sh`. It builds the AppImage and an Arch package under `dist/arch/`, including the Kepler launcher and icon. The Arch package can be installed with `sudo pacman -U dist/arch/kepler-*.pkg.tar.zst`. On Omarchy, open **Kepler** from **Super + Space**.
 
-KEPLER and VDO can run side by side. Open **KEPLER by AutCir** for the new workspace or **VDO · Virtual DevOps** for the existing application. KEPLER uses a separate profile and starts with a fresh workspace. The workspace key is stored beside the state file and sealed by the system keyring when available. Keep the key and state file together when backing up. A corrupt file is preserved for recovery.
+Kepler and VDO can run side by side. Open **Kepler** for the new workspace or **VDO · Virtual DevOps** for the existing application. Kepler uses a separate profile and starts with a fresh workspace. The workspace key is stored beside the state file and sealed by the system keyring when available. Keep the key and state file together when backing up. A corrupt file is preserved for recovery.
 
 ## GitHub and Docker
 
@@ -74,7 +74,7 @@ The preview loads one origin per session, including page resources. To switch or
 
 ## Attribution
 
-KEPLER includes code from yoji by Firecrawl. See [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Kepler includes code from yoji by Firecrawl. See [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Project and license
 

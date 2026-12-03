@@ -207,7 +207,7 @@ export function CommandCenterApp(): ReactElement {
         if (!active || !autoInstallSupported || !update?.verifiedInstallationAvailable ||
           window.localStorage.getItem(WORKSPACE_AUTO_UPDATE_KEY) !== 'true') return;
         const installed = await window.yoji?.installWorkspaceUpdate?.(update.version);
-        if (active && installed) showToast(`Verified KEPLER ${installed.version} is installed. Restart when ready.`);
+        if (active && installed) showToast(`Verified Kepler ${installed.version} is installed. Restart when ready.`);
       } catch {
         // Keep the installed version on an unavailable feed or failed verification.
       }
@@ -317,7 +317,7 @@ export function CommandCenterApp(): ReactElement {
     return (
       <div className="cc-auth-page" data-cc-theme={themeId}>
         <div className="cc-auth-card">
-          <h1 className="cc-auth-title">Cannot connect to the KEPLER workspace</h1>
+          <h1 className="cc-auth-title">Cannot connect to the Kepler workspace</h1>
           <p className="cc-auth-sub">{authError}</p>
           <button type="button" className="cc-btn cc-btn-primary" onClick={() => void loadAuthStatus()}>
             Retry Connection
@@ -332,7 +332,7 @@ export function CommandCenterApp(): ReactElement {
       <div className="cc-auth-page" data-cc-theme={themeId}>
         <div className="cc-auth-card" role="status">
           <img width="42" height="42" src={keplerSymbol} alt="" />
-          <h1 className="cc-auth-title">KEPLER</h1>
+          <h1 className="cc-auth-title">Kepler</h1>
           <p className="cc-auth-sub">Connecting to your workspace…</p>
         </div>
       </div>

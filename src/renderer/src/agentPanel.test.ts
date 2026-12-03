@@ -14,7 +14,7 @@ describe('Ask yoji on Mac: step states', () => {
   it('while working, draws every step as a compact row in order, then a live Thinking row', () => {
     const h = html({ status: 'working' });
     expect(rows(h)).toEqual([['Found', 'YJ-105, YJ-104 and 2 more'], ['Changed', '1 task · 1 date'], ['Read', 'YJ-105'], ['Thinking', '']]);
-    expect(h).toContain('class="ya-st run" role="status" aria-label="yoji is working"');
+    expect(h).toContain('class="ya-st run" role="status" aria-label="Kepler is working"');
     expect(h).toContain('class="ya-wk-body open"');
     expect(h).not.toContain('ya-sum');
   });

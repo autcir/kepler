@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Sending to yoji Agent, typed or from a quick action, draws your question and the reply under it once: when the
+// Sending to Kepler Agent, typed or from a quick action, draws your question and the reply under it once: when the
 // server's copy replaces the one on this Mac, in a new chat or one you're in, both stay the same nodes on screen, so
 // the bubble never plays its entrance twice and Thinking never restarts.
 import { act, createElement, useSyncExternalStore } from 'react';
@@ -100,7 +100,7 @@ afterEach(() => {
   server.sent.length = 0;
 });
 
-describe('yoji Agent: a send never remounts what it drew', () => {
+describe('Kepler Agent: a send never remounts what it drew', () => {
   it('a typed question in a chat you are in keeps its bubble and its reply when the server copy lands', async () => {
     act(() => live.set('c1', history));
     act(() => setAgentChat('c1'));
@@ -108,7 +108,7 @@ describe('yoji Agent: a send never remounts what it drew', () => {
     type('Anything from Lena today?');
     const before = lastTurn();
     expect(before.you.textContent).toBe('Anything from Lena today?');
-    expect(before.reply.querySelector('[aria-label="yoji is working"]')).not.toBeNull();
+    expect(before.reply.querySelector('[aria-label="Kepler is working"]')).not.toBeNull();
     await land('c1', history);
     const after = lastTurn();
     expect(after.you).toBe(before.you);

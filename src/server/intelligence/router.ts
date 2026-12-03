@@ -1169,7 +1169,7 @@ export function createPhase9Router(store: CommandCenterStore, helpers: BrainRout
           return;
         }
         const prRes = await createGitHubPullRequest(ghRepo.fullName, token, {
-          title: str(req.body?.prTitle, 180) || `[KEPLER] ${plan.title}`,
+          title: str(req.body?.prTitle, 180) || `[Kepler] ${plan.title}`,
           body: `Plan ${plan.id}. Reviewed commit: ${approved.sha}. Approved by: ${user.email}.`,
           head: headBranch,
           base: ghRepo.defaultBranch,

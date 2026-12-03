@@ -18,7 +18,7 @@ export default {
   'notice.where': '{author} · {where}',
   'notice.many': { one: '{count} new in Inbox', other: '{count} new in Inbox' },
   'notice.andMore': '{names} and more',
-  'notice.signIn.title': 'New sign-in to yoji',
+  'notice.signIn.title': 'New sign-in to Kepler',
   'notice.signIn.body': '{device} signed in {when}. Not you? Review it in Settings › Devices.',
   'notice.signIn.newDevice': 'A new device',
 } satisfies Record<string, import('../../types').Message>;

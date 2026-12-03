@@ -114,7 +114,7 @@ describe('publishing a draft', () => {
   });
 
   it('refuses a version-free copy that differs from the download it copies', () => {
-    const swapped = assets.map((a) => (a.name === LATEST_FILES.windows ? { ...a, digest: `sha256:${sha256('KEPLER-0.1.0-win-x64-setup.exe')}` } : a));
+    const swapped = assets.map((a) => (a.name === LATEST_FILES.windows ? { ...a, digest: `sha256:${sha256('Kepler-0.1.0-win-x64-setup.exe')}` } : a));
     expect(publishProblem({ ...ready, release: { isDraft: true, assets: swapped } })).toMatch(/^yoji-win-x64-setup\.exe on the draft/);
   });
 
@@ -124,7 +124,7 @@ describe('publishing a draft', () => {
     expect(publishProblem({ ...ready, release: { isDraft: true, assets: by('kepler-0.1.1.x86_64.rpm', MAINTAINER) } })).toBe(
       'kepler-0.1.1.x86_64.rpm was uploaded by mara-example, not github-actions[bot]',
     );
-    expect(publishProblem({ ...ready, release: { isDraft: true, assets: by('KEPLER-0.1.1-arm64.dmg', ACTIONS_BOT) } })).toMatch(/not mara-example$/);
+    expect(publishProblem({ ...ready, release: { isDraft: true, assets: by('Kepler-0.1.1-arm64.dmg', ACTIONS_BOT) } })).toMatch(/not mara-example$/);
   });
 
   it('refuses a file that is not part of a release, or one nothing built', () => {
@@ -137,12 +137,12 @@ describe('publishing a draft', () => {
 
   it('expects the Mac files, the previews, the Mac feed and a version-free copy of each download', () => {
     expect(missingFiles('0.1.1', [])).toEqual([
-      'KEPLER-0.1.1-arm64.dmg',
-      'KEPLER-0.1.1-arm64-mac.zip',
-      'KEPLER-0.1.1-arm64-mac.zip.blockmap',
+      'Kepler-0.1.1-arm64.dmg',
+      'Kepler-0.1.1-arm64-mac.zip',
+      'Kepler-0.1.1-arm64-mac.zip.blockmap',
       'latest-mac.yml',
-      'KEPLER-0.1.1-win-x64-setup.exe',
-      'KEPLER-0.1.1-linux-x86_64.AppImage',
+      'Kepler-0.1.1-win-x64-setup.exe',
+      'Kepler-0.1.1-linux-x86_64.AppImage',
       'kepler_0.1.1_amd64.deb',
       'kepler-0.1.1.x86_64.rpm',
       'yoji-mac-arm64.dmg',
@@ -171,7 +171,7 @@ describe('the Mac digests', () => {
   it('reads shasum -a 256 output, in text or binary mode', () => {
     const a = sha256('a');
     const b = sha256('b');
-    expect(parseDigests(`${a}  KEPLER-0.1.1-arm64.dmg\n${b} *latest-mac.yml\n`)).toEqual({ 'KEPLER-0.1.1-arm64.dmg': a, 'latest-mac.yml': b });
+    expect(parseDigests(`${a}  Kepler-0.1.1-arm64.dmg\n${b} *latest-mac.yml\n`)).toEqual({ 'Kepler-0.1.1-arm64.dmg': a, 'latest-mac.yml': b });
     expect(() => parseDigests('not a digest  latest-mac.yml\n')).toThrow(/not a sha256 line/);
   });
 
@@ -184,7 +184,7 @@ describe('the Mac digests', () => {
 
   it('match each version-free copy to the file it copies', () => {
     const expected = expectedFor('0.1.1');
-    expect(expected[LATEST_FILES.mac]).toEqual({ sha256: sha256('KEPLER-0.1.1-arm64.dmg'), uploader: MAINTAINER });
+    expect(expected[LATEST_FILES.mac]).toEqual({ sha256: sha256('Kepler-0.1.1-arm64.dmg'), uploader: MAINTAINER });
     expect(expected[LATEST_FILES.deb]).toEqual({ sha256: sha256('kepler_0.1.1_amd64.deb'), uploader: ACTIONS_BOT });
     expect(assetProblem(draftAssets('0.1.1'), expected)).toBeNull();
   });
@@ -381,10 +381,10 @@ else { console.error('unexpected gh ' + args.join(' ')); process.exit(1); }
   });
 
   it('publishes nothing when a preview on the draft differs from the run\'s artifact', () => {
-    const swapped = draftAssets('0.1.1').map((a) => (a.name === 'KEPLER-0.1.1-linux-x86_64.AppImage' ? { ...a, digest: `sha256:${sha256('swapped')}` } : a));
+    const swapped = draftAssets('0.1.1').map((a) => (a.name === 'Kepler-0.1.1-linux-x86_64.AppImage' ? { ...a, digest: `sha256:${sha256('swapped')}` } : a));
     const res = run({ assets: swapped });
     expect(res).toMatchObject({ status: 1, published: [] });
-    expect(res.stderr).toMatch(/KEPLER-0\.1\.1-linux-x86_64\.AppImage on the draft .* isn't the file that was built .*, so nothing was published\./);
+    expect(res.stderr).toMatch(/Kepler-0\.1\.1-linux-x86_64\.AppImage on the draft .* isn't the file that was built .*, so nothing was published\./);
   });
 
   it('publishes nothing when a Mac file differs from what release:mac recorded, or it recorded nothing', () => {

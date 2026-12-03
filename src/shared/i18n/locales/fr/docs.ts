@@ -1,5 +1,5 @@
 // Français: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, yoji Agent, Captain, Capy, Convex, Slack, Asana, Google, Google Calendar, GitHub,
+// Product names stay as they are: Kepler, Kepler Agent, Captain, Capy, Convex, Slack, Asana, Google, Google Calendar, GitHub,
 // Markdown, Finder, Mac. Vous, as macOS and iOS use. French counts 0 and 1 as singular, so {count} = 0 picks one.
 import type { Area } from '..';
 import type en from '../en/docs';
@@ -84,7 +84,7 @@ export default {
   'docs.discardReload': 'Abandonner et recharger',
   'docs.keepEditing': 'Continuer à modifier',
   'docs.recoveryOff': 'La récupération locale des brouillons n’est pas disponible. Gardez cette fenêtre ouverte jusqu’à ce que vos modifications soient enregistrées.',
-  'docs.recoveryOffPhone': 'La récupération des brouillons n’est pas disponible. Gardez yoji ouvert jusqu’à ce que vos modifications soient enregistrées.',
+  'docs.recoveryOffPhone': 'La récupération des brouillons n’est pas disponible. Gardez Kepler ouvert jusqu’à ce que vos modifications soient enregistrées.',
   'docs.deletedElsewhere': 'Ce document a été supprimé dans une autre fenêtre. Votre brouillon ouvert est toujours là.',
   'docs.deletedElsewherePhone': 'Ce document a été supprimé ailleurs. Votre brouillon ouvert est toujours là.',
   'docs.saveCopy': 'Enregistrer une copie',
@@ -156,7 +156,7 @@ export default {
   'docs.link.clearHint': 'Effacez-le pour supprimer le lien.',
 
   'docs.camera.off': 'L’accès à l’appareil photo est désactivé',
-  'docs.camera.allow': 'Autorisez yoji à utiliser l’appareil photo dans Réglages pour prendre des photos pour vos documents et descriptions de tâches.',
+  'docs.camera.allow': 'Autorisez Kepler à utiliser l’appareil photo dans Réglages pour prendre des photos pour vos documents et descriptions de tâches.',
   'docs.camera.notNow': 'Plus tard',
   'docs.camera.openSettings': 'Ouvrir Réglages',
 

@@ -25,7 +25,7 @@ describe('SKILL.md', () => {
 
   it('refuses secrets, bad paths, too many files and empty parts', () => {
     expect(skillProblem(weekly)).toBeNull();
-    expect(skillProblem({ ...weekly, description: ' ' })).toContain('Say when yoji Agent should use this skill');
+    expect(skillProblem({ ...weekly, description: ' ' })).toContain('Say when Kepler Agent should use this skill');
     expect(skillProblem({ ...weekly, files: [{ path: 'a/../b.md', text: '' }] })).toContain("isn't a usable path");
     expect(skillProblem({ ...weekly, files: Array.from({ length: 9 }, (_, i) => ({ path: `f${i}.md`, text: '' })) })).toContain('at most 8 files');
     expect(skillProblem({ ...weekly, files: [{ path: 'keys.md', text: '-----BEGIN RSA PRIVATE KEY-----' }] })).toBe("The file keys.md looks like it holds a private key. Skills can't hold secrets");
@@ -77,12 +77,12 @@ describe('what the apps show', () => {
     expect(appliedSummary({ instructions: [{ scope: 'personal' }], skills: ['a', 'b'] })).toBe('Personal instructions · 2 skills');
   });
 
-  it('says which model yoji Agent uses and where it runs', () => {
+  it('says which model Kepler Agent uses and where it runs', () => {
     const status: AgentModelStatus = { active: { kind: 'house', name: 'Brain', model: 'sonnet' }, providers: [{ _id: 'o1', kind: 'openai', name: 'OpenAI', model: 'gpt-4.1', active: false }, { _id: 'l1', kind: 'openaiCompatible', name: 'OpenAI-compatible', model: 'llama3.3', active: false, baseUrl: 'http://ollama.local:11434/v1' }], house: { id: 'brain', name: 'Brain', model: 'sonnet' }, labels: { sonnet: 'Claude Sonnet', opus: 'Claude Opus' } };
     expect(agentModelLine(status, { pick: null, missing: false })).toBe('Uses Claude Sonnet through Brain');
     expect(agentModelLine(status, { pick: { provider: 'brain', kind: 'house', name: 'Brain', model: 'opus' }, missing: false })).toBe('Uses Claude Opus through Brain');
     expect(agentModelLine(status, { pick: { provider: 'o1', kind: 'openai', name: 'OpenAI', model: 'gpt-4.1' }, missing: false })).toBe('Uses gpt-4.1 through your OpenAI key');
     expect(agentModelLine(status, { pick: { provider: 'l1', kind: 'openaiCompatible', name: 'OpenAI-compatible', model: 'llama3.3' }, missing: false })).toBe('Uses llama3.3 through your server at ollama.local:11434');
-    expect(agentModelLine({ active: null, providers: [], house: null }, { pick: null, missing: false })).toBe('yoji Agent has no model yet. Connect a provider below.');
+    expect(agentModelLine({ active: null, providers: [], house: null }, { pick: null, missing: false })).toBe('Kepler Agent has no model yet. Connect a provider below.');
   });
 });

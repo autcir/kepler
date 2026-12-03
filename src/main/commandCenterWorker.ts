@@ -28,7 +28,7 @@ api.post(COMMAND_CENTER_API_PREFIX + '/desktop/session', (_request, response) =>
   const state = store.getState();
   let owner = state.users.find((user) => user.role === 'owner' && user.status === 'active');
   if (!owner && state.users.length === 0) {
-    state.organization.name = 'KEPLER Workspace';
+    state.organization.name = 'Kepler Workspace';
     owner = store.createUser({ email: 'local-owner@vdo.invalid', name: 'Local developer',
       password: randomBytes(32).toString('hex'), role: 'owner' });
   }

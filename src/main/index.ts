@@ -54,7 +54,7 @@ declare const __YOJI_BUILD__: string;
 // runs, so they're stripped first and the process leaves before the DevTools server or any window would start.
 const debugSwitches = refuseDebugSwitches(app.commandLine);
 if (debugSwitches.length) {
-  console.error(`yoji: refusing to start with ${debugSwitches.map((s) => `--${s}`).join(', ')}; packaged builds don't allow debuggers.`);
+  console.error(`Kepler: refusing to start with ${debugSwitches.map((s) => `--${s}`).join(', ')}; packaged builds don't allow debuggers.`);
   app.exit(1);
 }
 
@@ -62,7 +62,7 @@ if (debugSwitches.length) {
 // (second-instance below) and leaves at once. app.quit() would let it start up first, connect, schedule its own
 // notifications and open its own windows before it quit.
 app.setPath('userData', join(app.getPath('appData'), 'KEPLER'));
-app.setName('KEPLER');
+app.setName('Kepler');
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 const mac = process.platform === 'darwin', windows = process.platform === 'win32', linux = process.platform === 'linux';
@@ -114,7 +114,7 @@ function refreshTrayPc(title: string, icon: TrayIcon): void {
     lastIcon = key;
     tray.setImage(icon.kind === 'pie' ? pieIcon(icon.color, icon.fraction) : glyph());
   }
-  tray.setToolTip(`yoji · ${text}`);
+  tray.setToolTip(`Kepler · ${text}`);
   if (text === trayMenuText) return;
   trayMenuText = text;
   trayMenu = Menu.buildFromTemplate([
@@ -146,7 +146,7 @@ function refreshTray(): void {
       quiet = null;
       tray?.setTitle(` ${t('shell.tray.free')}`);
     });
-    tray.setToolTip('yoji');
+    tray.setToolTip('Kepler');
     return;
   }
   const key = JSON.stringify(icon.kind === 'pie' ? { ...icon, fraction: Math.round(icon.fraction * 48) } : icon);
@@ -155,7 +155,7 @@ function refreshTray(): void {
     tray.setImage(iconFor(icon));
   }
   tray.setTitle(` ${title}`, { fontType: 'monospacedDigit' });
-  tray.setToolTip('yoji');
+  tray.setToolTip('Kepler');
 }
 
 const iconFor = (icon: TrayIcon) => {
@@ -197,7 +197,7 @@ async function showTaskbarBadge(n: number): Promise<void> {
   badgeText = text;
   if (!text) return setTaskbarBadge(null);
   const image = await badgeImage(text).catch(() => null);
-  if (badgeText === text && image) setTaskbarBadge({ image, text: `${n} waiting in yoji` });
+  if (badgeText === text && image) setTaskbarBadge({ image, text: `${n} waiting in Kepler` });
 }
 
 function onInbox(items: InboxItem[] | null): void {
@@ -340,7 +340,7 @@ function editAction(action: 'undo' | 'redo') {
 function buildMenu(): void {
   const template: MenuItemConstructorOptions[] = [
     {
-      label: 'KEPLER',
+      label: 'Kepler',
       // Services and hiding apps are macOS's; Windows and Linux get About, Settings and Quit.
       submenu: [
         { role: 'about', label: t('shell.menu.about') },
@@ -508,7 +508,7 @@ ipcOn('win:flight', (e, room: FlightRoom | null) => {
 let opened: OpenedFiles | null = null;
 const openedFiles = () => (opened ??= new OpenedFiles(join(app.getPath('userData'), 'opened-files.json')));
 const files = fileOpener((nav) => showMain(nav), (path) => openedFiles().add(path));
-const refused = { ok: false as const, error: mac ? 'yoji only opens Markdown files you open from Finder.' : 'yoji only opens Markdown files you open with it.' };
+const refused = { ok: false as const, error: mac ? 'Kepler only opens Markdown files you open from Finder.' : 'Kepler only opens Markdown files you open with it.' };
 ipcHandle('mdfile:read', (_e, path: unknown) => (openedFiles().has(path) ? readMarkdown(path) : refused));
 ipcHandle('mdfile:write', (_e, input: { path?: unknown; text?: unknown; base?: unknown }) =>
   openedFiles().has(input?.path) && typeof input.text === 'string' ? saveMarkdown(input.path, input.text, Number(input.base) || 0) : refused);
@@ -599,7 +599,7 @@ void app.whenReady().then(() => {
     saveSettings({ launchAtLogin: false });
     applyLoginItem(false);
   }
-  app.setAboutPanelOptions({ applicationName: 'KEPLER by AutCir', applicationVersion: app.getVersion(), version: '', iconPath: appIcon() });
+  app.setAboutPanelOptions({ applicationName: 'Kepler', applicationVersion: app.getVersion(), version: '', iconPath: appIcon() });
   buildMenu();
   tray = new Tray(glyph());
   // Linux trays differ in what a click does and can't say where the icon is, so there a click opens yoji and the

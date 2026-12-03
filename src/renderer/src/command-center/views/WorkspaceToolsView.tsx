@@ -41,11 +41,11 @@ export function WorkspaceToolsView({ desktop }: { desktop: boolean }) {
   const [updateMessage, setUpdateMessage] = useState('');
   const [installingUpdate, setInstallingUpdate] = useState(false);
   async function installUpdate(version: string) {
-    if (!window.confirm(`Verify and install KEPLER ${version} into the per-user AppImage launcher?`)) return;
+    if (!window.confirm(`Verify and install Kepler ${version} into the per-user AppImage launcher?`)) return;
     setInstallingUpdate(true);
     try {
       const result = await window.yoji?.installWorkspaceUpdate?.(version);
-      if (result) setUpdateMessage(`KEPLER ${result.version} installed. Quit and reopen KEPLER when ready.`);
+      if (result) setUpdateMessage(`Kepler ${result.version} installed. Quit and reopen Kepler when ready.`);
     } catch (error) {
       setUpdateMessage(error instanceof Error ? error.message : 'Could not verify the update.');
     } finally { setInstallingUpdate(false); }
@@ -105,7 +105,7 @@ export function WorkspaceToolsView({ desktop }: { desktop: boolean }) {
   return (
     <div className="vdo-workspace-tools-view">
       <h1>GitHub &amp; Docker</h1>
-      {!desktop ? <p>Open KEPLER desktop to use your local GitHub CLI and Docker daemon.</p> : (
+      {!desktop ? <p>Open Kepler desktop to use your local GitHub CLI and Docker daemon.</p> : (
         <>
           <section aria-labelledby="vdo-github-heading">
             <h2 id="vdo-github-heading">GitHub</h2>
@@ -146,7 +146,7 @@ export function WorkspaceToolsView({ desktop }: { desktop: boolean }) {
             </label>}
             <p role="status">{updateMessage}</p>
             {updates?.update && <div className="vdo-workspace-actions">
-              <a href={updates.update.url} target="_blank" rel="noreferrer">Download KEPLER {updates.update.version}</a>
+              <a href={updates.update.url} target="_blank" rel="noreferrer">Download Kepler {updates.update.version}</a>
               {updates.autoInstallSupported && updates.update.verifiedInstallationAvailable && window.yoji?.installWorkspaceUpdate &&
                 <button type="button" className="cc-btn cc-btn-primary" disabled={installingUpdate}
                   onClick={() => { if (updates.update) void installUpdate(updates.update.version); }}>

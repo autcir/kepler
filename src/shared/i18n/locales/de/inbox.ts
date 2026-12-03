@@ -1,5 +1,5 @@
 // Deutsch: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, yoji Agent, Captain, Capy, Convex, Slack, Asana. Addresses the reader as du.
+// Product names stay as they are: Kepler, Kepler Agent, Captain, Capy, Convex, Slack, Asana. Addresses the reader as du.
 // inbox.kind.* follows the author's name.
 import type { Area } from '..';
 import type en from '../en/inbox';

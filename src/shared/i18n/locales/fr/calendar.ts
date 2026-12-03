@@ -1,5 +1,5 @@
 // Français: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, yoji Agent, Captain, Capy, Convex, Slack, Asana, Google, Google Calendar, GitHub,
+// Product names stay as they are: Kepler, Kepler Agent, Captain, Capy, Convex, Slack, Asana, Google, Google Calendar, GitHub,
 // Markdown, Finder, Mac. Vous, as macOS and iOS use. French counts 0 and 1 as singular, so {count} = 0 picks one.
 import type { Area } from '..';
 import type en from '../en/calendar';
@@ -55,7 +55,7 @@ export default {
   'calendar.event.delete': 'Supprimer l’événement',
   'calendar.event.editTime': 'Modifier l’heure de l’événement',
   'calendar.event.viewOnly': 'Événement · lecture seule',
-  'calendar.event.readOnly': 'yoji ne peut pas modifier les événements de {calendar}.',
+  'calendar.event.readOnly': 'Kepler ne peut pas modifier les événements de {calendar}.',
   'calendar.event.gone': 'Cet événement ne figure plus dans votre calendrier.',
 
   'calendar.card.going': 'Accepté',
@@ -78,7 +78,7 @@ export default {
   'calendar.card.copyFailed': 'Impossible de copier',
   'calendar.card.allDayDays': { one: 'Journée entière · {count} jour', other: 'Journée entière · {count} jours' },
   'calendar.card.zone': '{range}, heure de {place}',
-  'calendar.card.yojiSession': 'Session yoji',
+  'calendar.card.yojiSession': 'Session Kepler',
   'calendar.card.alsoOnGoogle': 'Également dans Google Calendar',
 
   'calendar.choice.type': 'Type',
@@ -86,7 +86,7 @@ export default {
   'calendar.choice.event': 'Événement',
   'calendar.choice.calendar': 'Calendrier',
   'calendar.choice.sessionGoogle': 'Session · également dans Google Calendar',
-  'calendar.choice.sessionYoji': 'Session · uniquement dans yoji',
+  'calendar.choice.sessionYoji': 'Session · uniquement dans Kepler',
   'calendar.choice.eventPick': 'Événement · choisissez un calendrier',
   'calendar.choice.alsoShow': 'Afficher aussi dans Google Calendar',
   'calendar.choice.onlyYojiNote': 'Uniquement dans yoji. Pour afficher les sessions dans Google Calendar, choisissez un calendrier dans Réglages → Intégrations.',
@@ -95,7 +95,7 @@ export default {
   'calendar.new.addsTo': 'Ajoute l’événement à {calendar} dans Google Calendar.',
   'calendar.new.addsToAccount': 'Ajoute l’événement à {calendar} ({account}) dans Google Calendar.',
   'calendar.new.plansTask': 'Planifie cette tâche à l’heure ci-dessus, comme si vous la faisiez glisser dans le calendrier.',
-  'calendar.new.sessionNote': 'Une session yoji : nommez-la, ajoutez-y des tâches, ou les deux.',
+  'calendar.new.sessionNote': 'Une session Kepler : nommez-la, ajoutez-y des tâches, ou les deux.',
 
 
 

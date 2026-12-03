@@ -495,7 +495,7 @@ export function ProjectsReposView({
               <label className="cc-label">GitHub Repository (owner/repo or URL)</label>
               <input
                 className="cc-input cc-mono"
-                placeholder="firecrawl/yoji"
+                placeholder="autcir/kepler"
                 value={repoSlug}
                 onChange={(e) => setRepoSlug(e.target.value)}
                 required
@@ -534,7 +534,7 @@ export function ProjectsReposView({
           {repositories.length === 0 ? (
             <div className="cc-empty">
               <strong>No repositories connected</strong>
-              Create a project and connect any real GitHub repository (e.g. <span className="cc-mono">firecrawl/yoji</span>) to load real PRs, commits, and CI runs.
+              Create a project and connect any real GitHub repository (e.g. <span className="cc-mono">autcir/kepler</span>) to load real PRs, commits, and CI runs.
             </div>
           ) : (
             <table className="cc-table">

@@ -1,4 +1,4 @@
-# Releasing KEPLER
+# Releasing Kepler
 
 Official Mac builds are signed with a Developer ID, notarized by Apple, and published on GitHub Releases. Installed Mac copies update themselves from there. The same release carries unsigned **previews** for Windows and Linux, with update behavior described in [Windows and Linux previews](#windows-and-linux-previews).
 
@@ -147,14 +147,14 @@ Mac builds are Apple Silicon only. `pnpm build:win` builds the Windows preview b
 
 | File | What it is | Updates |
 | --- | --- | --- |
-| `KEPLER-<version>-win-x64-setup.exe` | Per-user NSIS installer, unsigned | Off |
-| `KEPLER-<version>-linux-x86_64.AppImage` | Portable Linux build | Verified replacement for the per-user launcher |
+| `Kepler-<version>-win-x64-setup.exe` | Per-user NSIS installer, unsigned | Off |
+| `Kepler-<version>-linux-x86_64.AppImage` | Portable Linux build | Verified replacement for the per-user launcher |
 | `kepler_<version>_amd64.deb` | Debian and Ubuntu package | Off |
 | `kepler-<version>.x86_64.rpm` | Fedora and openSUSE package | Off |
 
 The Windows installer isn't code-signed, and won't be: yoji is open source, so you can read and build what you run. SmartScreen shows "Windows protected your PC" on the first run (More info, then Run anyway).
 
-Windows, deb and rpm use manual downloads. Arch packages update through pacman. On Linux x86_64, KEPLER can replace the per-user launcher AppImage at `~/.local/share/kepler/KEPLER.AppImage` after GitHub CLI verifies both the immutable release and its selected asset. KEPLER saves a backup before replacing the launcher file. A portable AppImage launched from another path updates manually.
+Windows, deb and rpm use manual downloads. Arch packages update through pacman. On Linux x86_64, Kepler can replace the per-user launcher AppImage at `~/.local/share/kepler/Kepler.AppImage` after GitHub CLI verifies both the immutable release and its selected asset. Kepler saves a backup before replacing the launcher file. A portable AppImage launched from another path updates manually.
 
 The release fails unless every preview has the release fuses: no RunAsNode, no `NODE_OPTIONS`, no `--inspect`, the app loads only from its asar, and file:// pages get no extra privileges, plus embedded asar integrity on Windows. `scripts/sign.cjs` sets them.
 
@@ -166,7 +166,7 @@ From a machine with an authenticated GitHub CLI, verify both the immutable relea
 
 ```sh
 tag=v0.1.5-beta.5
-asset=KEPLER-0.1.5-beta.5-linux-x86_64.AppImage
+asset=Kepler-0.1.5-beta.5-linux-x86_64.AppImage
 gh release verify "$tag" --repo autcir/kepler
 gh release verify-asset "$tag" "$asset" --repo autcir/kepler
 gh attestation verify "$asset" --repo autcir/kepler \

@@ -98,7 +98,7 @@ export const REQUIRED = ['.github/workflows/ci.yml', '.github/CODEOWNERS', '.git
 // fails when it would publish the phone app, whatever EXCLUDED says, or when a doc below stops saying which platforms
 // yoji runs on and that the phone app is left out.
 export const MAC_ONLY = "yoji runs on macOS today. Windows and Linux builds are in preview. The phone app isn't part of the open-source release.";
-export const KEPLER_RELEASE_SCOPE = "KEPLER ships a desktop beta for Arch and Omarchy. Windows and other Linux builds are previews. The phone app isn't part of the open-source release.";
+export const KEPLER_RELEASE_SCOPE = "Kepler ships a desktop beta for Arch and Omarchy. Windows and other Linux builds are previews. The phone app isn't part of the open-source release.";
 export const MAC_ONLY_DOCS = ['README.md', 'docs/self-hosting.md', 'CONTRIBUTING.md'];
 
 /** What breaks the Mac-only rule in an export of these paths, where read(path) gives a file's text. */

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 if [[ $(uname -m) != x86_64 ]]; then
-  printf '%s\n' 'KEPLER AppImage packaging currently requires x86_64.' >&2
+  printf '%s\n' 'Kepler AppImage packaging currently requires x86_64.' >&2
   exit 1
 fi
 
@@ -14,14 +14,14 @@ export YOJI_APP_ID=dev.kepler.desktop
 
 npm run build:electron
 package_version=$(node -p "require('./package.json').version")
-image_name="KEPLER-$package_version-linux-x86_64.AppImage"
+image_name="Kepler-$package_version-linux-x86_64.AppImage"
 electron-builder --linux AppImage --x64 --publish never \
   -c.linux.icon=resources/icon.png \
   -c.appImage.artifactName="$image_name"
 
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-cp "dist/$image_name" "$stage/KEPLER.AppImage"
+cp "dist/$image_name" "$stage/Kepler.AppImage"
 cp packaging/arch/{kepler,kepler.desktop,kepler.svg} "$stage/"
 arch_version=${package_version//-/_}
 sed "s/@VERSION@/$arch_version/" packaging/arch/PKGBUILD.in > "$stage/PKGBUILD"

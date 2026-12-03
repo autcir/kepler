@@ -206,7 +206,7 @@ export function registerWorkspaceEditor(isMain: (window: BrowserWindow | null) =
   }
 
   ipcHandle('workspace-editor:compatible-host', async ({ sender }, input: unknown) => {
-    if (!isMain(BrowserWindow.fromWebContents(sender))) throw new Error('Use KEPLER desktop to manage extensions.');
+    if (!isMain(BrowserWindow.fromWebContents(sender))) throw new Error('Use Kepler desktop to manage extensions.');
     if (!input || typeof input !== 'object') throw new Error('Invalid extension operation.');
     const { action, id, version } = input as Record<string, unknown>;
     const profile = join(app.getPath('userData'), 'compatible-editor');
@@ -251,7 +251,7 @@ export function registerWorkspaceEditor(isMain: (window: BrowserWindow | null) =
     const window = BrowserWindow.fromWebContents(sender);
     if (!window || !isMain(window)) throw new Error('The editor is available in the main window.');
     const defaultPath = typeof hint === 'string' && hint.length <= 4096 && isAbsolute(hint) && !hint.includes('\0') ? hint : undefined;
-    const result = await dialog.showOpenDialog(window, { title: 'Open KEPLER workspace', defaultPath, properties: ['openDirectory'] });
+    const result = await dialog.showOpenDialog(window, { title: 'Open Kepler workspace', defaultPath, properties: ['openDirectory'] });
     if (result.canceled || !result.filePaths[0]) return null;
     const root = realpathSync(resolve(result.filePaths[0]));
     rememberFolder(sender, root);

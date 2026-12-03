@@ -1,10 +1,10 @@
 // Français: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, Convex. Vous, as macOS and iOS use.
+// Product names stay as they are: Kepler, Convex. Vous, as macOS and iOS use.
 import type { Area } from '..';
 import type en from '../en/pairing';
 
 export default {
-  'pairing.add.title': 'Associer un autre yoji',
+  'pairing.add.title': 'Associer un autre Kepler',
   'pairing.add.why': 'Utilisez le Mac connecté à ce yoji. Ses tâches, connexions et réglages suivent, et vos autres comptes restent associés.',
   'pairing.overview.mac': 'Sur votre Mac, affichez un code d’association.',
   'pairing.overview.done': 'Vos tâches, votre boîte de réception et vos agents apparaissent ici.',
@@ -19,20 +19,20 @@ export default {
   'pairing.mac.shows': 'Votre Mac affiche alors un serveur et un code, comme ceux-ci :',
   'pairing.mac.sample': 'Exemple du serveur et du code affichés par votre Mac',
   'pairing.mac.next': 'Je vois le code',
-  'pairing.mac.noMac': 'Pas encore de yoji sur votre Mac ? Téléchargez-le sur yoji.sh et configurez-le d’abord.',
+  'pairing.mac.noMac': 'Pas encore de Kepler sur votre Mac ? Téléchargez-le sur yoji.sh et configurez-le d’abord.',
   'pairing.phone.body': 'Saisissez le serveur et le code affichés par votre Mac.',
   'pairing.phone.serverPlaceholder': 'tel qu’affiché sur votre Mac',
   'pairing.phone.hint': 'Majuscules et tirets n’ont pas d’importance. Un code fonctionne une fois, pendant 10 minutes.',
   'pairing.phone.checking': 'Association avec votre Mac…',
   'pairing.phone.badServer': 'Saisissez le serveur exactement comme votre Mac l’affiche, par exemple calm-otter-512.',
   'pairing.phone.pair': 'Associer',
-  'pairing.phone.claim': 'Vous configurez un nouveau serveur yoji ? Saisissez plutôt le code de revendication affiché par pnpm run setup.',
+  'pairing.phone.claim': 'Vous configurez un nouveau serveur Kepler ? Saisissez plutôt le code de revendication affiché par pnpm run setup.',
   'pairing.failed': 'L’association n’a pas fonctionné',
   'pairing.failedHint': 'Vérifiez le code sur votre Mac. S’il indique Expiré ou Utilisé, cliquez sur {new} et saisissez le nouveau code.',
   'pairing.retry': 'Réessayer',
   'pairing.done.title': 'Associé',
   'pairing.done.body': 'Vos tâches, votre boîte de réception, votre calendrier et vos agents arrivent.',
-  'pairing.done.open': 'Ouvrir yoji',
+  'pairing.done.open': 'Ouvrir Kepler',
   'pairing.settings.row': 'Association',
   'pairing.settings.rowPaired': 'Associé',
   'pairing.settings.with': 'à {name}',

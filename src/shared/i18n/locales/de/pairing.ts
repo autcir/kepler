@@ -1,11 +1,11 @@
 // Deutsch: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, Convex. Addresses the reader as du.
+// Product names stay as they are: Kepler, Convex. Addresses the reader as du.
 import type { Area } from '..';
 import type en from '../en/pairing';
 
 export default {
-  'pairing.add.title': 'Mit einem anderen yoji koppeln',
-  'pairing.add.why': 'Nutze den Mac, der bei diesem yoji angemeldet ist. Seine Aufgaben, Verbindungen und Einstellungen kommen mit, und deine anderen Konten bleiben gekoppelt.',
+  'pairing.add.title': 'Mit einem anderen Kepler koppeln',
+  'pairing.add.why': 'Nutze den Mac, der bei diesem Kepler angemeldet ist. Seine Aufgaben, Verbindungen und Einstellungen kommen mit, und deine anderen Konten bleiben gekoppelt.',
   'pairing.overview.mac': 'Zeig auf deinem Mac einen Kopplungscode an.',
   'pairing.overview.done': 'Deine Aufgaben, dein Posteingang und deine Agenten erscheinen hier.',
   'pairing.start': 'Kopplung starten',
@@ -13,13 +13,13 @@ export default {
   'pairing.step': 'Schritt {n} von {total}',
   'pairing.mac.title': 'Auf deinem Mac',
   'pairing.mac.open': 'Öffne yoji.',
-  'pairing.mac.settings': 'Drücke {keys} oder wähle {settings} im Menü „yoji“.',
+  'pairing.mac.settings': 'Drücke {keys} oder wähle {settings} im Menü „Kepler“.',
   'pairing.mac.devices': 'Klicke in der Seitenleiste auf {devices}.',
   'pairing.mac.show': 'Klicke unter {pair} auf {show}.',
   'pairing.mac.shows': 'Dein Mac zeigt dann einen Server und einen Code an, etwa so:',
   'pairing.mac.sample': 'Beispiel für Server und Code auf deinem Mac',
   'pairing.mac.next': 'Ich sehe den Code',
-  'pairing.mac.noMac': 'Noch kein yoji auf deinem Mac? Lade es von yoji.sh und richte es zuerst ein.',
+  'pairing.mac.noMac': 'Noch kein Kepler auf deinem Mac? Lade es von yoji.sh und richte es zuerst ein.',
   'pairing.phone.body': 'Gib den Server und den Code ein, die dein Mac anzeigt.',
   'pairing.phone.serverPlaceholder': 'wie auf deinem Mac',
   'pairing.phone.hint': 'Groß- und Kleinschreibung und Bindestriche sind egal. Ein Code gilt einmal, 10 Minuten lang.',
@@ -32,7 +32,7 @@ export default {
   'pairing.retry': 'Erneut versuchen',
   'pairing.done.title': 'Gekoppelt',
   'pairing.done.body': 'Deine Aufgaben, dein Posteingang, dein Kalender und deine Agenten sind unterwegs.',
-  'pairing.done.open': 'yoji öffnen',
+  'pairing.done.open': 'Kepler öffnen',
   'pairing.settings.row': 'Kopplung',
   'pairing.settings.rowPaired': 'Gekoppelt',
   'pairing.settings.with': 'mit {name}',

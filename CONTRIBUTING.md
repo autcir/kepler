@@ -1,6 +1,6 @@
 # Contributing to Kepler
 
-KEPLER ships a desktop beta for Arch and Omarchy. Windows and other Linux builds are previews. The phone app isn't part of the open-source release.
+Kepler ships a desktop beta for Arch and Omarchy. Windows and other Linux builds are previews. The phone app isn't part of the open-source release.
 
 Use Node.js 24 or newer and the pnpm version pinned in `package.json`.
 

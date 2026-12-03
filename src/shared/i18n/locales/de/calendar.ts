@@ -1,5 +1,5 @@
 // Deutsch: machine-translated first pass, awaiting review by a native speaker (see ../../REVIEW.md).
-// Product names stay as they are: yoji, yoji Agent, Captain, Capy, Convex, Slack, Asana, Google, Google Calendar, GitHub, Markdown, Finder, Mac. Addresses the reader as du.
+// Product names stay as they are: Kepler, Kepler Agent, Captain, Capy, Convex, Slack, Asana, Google, Google Calendar, GitHub, Markdown, Finder, Mac. Addresses the reader as du.
 import type { Area } from '..';
 import type en from '../en/calendar';
 
@@ -54,7 +54,7 @@ export default {
   'calendar.event.delete': 'Ereignis löschen',
   'calendar.event.editTime': 'Ereigniszeit bearbeiten',
   'calendar.event.viewOnly': 'Ereignis · nur ansehen',
-  'calendar.event.readOnly': 'yoji kann Ereignisse in {calendar} nicht bearbeiten.',
+  'calendar.event.readOnly': 'Kepler kann Ereignisse in {calendar} nicht bearbeiten.',
   'calendar.event.gone': 'Dieses Ereignis ist nicht mehr in deinem Kalender.',
 
   'calendar.card.going': 'Zugesagt',
@@ -85,7 +85,7 @@ export default {
   'calendar.choice.event': 'Ereignis',
   'calendar.choice.calendar': 'Kalender',
   'calendar.choice.sessionGoogle': 'Session · auch in Google Calendar',
-  'calendar.choice.sessionYoji': 'Session · nur in yoji',
+  'calendar.choice.sessionYoji': 'Session · nur in Kepler',
   'calendar.choice.eventPick': 'Ereignis · Kalender wählen',
   'calendar.choice.alsoShow': 'Auch in Google Calendar anzeigen',
   'calendar.choice.onlyYojiNote': 'Nur in yoji. Um Sessions in Google Calendar anzuzeigen, wähle einen Kalender unter Einstellungen → Integrationen.',

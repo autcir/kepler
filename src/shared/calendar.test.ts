@@ -116,8 +116,8 @@ describe('session calendar controls', () => {
 
   it('summarises what will happen in plain words', () => {
     expect(sessionSummary({ place: 'me@example.com', on: true })).toBe('Session · also on Google Calendar');
-    expect(sessionSummary({ place: 'me@example.com', on: false })).toBe('Session · only in yoji');
-    expect(sessionSummary(null)).toBe('Session · only in yoji');
+    expect(sessionSummary({ place: 'me@example.com', on: false })).toBe('Session · only in Kepler');
+    expect(sessionSummary(null)).toBe('Session · only in Kepler');
     expect(calendarPlace(family, me)).toBe('Family · me@example.com');
     expect(calendarPlace(family, undefined)).toBe('Family');
   });

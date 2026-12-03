@@ -44,7 +44,7 @@ export function AuthGate({ status, theme, onToggleTheme, onAuthenticated }: Auth
       <div className="cc-auth-card">
         <div className="cc-auth-brand" style={{ justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <img width="152" height="40" src={keplerLogo} alt="KEPLER by AutCir" />
+            <img width="152" height="40" src={keplerLogo} alt="Kepler" />
           </div>
           <button type="button" className="cc-btn cc-btn-ghost cc-btn-sm" onClick={onToggleTheme} title="Toggle theme">
             {themeMode === 'dark' ? <Sun size={14} /> : <Moon size={14} />}

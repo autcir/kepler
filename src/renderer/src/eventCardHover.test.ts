@@ -101,7 +101,7 @@ describe('calendar hover card', () => {
     expect(card()!.textContent).toContain('3:00 – 4:30 PM · 1h 30m');
     expect(card()!.textContent).toContain('YJ-7Write the launch post');
     expect(card()!.querySelector('.cal-card-tasks li.done')!.textContent).toContain('Pick the hero image');
-    expect(card()!.textContent).toContain('yoji session');
+    expect(card()!.textContent).toContain('Kepler session');
   });
 
   it('does not show for a block the pointer only passes over', () => {

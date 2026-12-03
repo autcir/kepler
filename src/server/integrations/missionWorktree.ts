@@ -45,7 +45,7 @@ export function removeCleanMissionWorktree(workingDirectory: string, baseCommitS
   const checkout = realpathSync(workingDirectory);
   const local = relative(root, checkout).split(sep);
   if (local.length !== 2 || !/^mission-[A-Za-z0-9]+$/.test(local[0]) || local[1] !== 'repo') {
-    throw new Error('This directory is outside KEPLER mission worktrees.');
+    throw new Error('This directory is outside Kepler mission worktrees.');
   }
   const status = inspectMissionDiff(checkout, baseCommitSha);
   if (status.currentCommitSha !== baseCommitSha || status.status) {

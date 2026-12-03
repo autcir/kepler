@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=KEPLER by AutCir
+Name=Kepler
 Comment=AI Engineering Command Center
 Comment[it]=Ambiente di sviluppo con agenti, editor, GitHub e Docker
 Exec=kepler
@@ -9,4 +9,4 @@ Icon=kepler
 Terminal=false
 Categories=Development;IDE;
 StartupWMClass=kepler
-Keywords=KEPLER;DevOps;IDE;Docker;GitHub;Agents;
+Keywords=Kepler;DevOps;IDE;Docker;GitHub;Agents;

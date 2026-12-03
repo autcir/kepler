@@ -50,5 +50,5 @@ export function compareReleaseVersions(left: number[], right: number[]) {
 
 
 export function workspaceAppImageNames(version: string): string[] {
-  return [`KEPLER-${version}-linux-x86_64.AppImage`];
+  return [`Kepler-${version}-linux-x86_64.AppImage`];
 }

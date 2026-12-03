@@ -580,7 +580,7 @@ describe('new sign-in notices', () => {
     sent.length = 0;
     expect(await t.action(internal.push.signInNotice, { id: note.id as Id<'signIns'> })).toBe(1);
     expect(sent).toEqual([
-      { to: ['ExponentPushToken[phone]'], title: 'New sign-in to yoji', body: 'Ada’s iPad (iOS) signed in just now. Not you? Review it in Settings › Devices.', sound: 'default', data: { signIn: note.id } },
+      { to: ['ExponentPushToken[phone]'], title: 'New sign-in to Kepler', body: 'Ada’s iPad (iOS) signed in just now. Not you? Review it in Settings › Devices.', sound: 'default', data: { signIn: note.id } },
     ]);
   });
 });

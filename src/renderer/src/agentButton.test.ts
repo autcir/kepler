@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// yoji Agent's way in on Mac: a grey blossom-and-"Agent" button under each Agents chat's composer, at its bottom-right edge, that
-// toggles the panel like ⌘J and lights only while the panel is open, with the three most recent yoji Agent chats as small
+// Kepler Agent's way in on Mac: a grey blossom-and-"Agent" button under each Agents chat's composer, at its bottom-right edge, that
+// toggles the panel like ⌘J and lights only while the panel is open, with the three most recent Kepler Agent chats as small
 // chips to its left. The sidebar has no entry any more.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -54,7 +54,7 @@ const render = (el: ReactElement) => {
   root ??= createRoot(document.body.appendChild(document.createElement('div')));
   act(() => root!.render(el));
 };
-const entry = () => document.querySelector<HTMLButtonElement>('.ya-entry[aria-label="yoji Agent"]')!;
+const entry = () => document.querySelector<HTMLButtonElement>('.ya-entry[aria-label="Kepler Agent"]')!;
 const chips = () => [...document.querySelectorAll<HTMLButtonElement>('.ya-chat')];
 const chat = (id: string, title: string, updatedAt: number, more: Partial<AgentChat> = {}) => ({ _id: id, title, updatedAt, working: false, ...more }) as AgentChat;
 
@@ -73,11 +73,11 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('yoji Agent button', () => {
-  it('is the grey blossom with the word Agent, named yoji Agent, with ⌘J in its tooltip', () => {
+describe('Kepler Agent button', () => {
+  it('is the grey blossom with the word Agent, named Kepler Agent, with ⌘J in its tooltip', () => {
     render(createElement(AgentButton));
-    expect(entry().getAttribute('aria-label')).toBe('yoji Agent');
-    expect(entry().title).toBe('yoji Agent  ⌘J');
+    expect(entry().getAttribute('aria-label')).toBe('Kepler Agent');
+    expect(entry().title).toBe('Kepler Agent  ⌘J');
     expect(entry().textContent).toBe('Agent');
     expect(entry().querySelectorAll('svg.ya-mk path.c')).toHaveLength(5);
   });
@@ -119,7 +119,7 @@ describe('yoji Agent button', () => {
     expect(getUI()).toMatchObject({ agent: true, agentMin: false });
   });
 
-  it('pulses the blossom while yoji is working', () => {
+  it('pulses the blossom while Kepler is working', () => {
     data.messages = [{ _id: 'm1', role: 'assistant', status: 'working' } as unknown as AgentMessage];
     render(createElement(AgentButton));
     expect(entry().querySelector('.ya-mk')!.classList.contains('live')).toBe(true);
@@ -127,7 +127,7 @@ describe('yoji Agent button', () => {
 });
 
 describe('the recent chats beside it', () => {
-  it('shows the three most recent yoji Agent chats to the left of the Agent button, the newest next to it', () => {
+  it('shows the three most recent Kepler Agent chats to the left of the Agent button, the newest next to it', () => {
     expect(RECENT_CHATS).toBe(3);
     data.chats = [chat('a', 'test', 2_000), chat('b', 'what was the task for the video due today', 5_000), chat('c', 'Plan my week', 4_000), chat('d', 'Oldest one', 1_000)];
     render(createElement(AgentButton));
@@ -165,7 +165,7 @@ describe('the recent chats beside it', () => {
     expect(getUI()).toMatchObject({ agent: true, agentMin: false });
   });
 
-  it('marks a chat yoji is working in with a spinner', () => {
+  it('marks a chat Kepler is working in with a spinner', () => {
     data.chats = [chat('a', 'Busy one', 2_000, { working: true }), chat('b', 'Quiet one', 1_000)];
     render(createElement(AgentButton));
     expect(chips()[1]!.querySelector('[aria-label="Working"] .ya-spin')).not.toBeNull();

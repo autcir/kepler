@@ -1,4 +1,4 @@
-// yoji Agent on Mac: the ⌘J panel on the right, laid out as a chat. Your messages sit right in a quiet
+// Kepler Agent on Mac: the ⌘J panel on the right, laid out as a chat. Your messages sit right in a quiet
 // bubble; the agent's replies have none: a work line (each step a compact row while it works, folded into "Worked for
 // 8 seconds" once it answers), its change cards, then the answer. The composer sends on Return, takes a new line on
 // ⇧Return and turns Send into Stop while the agent works. Cards keep one primary action each. Minimize folds the panel
@@ -520,7 +520,7 @@ export function Reply({ conn, m, onChoice, onRetry, onToggle, last }: { conn: Ag
 const appliedWhen = (at: number) => new Date(at).toLocaleDateString(locale(), { month: 'short', day: 'numeric' });
 
 /**
- * Which standing instructions and skills this reply ran with (Settings › yoji Agent): one quiet line under the answer
+ * Which standing instructions and skills this reply ran with (Settings › Kepler Agent): one quiet line under the answer
  * that opens to the list, each row opening that page.
  */
 function Applied({ applied }: { applied: AgentMessage['applied'] }): ReactElement | null {
@@ -607,7 +607,7 @@ function Start({ items, onPick }: { items: Suggestion[]; onPick: (s: Suggestion)
   );
 }
 
-/** Before the first message when no model can answer: yoji Agent would only fail after you typed. */
+/** Before the first message when no model can answer: Kepler Agent would only fail after you typed. */
 function NoModel(): ReactElement {
   const t = useT();
   return (
@@ -858,7 +858,7 @@ export function AgentPanel(): ReactElement {
   const canSend = !busy && !noModel && !!text.trim() && phase !== 'starting' && phase !== 'finalizing';
 
   return (
-    <aside ref={panel} className="ya-panel" role="complementary" aria-label="yoji Agent" tabIndex={-1} onKeyDown={(e) => {
+    <aside ref={panel} className="ya-panel" role="complementary" aria-label="Kepler Agent" tabIndex={-1} onKeyDown={(e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         e.stopPropagation();
@@ -867,7 +867,7 @@ export function AgentPanel(): ReactElement {
     }}>
       <div className="ya-ph">
         <AgentMark size={16} live={busy} />
-        <span className="ttl" title={title ?? undefined}>{title ?? 'yoji Agent'}</span>
+        <span className="ttl" title={title ?? undefined}>{title ?? 'Kepler Agent'}</span>
         {modelName ? <span className="ya-modelchip" title={chatId ? t('agents.panel.modelRuns') : t('agents.panel.modelStarts')}>{modelName}</span> : null}
         <span className="sp" />
         <button type="button" className="ya-ib" title={keyText(t('agents.panel.newChatKeys', { keys: '⌘N' }))} aria-label={t('chats.new')} disabled={empty} onClick={fresh}>{I.compose}</button>
@@ -1058,7 +1058,7 @@ export function AgentPill(): ReactElement | null {
   const conn = useAgentConn(), chatId = useAgentChat(), chats = useAgentChats(conn), live = useAgentMessages(conn, chatId);
   const outbox = useAgentOutbox(), busy = answering(withStops(live, outbox)) || sendsIn(outbox, chatId, chatId ? live : undefined).some((s) => !s.failed);
   const tabs = useAgentTabs(), open = chats?.find((c) => c._id === chatId);
-  const title = open?.title ?? 'yoji Agent';
+  const title = open?.title ?? 'Kepler Agent';
   const others = tabs.tabs.filter((id) => id !== tabOf(chatId)).flatMap<{ id: string | null; title: string; mark: ChatMark }>((id) => {
     if (id === NEW_TAB) return [{ id: null, title: t('chats.new'), mark: null }];
     const c = chats?.find((x) => x._id === id);
