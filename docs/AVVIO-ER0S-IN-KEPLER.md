@@ -26,7 +26,7 @@ Macchina: PC di Ciro, carico sotto 3 per tutta la prova, tutti i comandi con `ni
 | Test, dopo le modifiche | 365 file: 250 passano, 115 cadono (gli stessi). 2689 test passano, 183 cadono, 1 saltato. 65 secondi. |
 | `src/server` da solo | 23 file, 92 test, tutti verdi |
 | Server web (`tsx server.ts`, porta 3917, solo 127.0.0.1) | parte in meno di 10 secondi |
-| Interfaccia nel browser senza finestra (`chrome-autcir`) | si crea l'account del titolare e si apre la console. Console: 3 errori, tutti prima dell'accesso (2 × 401 di `auth/me`, 1 × 404 di `favicon.ico`). Dopo l'accesso: 0 errori, 35 richieste, tutte 200. |
+| Interfaccia nel browser senza finestra (`chrome-autcir`) | si crea l'account del titolare e si apre la console. Console: 3 errori, tutti prima dell'accesso (2 × 401 di `auth/me`, 1 × 404 di `favicon.ico`). Dopo l'accesso: 0 errori in console, tutte le richieste dell'API a 200. |
 
 I 115 file rossi sono tutti codice vecchio di Yoji e Convex: `renderer` 76, `convex` 22, `shared` 10, `scripts` 4, `main` 3. Non ne cade nessuno in `src/server`. La causa è la cartella `private/` che manca (`callName is not a function`). È il punto «pulizia legacy» della verifica.
 
@@ -47,7 +47,7 @@ Repo registrato con `localPath` uguale al worktree `~/.cache/wt/prova-kepler` (c
 
 | Passo | Modello | Commit | Segnato «completed» |
 |---|---|---|---|
-| Piano a 1 passo (documenti, `docs/esiti/prova-kepler.md`, una riga) | Sonnet 5.5 | 22:45:22 | 22:45:27 (5 secondi dopo) |
+| Piano a 1 passo (documenti, `docs/esiti/prova-kepler.md`, una riga; lanciato prima della correzione MCP qui sotto) | Sonnet 5.5 | 22:45:22 | 22:45:27 (5 secondi dopo) |
 | Piano a 2 passi, passo 1 (review) | Opus 5.5 | 22:46:55 | 22:47:01 (6 secondi dopo) |
 | Piano a 2 passi, passo 2 (documentazione), partito da solo | Sonnet 5.5 | 22:47:13 | 22:47:19 (6 secondi dopo) |
 
