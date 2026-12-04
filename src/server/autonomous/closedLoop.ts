@@ -487,6 +487,7 @@ export async function advanceClosedLoopExecution(
 
   // Stage 5: Executing (dispatches to real OpenHands if connected; otherwise prepares supervised execution package)
   const ohIntegration = state.integrations.find((i) => i.id === 'openhands');
+  let dispatchedToRunner = false;
   let executionNote =
     'OpenHands Agent Server not connected — executed Governor supervised verification & remediation preparation without external code runner.';
   if (ohIntegration?.endpointUrl && ohIntegration.status === 'connected') {
@@ -500,6 +501,7 @@ export async function advanceClosedLoopExecution(
       },
     );
     if (dispatchRes.ok) {
+      dispatchedToRunner = true;
       executionNote = `Dispatched real OpenHands sandbox run (${dispatchRes.externalRunId || 'accepted'}) for ${wf.repositoryFullName}.`;
     } else {
       executionNote = redactSecrets(
@@ -509,8 +511,11 @@ export async function advanceClosedLoopExecution(
   }
   if (plan) {
     plan.stage = 'execution';
-    for (const s of plan.steps) {
-      if (s.status === 'ready' || s.status === 'pending') s.status = 'completed';
+    // A step is finished only by the runner that executes it: without a dispatch it keeps its status.
+    if (dispatchedToRunner) {
+      for (const s of plan.steps) {
+        if (s.status === 'ready') s.status = 'running';
+      }
     }
   }
   appendStage(wf, 'executing', 'ok', executionNote, 'governor:executor', wf.planId);

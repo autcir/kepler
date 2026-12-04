@@ -1,0 +1,145 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { HerdrSession, OrchestrationPlan, OrchestrationStep, Repository } from '../../shared/commandCenter';
+import { CommandCenterStore } from '../store';
+
+const spawnHerdrPane = vi.hoisted(() =>
+  vi.fn(async () => ({
+    ok: true,
+    executionMode: 'live_herdr_cli' as const,
+    output: 'ready',
+    state: 'running' as const,
+    nativePaneId: 'w9:p9',
+  })),
+);
+
+vi.mock('./herdr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./herdr')>()),
+  spawnHerdrPane,
+}));
+
+import { HerdrLiveMonitor } from './herdrLiveMonitor';
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-C', cwd, ...args], {
+    encoding: 'utf8',
+  }).trim();
+
+function step(id: string, status: OrchestrationStep['status'], dependsOnStepIds: string[] = []): OrchestrationStep {
+  return { id, order: 1, title: id, verticalId: 'v02-backend', dependsOnStepIds, status, evidence: [] };
+}
+
+describe('HerdrLiveMonitor step advance', () => {
+  let root: string;
+  let originalHome: string | undefined;
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'kepler-monitor-'));
+    originalHome = process.env.HOME;
+    process.env.HOME = join(root, 'home');
+    mkdirSync(process.env.HOME, { recursive: true });
+  });
+
+  afterAll(() => {
+    process.env.HOME = originalHome;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function setup(name: string) {
+    const repoDir = join(root, name);
+    mkdirSync(repoDir, { recursive: true });
+    git(repoDir, 'init', '-q', '-b', 'main');
+    writeFileSync(join(repoDir, 'a.txt'), 'a\n');
+    git(repoDir, 'add', 'a.txt');
+    git(repoDir, 'commit', '-q', '-m', 'base');
+    const baseCommitSha = git(repoDir, 'rev-parse', 'HEAD');
+
+    const store = new CommandCenterStore(join(root, `${name}.json`));
+    const state = store.getState();
+    const plan = {
+      id: 'plan-1',
+      sessionId: 'ses-1',
+      projectId: 'prj-1',
+      objective: 'Docs',
+      steps: [step('s1', 'running'), step('s2', 'pending', ['s1'])],
+      evidence: [],
+      stage: 'execution',
+    } as unknown as OrchestrationPlan;
+    state.orchestrationPlans.push(plan);
+    state.repositories.push({ id: 'rep-1', projectId: 'prj-1', localPath: repoDir } as unknown as Repository);
+    const session = {
+      id: 'hsess-1',
+      paneId: 'w9:p1',
+      cliId: 'claude-code',
+      cliName: 'Claude Code',
+      workingDirectory: repoDir,
+      branchName: 'kepler/test',
+      baseCommitSha,
+      planId: plan.id,
+      stepId: 's1',
+      terminalBuffer: [],
+      state: 'completed',
+    } as unknown as HerdrSession;
+    const monitor = new HerdrLiveMonitor(store);
+    const advance = (monitor as unknown as {
+      advanceLinkedPlanStepAndAutoLearn(s: HerdrSession, ts: string): Promise<void>;
+    }).advanceLinkedPlanStepAndAutoLearn.bind(monitor);
+    return { repoDir, plan, session, advance };
+  }
+
+  it('keeps the step open when the pane finished without a commit in the worktree', async () => {
+    spawnHerdrPane.mockClear();
+    const { plan, session, advance } = setup('nocommit');
+
+    await advance(session, new Date().toISOString());
+
+    expect(plan.steps[0].status).toBe('review_required');
+    expect(plan.steps[0].completedAt).toBeUndefined();
+    expect(plan.steps[1].status).toBe('pending');
+    expect(spawnHerdrPane).not.toHaveBeenCalled();
+  });
+
+  it('trusts the commit over error words in the terminal text', async () => {
+    spawnHerdrPane.mockClear();
+    const { repoDir, plan, session, advance } = setup('noisy');
+    writeFileSync(join(repoDir, 'c.txt'), 'c\n');
+    git(repoDir, 'add', 'c.txt');
+    git(repoDir, 'commit', '-q', '-m', 'work');
+    session.terminalBuffer = [{ timestamp: 't', stream: 'stdout', text: 'SessionStart:startup hook failed' }];
+
+    await advance(session, new Date().toISOString());
+
+    expect(plan.steps[0].status).toBe('completed');
+  });
+
+  it('marks the step failed when there is no commit and the terminal shows errors', async () => {
+    spawnHerdrPane.mockClear();
+    const { plan, session, advance } = setup('failing');
+    session.terminalBuffer = [{ timestamp: 't', stream: 'stderr', text: 'error: boom' }];
+
+    await advance(session, new Date().toISOString());
+
+    expect(plan.steps[0].status).toBe('failed');
+    expect(spawnHerdrPane).not.toHaveBeenCalled();
+  });
+
+  it('completes the step after a real commit and starts the next step by itself', async () => {
+    spawnHerdrPane.mockClear();
+    const { repoDir, plan, session, advance } = setup('committed');
+    writeFileSync(join(repoDir, 'b.txt'), 'b\n');
+    git(repoDir, 'add', 'b.txt');
+    git(repoDir, 'commit', '-q', '-m', 'work');
+
+    await advance(session, new Date().toISOString());
+
+    expect(plan.steps[0].status).toBe('completed');
+    expect(plan.steps[1].status).toBe('running');
+    expect(spawnHerdrPane).toHaveBeenCalledTimes(1);
+    const launch = (spawnHerdrPane.mock.calls[0] as unknown as [{ cliArgs?: string[] }])[0];
+    expect(launch.cliArgs?.join(' ')).not.toContain('enableAllProjectMcpServers');
+    expect(launch.cliArgs).toContain('--strict-mcp-config');
+  });
+});

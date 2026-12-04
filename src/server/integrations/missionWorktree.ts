@@ -91,6 +91,17 @@ export function createMissionWorktree(repositoryPath: string, missionSlug?: stri
   };
 }
 
+/** True when the checkout holds at least one commit on top of the base the mission started from. */
+export function hasCommitsSince(workingDirectory: string, baseCommitSha: string): boolean {
+  try {
+    if (!/^[0-9a-f]{7,64}$/i.test(baseCommitSha)) return false;
+    const count = git(workingDirectory, ['rev-list', '--count', `${baseCommitSha}..HEAD`]);
+    return Number.parseInt(count, 10) > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function removeCleanMissionWorktree(workingDirectory: string, baseCommitSha: string): void {
   const checkout = assertMissionWorktreeBoundary(workingDirectory);
   const status = inspectMissionDiff(checkout, baseCommitSha);
