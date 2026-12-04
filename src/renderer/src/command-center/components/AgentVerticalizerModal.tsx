@@ -8,6 +8,7 @@ import {
   Play,
   Plus,
   Plug,
+  Puzzle,
   Sparkles,
   Terminal,
   Trash2,
@@ -24,6 +25,7 @@ import type {
   HerdrCliProfile,
   Project,
 } from '../../../../shared/commandCenter';
+import type { InstalledMcpServer, InstalledPlugin } from '../../../../shared/storeCatalog';
 import { api } from '../apiClient';
 
 export type AgentStudioMode = 'agent' | 'vertical';
@@ -38,6 +40,8 @@ export interface AgentVerticalizerModalProps {
   verticalCliBindings?: Record<string, string>;
   skills?: AgentSkill[];
   capabilities?: CapabilityRegistryEntry[];
+  mcpServers?: InstalledMcpServer[];
+  plugins?: InstalledPlugin[];
   herdrCatalog: HerdrCliProfile[];
   canGovern: boolean;
   onClose: () => void;
@@ -57,6 +61,8 @@ export function AgentVerticalizerModal({
   verticalCliBindings = {},
   skills = [],
   capabilities = [],
+  mcpServers = [],
+  plugins = [],
   herdrCatalog,
   canGovern,
   onClose,
@@ -80,6 +86,10 @@ export function AgentVerticalizerModal({
   const [agentSystemPrompt, setAgentSystemPrompt] = useState('');
   const [agentSkills, setAgentSkills] = useState<string[]>([]);
   const [agentMcps, setAgentMcps] = useState<string[]>([]);
+  const [agentPlugins, setAgentPlugins] = useState<string[]>([]);
+  const [agentPreferredCliId, setAgentPreferredCliId] = useState('');
+  const [agentMaxConcurrentRuns, setAgentMaxConcurrentRuns] = useState(3);
+  const [agentMaxCostPerRunUsd, setAgentMaxCostPerRunUsd] = useState(10);
   const [launchAfterCreate, setLaunchAfterCreate] = useState(false);
   const [showYamlImport, setShowYamlImport] = useState(false);
   const [yamlDraft, setYamlDraft] = useState('');
@@ -117,6 +127,10 @@ export function AgentVerticalizerModal({
     setAgentSystemPrompt(agent.systemPrompt || '');
     setAgentSkills(agent.assignedSkillSlugs || []);
     setAgentMcps(agent.assignedMcpServerIds || []);
+    setAgentPlugins(agent.assignedPluginIds || []);
+    setAgentPreferredCliId(agent.preferredCliId || '');
+    setAgentMaxConcurrentRuns(agent.maxConcurrentRuns ?? 3);
+    setAgentMaxCostPerRunUsd(agent.maxCostPerRunUsd ?? 10);
     setLaunchAfterCreate(false);
   }
 
@@ -132,6 +146,10 @@ export function AgentVerticalizerModal({
     setAgentSystemPrompt('');
     setAgentSkills([]);
     setAgentMcps([]);
+    setAgentPlugins([]);
+    setAgentPreferredCliId('');
+    setAgentMaxConcurrentRuns(3);
+    setAgentMaxCostPerRunUsd(10);
     setLaunchAfterCreate(false);
   }
 
@@ -196,11 +214,15 @@ export function AgentVerticalizerModal({
           assignedVerticalIds: agentVerticalId ? [agentVerticalId] : [],
           assignedSkillSlugs: agentSkills,
           assignedMcpServerIds: agentMcps,
+          assignedPluginIds: agentPlugins,
+          preferredCliId: agentPreferredCliId || undefined,
+          maxConcurrentRuns: agentMaxConcurrentRuns,
+          maxCostPerRunUsd: agentMaxCostPerRunUsd,
           supportedTools: tools,
           projectPermissions: agentProjectId ? [agentProjectId] : [],
         });
         await onRefreshAll?.();
-        onToast(`Updated agent "${trimmed}" (${agentSkills.length} skills, ${agentMcps.length} MCP capabilities).`);
+        onToast(`Updated agent "${trimmed}" (${agentSkills.length} skills, ${agentMcps.length} MCP, ${agentPlugins.length} plugins).`);
         resetAgentForm();
         onClose();
       } else {
@@ -214,6 +236,10 @@ export function AgentVerticalizerModal({
           assignedVerticalIds: agentVerticalId ? [agentVerticalId] : [],
           assignedSkillSlugs: agentSkills,
           assignedMcpServerIds: agentMcps,
+          assignedPluginIds: agentPlugins,
+          preferredCliId: agentPreferredCliId || undefined,
+          maxConcurrentRuns: agentMaxConcurrentRuns,
+          maxCostPerRunUsd: agentMaxCostPerRunUsd,
           capabilities: [agentType, ...(agentVerticalId ? [agentVerticalId] : [])],
           supportedTools: tools,
         });
@@ -614,6 +640,49 @@ export function AgentVerticalizerModal({
               </label>
             </div>
 
+            <div className="kp-form-grid-3">
+              <label className="kp-field">
+                <span>Default Herdr CLI</span>
+                <select
+                  className="cc-select cc-mono"
+                  value={agentPreferredCliId}
+                  onChange={(e) => setAgentPreferredCliId(e.target.value)}
+                >
+                  <option value="">Inherit from Vertical</option>
+                  {herdrCatalog.map((cli) => (
+                    <option key={cli.id} value={cli.id}>
+                      {cli.name} ({cli.binary})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="kp-field">
+                <span>Max Concurrent Runs</span>
+                <input
+                  className="cc-input cc-mono"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={agentMaxConcurrentRuns}
+                  onChange={(e) => setAgentMaxConcurrentRuns(Math.max(1, Number(e.target.value) || 1))}
+                />
+              </label>
+
+              <label className="kp-field">
+                <span>Max Cost / Run (USD)</span>
+                <input
+                  className="cc-input cc-mono"
+                  type="number"
+                  step="0.5"
+                  min={0.25}
+                  max={200}
+                  value={agentMaxCostPerRunUsd}
+                  onChange={(e) => setAgentMaxCostPerRunUsd(Math.max(0.25, Number(e.target.value) || 1))}
+                />
+              </label>
+            </div>
+
             <label className="kp-field">
               <span>Agent System Prompt &amp; Guardrails</span>
               <textarea
@@ -650,24 +719,63 @@ export function AgentVerticalizerModal({
               </div>
             )}
 
-            {/* Per-Agent MCP Capability Assignment Picker */}
-            {capabilities.length > 0 && (
+            {/* Per-Agent MCP Server & Capability Assignment Picker */}
+            {(mcpServers.length > 0 || capabilities.length > 0) && (
               <div className="kp-field">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <Plug size={11} style={{ color: 'var(--kp-blue-bright)' }} />
-                  Assigned MCP &amp; Capabilities ({agentMcps.length} selected)
+                  Assigned MCP Servers ({agentMcps.length} selected)
                 </span>
                 <div className="kp-studio-pick-grid">
-                  {capabilities.slice(0, 8).map((cap) => {
-                    const active = agentMcps.includes(cap.id);
+                  {mcpServers.map((srv) => {
+                    const active = agentMcps.includes(srv.id);
                     return (
                       <button
-                        key={cap.id}
+                        key={srv.id}
                         type="button"
                         className={`kp-studio-pick-chip${active ? ' active' : ''}`}
-                        onClick={() => toggleSelection(agentMcps, cap.id, setAgentMcps)}
+                        onClick={() => toggleSelection(agentMcps, srv.id, setAgentMcps)}
                       >
-                        <span className="kp-ag-truncate">{cap.providerName}</span>
+                        <span className="kp-ag-truncate">{srv.name}</span>
+                      </button>
+                    );
+                  })}
+                  {mcpServers.length === 0 &&
+                    capabilities.slice(0, 8).map((cap) => {
+                      const active = agentMcps.includes(cap.id);
+                      return (
+                        <button
+                          key={cap.id}
+                          type="button"
+                          className={`kp-studio-pick-chip${active ? ' active' : ''}`}
+                          onClick={() => toggleSelection(agentMcps, cap.id, setAgentMcps)}
+                        >
+                          <span className="kp-ag-truncate">{cap.providerName}</span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+
+            {/* Per-Agent IDE Plugins Assignment Picker */}
+            {plugins.length > 0 && (
+              <div className="kp-field">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Puzzle size={11} style={{ color: 'var(--cc-accent)' }} />
+                  Assigned IDE Plugins ({agentPlugins.length} selected)
+                </span>
+                <div className="kp-studio-pick-grid">
+                  {plugins.map((plg) => {
+                    const active = agentPlugins.includes(plg.id);
+                    return (
+                      <button
+                        key={plg.id}
+                        type="button"
+                        className={`kp-studio-pick-chip${active ? ' active' : ''}`}
+                        onClick={() => toggleSelection(agentPlugins, plg.id, setAgentPlugins)}
+                      >
+                        <span className="kp-ag-truncate">{plg.name}</span>
                       </button>
                     );
                   })}

@@ -1,9 +1,12 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import express from 'express';
 import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import { createApiRouter } from './src/server/api';
 import { AutonomousGovernorDaemon } from './src/server/autonomous/daemon';
+import { HerdrLiveMonitor } from './src/server/integrations/herdrLiveMonitor';
+import { shutdownMcpStdioPool } from './src/server/integrations/mcpStdio';
+import { configureVaultKeyFile } from './src/server/security';
 import { CommandCenterStore } from './src/server/store';
 
 function resolveServerArgs(): { port: number; host: string } {
@@ -49,6 +52,10 @@ async function startServer(): Promise<void> {
   const { port, host } = resolveServerArgs();
   const app = express();
   const store = new CommandCenterStore(process.env.AUTCIR_STATE_FILE || undefined);
+  const vaultKeyPath =
+    process.env.KEPLER_VAULT_KEY_PATH?.trim() ||
+    resolve(dirname(store.getStorageStats().dbPath), '.kepler-vault.key');
+  configureVaultKeyFile(vaultKeyPath);
 
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
@@ -69,8 +76,9 @@ async function startServer(): Promise<void> {
       const reqHost = req.headers['x-forwarded-host']?.toString().split(',')[0]?.trim() || req.headers.host;
       if (isAllowedOrigin(origin, reqHost)) {
         res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader('Vary', 'Origin');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Kepler-Client');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       } else {
         res.status(403).json({ error: 'Cross-origin API request denied by CORS policy' });
@@ -86,6 +94,9 @@ async function startServer(): Promise<void> {
 
   const daemon = new AutonomousGovernorDaemon(store, 'embedded_bff');
   daemon.start();
+
+  const herdrMonitor = new HerdrLiveMonitor(store, 4500);
+  herdrMonitor.start();
 
   app.use('/api/v1', createApiRouter(store, undefined, daemon, { allowHostWorkspace: ['127.0.0.1', 'localhost', '::1', '0.0.0.0'].includes(host) }));
 
@@ -151,7 +162,7 @@ export class ErrorOverlay extends HTMLElement {}
 
     vite = await createViteServer({
       configFile: resolve(process.cwd(), 'vite.web.config.ts'),
-      server: { middlewareMode: true, hmr: false, ws: false },
+      server: { middlewareMode: true, hmr: false, ws: false, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -175,7 +186,9 @@ export class ErrorOverlay extends HTMLElement {}
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[AutCir DevOps Command Center] Received ${signal}, shutting down cleanly...`);
+    herdrMonitor.stop();
     daemon.stop();
+    shutdownMcpStdioPool();
     httpServer.close(async () => {
       try {
         if (vite) await vite.close();

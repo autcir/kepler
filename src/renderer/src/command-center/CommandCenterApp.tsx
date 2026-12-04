@@ -62,7 +62,6 @@ import {
   getThemeById,
   DEFAULT_WORKSPACE_THEME,
   resolveThemeId,
-  toggleLightDarkTheme,
   type AutCirThemeId,
 } from './themes';
 
@@ -180,18 +179,6 @@ export function CommandCenterApp(): ReactElement {
     [showToast],
   );
 
-  const handleToggleTheme = useCallback(() => {
-    setThemeId((prev) => {
-      const next = toggleLightDarkTheme(prev);
-      try {
-        window.localStorage.setItem(THEME_STORAGE_KEY, next);
-      } catch {
-        // Ignore storage errors.
-      }
-      return next;
-    });
-  }, []);
-
   useEffect(() => {
     if (!toastMsg) return;
     const t = setTimeout(() => setToastMsg(null), 4000);
@@ -224,6 +211,14 @@ export function CommandCenterApp(): ReactElement {
         const session = await api.openDesktopWorkspace();
         setSessionToken(session.token);
         setUser(session.user);
+      } else {
+        try {
+          const me = await api.getMe();
+          setUser(me.user);
+          setOrg(me.organization);
+        } catch {
+          // Not authenticated via HttpOnly session cookie yet; login view will render.
+        }
       }
       const status = await api.getAuthStatus();
       setAuthStatus(status);
@@ -544,7 +539,6 @@ export function CommandCenterApp(): ReactElement {
         erosConfigured={authStatus.erosConfigured}
         themeId={themeId}
         onSelectTheme={handleSelectTheme}
-        onToggleTheme={handleToggleTheme}
         onOpenPalette={() => setPaletteOpen(true)}
         paletteOpen={paletteOpen}
         onNavigate={(view) => {

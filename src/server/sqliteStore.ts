@@ -208,6 +208,30 @@ export class KeplerSqliteAdapter {
 
       CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
       CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
+
+      CREATE TABLE IF NOT EXISTS herdr_terminal_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        text TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_herdr_logs_session ON herdr_terminal_logs(session_id, id DESC);
+
+      CREATE TABLE IF NOT EXISTS repo_study_reports_wal (
+        id TEXT PRIMARY KEY,
+        json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_repo_study_created ON repo_study_reports_wal(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS herdr_machines_wal (
+        id TEXT PRIMARY KEY,
+        json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
     // Safe migration for pre-existing databases created before metrics_json existed
     try {
@@ -551,19 +575,140 @@ export class KeplerSqliteAdapter {
     this.db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(nowMs);
   }
 
-  getStats(): { engine: 'sqlite-wal' | 'json-fallback'; dbPath: string; auditRows: number; streamTurns: number; checkpoints: number } {
+  appendHerdrTerminalLines(
+    sessionId: string,
+    lines: Array<{ timestamp: string; stream: 'stdout' | 'stderr' | 'system' | 'prompt'; text: string }>,
+  ): void {
+    if (!this.db || lines.length === 0) return;
+    const stmt = this.db.prepare(
+      'INSERT INTO herdr_terminal_logs (session_id, timestamp, stream, text) VALUES (?, ?, ?, ?)',
+    );
+    for (const line of lines) {
+      stmt.run(sessionId, line.timestamp, line.stream, line.text);
+    }
+    // Keep at most 2000 rows per session in SQLite WAL
+    this.db
+      .prepare(
+        `DELETE FROM herdr_terminal_logs
+         WHERE session_id = ?
+           AND id NOT IN (
+             SELECT id FROM herdr_terminal_logs WHERE session_id = ? ORDER BY id DESC LIMIT 2000
+           )`,
+      )
+      .run(sessionId, sessionId);
+  }
+
+  listHerdrTerminalLines(
+    sessionId: string,
+    limit = 400,
+  ): Array<{ timestamp: string; stream: 'stdout' | 'stderr' | 'system' | 'prompt'; text: string }> {
+    if (!this.db) return [];
+    const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit)));
+    const rows = this.db
+      .prepare(
+        `SELECT timestamp, stream, text
+         FROM (
+           SELECT id, timestamp, stream, text
+           FROM herdr_terminal_logs
+           WHERE session_id = ?
+           ORDER BY id DESC
+           LIMIT ?
+         )
+         ORDER BY id ASC`,
+      )
+      .all(sessionId, safeLimit);
+    return rows.map((row) => ({
+      timestamp: String(row.timestamp ?? ''),
+      stream:
+        row.stream === 'stderr' || row.stream === 'system' || row.stream === 'prompt' ? row.stream : 'stdout',
+      text: String(row.text ?? ''),
+    }));
+  }
+
+  deleteHerdrTerminalLines(sessionId: string): void {
+    if (!this.db) return;
+    this.db.prepare('DELETE FROM herdr_terminal_logs WHERE session_id = ?').run(sessionId);
+  }
+
+  saveRepoStudyReportWal(id: string, payload: unknown, createdAt: string): void {
+    if (!this.db) return;
+    this.db
+      .prepare(
+        `INSERT INTO repo_study_reports_wal (id, json, created_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET json = excluded.json`,
+      )
+      .run(id, JSON.stringify(payload), createdAt);
+  }
+
+  listRepoStudyReportsWal<T>(limit = 30): T[] {
+    if (!this.db) return [];
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const rows = this.db
+      .prepare('SELECT json FROM repo_study_reports_wal ORDER BY created_at DESC LIMIT ?')
+      .all(safeLimit);
+    const out: T[] = [];
+    for (const row of rows) {
+      const parsed = safeJsonParse<T | null>(row.json, null);
+      if (parsed) out.push(parsed);
+    }
+    return out;
+  }
+
+  deleteRepoStudyReportWal(id: string): void {
+    if (!this.db) return;
+    this.db.prepare('DELETE FROM repo_study_reports_wal WHERE id = ?').run(id);
+  }
+
+  saveHerdrMachineWal(id: string, payload: unknown, updatedAt: string): void {
+    if (!this.db) return;
+    this.db
+      .prepare(
+        `INSERT INTO herdr_machines_wal (id, json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at`,
+      )
+      .run(id, JSON.stringify(payload), updatedAt);
+  }
+
+  listHerdrMachinesWal<T>(): T[] {
+    if (!this.db) return [];
+    const rows = this.db.prepare('SELECT json FROM herdr_machines_wal ORDER BY updated_at DESC').all();
+    const out: T[] = [];
+    for (const row of rows) {
+      const parsed = safeJsonParse<T | null>(row.json, null);
+      if (parsed) out.push(parsed);
+    }
+    return out;
+  }
+
+  deleteHerdrMachineWal(id: string): void {
+    if (!this.db) return;
+    this.db.prepare('DELETE FROM herdr_machines_wal WHERE id = ?').run(id);
+  }
+
+  getStats(): {
+    engine: 'sqlite-wal' | 'json-fallback';
+    dbPath: string;
+    auditRows: number;
+    streamTurns: number;
+    checkpoints: number;
+    herdrLogRows: number;
+  } {
     if (!this.db) {
-      return { engine: 'json-fallback', dbPath: this.dbPath, auditRows: 0, streamTurns: 0, checkpoints: 0 };
+      return { engine: 'json-fallback', dbPath: this.dbPath, auditRows: 0, streamTurns: 0, checkpoints: 0, herdrLogRows: 0 };
     }
     const auditRow = this.db.prepare('SELECT COUNT(*) as c FROM audit_events').get();
     const turnsRow = this.db.prepare('SELECT COUNT(*) as c FROM brain_stream_turns').get();
     const cpRow = this.db.prepare('SELECT COUNT(*) as c FROM brain_checkpoints').get();
+    const herdrRow = this.db.prepare('SELECT COUNT(*) as c FROM herdr_terminal_logs').get();
     return {
       engine: 'sqlite-wal',
       dbPath: this.dbPath,
       auditRows: Number(auditRow?.c ?? 0),
       streamTurns: Number(turnsRow?.c ?? 0),
       checkpoints: Number(cpRow?.c ?? 0),
+      herdrLogRows: Number(herdrRow?.c ?? 0),
     };
   }
 

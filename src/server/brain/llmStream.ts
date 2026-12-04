@@ -14,8 +14,67 @@ import type {
 } from '../../shared/commandCenter';
 import type { CommandCenterStore } from '../store';
 import type { BrainArtifact, BrainToolTrace, RichBrainTurn } from '../sqliteStore';
+import { buildDynamicContextInjectionBlock } from '../../shared/storeCatalog';
+import { evaluateGovernanceProposal } from '../governor/policyEngine';
+import {
+  captureHerdrPaneOutput,
+  getHerdrCliDefinition,
+  sendPromptToHerdrPane,
+  spawnHerdrPane,
+  waitHerdrAgentState,
+} from '../integrations/herdr';
+import { callMcpStdioTool } from '../integrations/mcpStdio';
+import { materializeMissionContext } from '../integrations/missionContextMaterializer';
+import { createMissionWorktree, getMissionFullDiff } from '../integrations/missionWorktree';
+import { emitOtelSpan } from '../integrations/telemetryAndAlerts';
 import { redactSecrets, validateAndResolveExternalUrl } from '../security';
 import { realtimeBus } from '../realtimeBus';
+
+/**
+ * Compacts long Brain conversation histories into a structured digest of earlier turns
+ * plus verbatim recent turns so multi-hour threads never lose early architectural context.
+ */
+export function compactConversationHistory(
+  allTurns: RichBrainTurn[],
+  maxRecentTurns = 10,
+  maxTotalChars = 24_000,
+): { turns: Array<{ role: 'user' | 'assistant'; content: string }>; compactedCount: number; summary?: string } {
+  const nonEmpty = allTurns.filter((t) => t.content && t.content.trim().length > 0);
+  const totalChars = nonEmpty.reduce((sum, t) => sum + t.content.length, 0);
+  if (nonEmpty.length <= maxRecentTurns && totalChars <= maxTotalChars) {
+    return {
+      turns: nonEmpty.map((t) => ({ role: t.role === 'user' ? 'user' : 'assistant', content: t.content })),
+      compactedCount: 0,
+    };
+  }
+  const splitIdx = Math.max(1, nonEmpty.length - maxRecentTurns);
+  const older = nonEmpty.slice(0, splitIdx);
+  const recent = nonEmpty.slice(splitIdx);
+
+  const digestLines: string[] = [
+    `[Compacted Conversation Memory — ${older.length} earlier turn(s) summarized]`,
+  ];
+  for (const t of older.slice(-24)) {
+    const firstLine = t.content.replace(/\s+/g, ' ').trim().slice(0, 180);
+    const toolsUsed =
+      t.toolCalls && t.toolCalls.length > 0
+        ? ` (tools: ${t.toolCalls.slice(0, 4).map((tc) => tc.tool).join(', ')})`
+        : '';
+    digestLines.push(`- ${t.role.toUpperCase()}${toolsUsed}: ${firstLine}`);
+  }
+  const summary = digestLines.join('\n').slice(0, 5000);
+  return {
+    turns: [
+      { role: 'user' as const, content: summary },
+      ...recent.map((t) => ({
+        role: (t.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
+        content: t.content.slice(0, 3500),
+      })),
+    ],
+    compactedCount: older.length,
+    summary,
+  };
+}
 
 export interface BrainStreamAttachment {
   name: string;
@@ -32,11 +91,18 @@ export interface BrainStreamRequestInput {
   verticalId?: string;
   agentId?: string;
   cliId?: string;
+  modelId?: string;
+  routeId?: string;
+  activeSkillSlugs?: string[];
+  activeMcpIds?: string[];
+  activePluginIds?: string[];
+  includeBestPractices?: boolean;
   mode?: 'plan' | 'execute';
   attachments?: BrainStreamAttachment[];
 }
 
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+const ALLOWED_BUILTIN_GEMINI_MODELS = new Set(['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
 const MAX_AGENTIC_TOOL_ROUNDS = 4;
 
 function sendSse(res: Response, event: string, payload: unknown): void {
@@ -293,15 +359,75 @@ const WORKSPACE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   },
   {
     name: 'call_mcp_tool',
-    description: 'Invoke a tool on a configured and verified HTTPS MCP server registered in Kepler Integrations.',
+    description: 'Invoke a tool on any enabled IDE Store MCP server (HTTP JSON-RPC or local Stdio bridge) or legacy MCP integration.',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        serverName: { type: Type.STRING, description: 'Name or ID of the configured MCP integration.' },
+        serverName: { type: Type.STRING, description: 'Slug, ID, or name of the enabled Store MCP server.' },
         toolName: { type: Type.STRING, description: 'MCP tool name to execute.' },
         argumentsJson: { type: Type.STRING, description: 'Optional JSON string of arguments for the MCP tool.' },
       },
       required: ['serverName', 'toolName'],
+    },
+  },
+  {
+    name: 'herdr_spawn_vertical_agent',
+    description: 'Spawn a verticalized coding CLI agent inside an isolated Herdr git worktree with full materialized skills, Brain rules, and MCP config.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        cliId: { type: Type.STRING, description: 'Target Herdr CLI ID (e.g. claude-code, codex-cli, gemini-cli, opencode).' },
+        title: { type: Type.STRING, description: 'Short mission title.' },
+        prompt: { type: Type.STRING, description: 'Task instructions for the spawned agent.' },
+        verticalId: { type: Type.STRING, description: 'Optional engineering vertical ID (e.g. v02-backend, v03-frontend).' },
+        machineLabel: { type: Type.STRING, description: 'Optional remote SSH machine label registered in Herdr.' },
+      },
+      required: ['title', 'prompt'],
+    },
+  },
+  {
+    name: 'herdr_send_prompt',
+    description: 'Send a follow-up instruction prompt to an active Herdr agent session.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        sessionId: { type: Type.STRING, description: 'Herdr session ID or native paneId.' },
+        prompt: { type: Type.STRING, description: 'Prompt text to send.' },
+      },
+      required: ['sessionId', 'prompt'],
+    },
+  },
+  {
+    name: 'herdr_read_pane',
+    description: 'Read the latest terminal lines and live state from an active Herdr pane.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        sessionId: { type: Type.STRING, description: 'Herdr session ID or native paneId.' },
+      },
+      required: ['sessionId'],
+    },
+  },
+  {
+    name: 'herdr_wait_or_status',
+    description: 'Wait briefly for a Herdr agent pane to reach idle/blocked/done or list active Herdr sessions.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        sessionId: { type: Type.STRING, description: 'Optional Herdr session ID to wait on (omit to list all active sessions).' },
+        until: { type: Type.STRING, description: 'Target state: idle, blocked, or done.' },
+      },
+    },
+  },
+  {
+    name: 'herdr_collect_git_evidence',
+    description: 'Inspect the isolated git worktree diff and modified files produced by a Herdr session.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        sessionId: { type: Type.STRING, description: 'Herdr session ID.' },
+      },
+      required: ['sessionId'],
     },
   },
 ];
@@ -380,15 +506,71 @@ const GENERIC_TOOL_SPECS: Array<{
   },
   {
     name: 'call_mcp_tool',
-    description: 'Invoke a tool on a configured verified HTTPS MCP server.',
+    description: 'Invoke a tool on an enabled IDE Store MCP server (HTTP or Stdio) or legacy MCP integration.',
     parameters: {
       type: 'object',
       properties: {
-        serverName: { type: 'string', description: 'MCP integration name or ID.' },
+        serverName: { type: 'string', description: 'MCP server slug, ID, or name.' },
         toolName: { type: 'string', description: 'MCP tool name.' },
         argumentsJson: { type: 'string', description: 'Optional JSON string arguments.' },
       },
       required: ['serverName', 'toolName'],
+    },
+  },
+  {
+    name: 'herdr_spawn_vertical_agent',
+    description: 'Spawn a verticalized CLI coding agent in an isolated Herdr worktree.',
+    parameters: {
+      type: 'object',
+      properties: {
+        cliId: { type: 'string', description: 'Herdr CLI ID (claude-code, codex-cli, gemini-cli, opencode).' },
+        title: { type: 'string', description: 'Mission title.' },
+        prompt: { type: 'string', description: 'Task instructions.' },
+        verticalId: { type: 'string', description: 'Optional vertical ID.' },
+        machineLabel: { type: 'string', description: 'Optional remote SSH runner label.' },
+      },
+      required: ['title', 'prompt'],
+    },
+  },
+  {
+    name: 'herdr_send_prompt',
+    description: 'Send a follow-up prompt to a running Herdr session.',
+    parameters: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string', description: 'Herdr session ID or pane ID.' },
+        prompt: { type: 'string', description: 'Prompt text.' },
+      },
+      required: ['sessionId', 'prompt'],
+    },
+  },
+  {
+    name: 'herdr_read_pane',
+    description: 'Read live terminal output from a Herdr session pane.',
+    parameters: {
+      type: 'object',
+      properties: { sessionId: { type: 'string', description: 'Herdr session ID or pane ID.' } },
+      required: ['sessionId'],
+    },
+  },
+  {
+    name: 'herdr_wait_or_status',
+    description: 'Wait for a Herdr session state or list active Herdr sessions.',
+    parameters: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string', description: 'Optional session ID.' },
+        until: { type: 'string', description: 'idle | blocked | done' },
+      },
+    },
+  },
+  {
+    name: 'herdr_collect_git_evidence',
+    description: 'Inspect git diff and changed files inside a Herdr mission worktree.',
+    parameters: {
+      type: 'object',
+      properties: { sessionId: { type: 'string', description: 'Herdr session ID.' } },
+      required: ['sessionId'],
     },
   },
 ];
@@ -445,19 +627,131 @@ async function executeAgentTool(
         output: { error: 'Both serverName and toolName are required.' },
       };
     }
+
+    let parsedArgs: Record<string, unknown> = {};
+    if (typeof rawArgs.argumentsJson === 'string' && rawArgs.argumentsJson.trim()) {
+      try {
+        parsedArgs = JSON.parse(rawArgs.argumentsJson) as Record<string, unknown>;
+      } catch {
+        return {
+          ok: false,
+          label: `MCP ${serverName}:${mcpTool}`,
+          summary: 'Invalid JSON arguments',
+          output: { error: 'argumentsJson must be valid JSON.' },
+        };
+      }
+    }
+
+    const needle = serverName.toLowerCase();
+    // 1. Unified IDE Store MCP resolution (HTTP + Stdio + Encrypted Vault secrets)
+    const storeMcp = store
+      .getState()
+      .installedMcpServers.find(
+        (m) =>
+          m.enabled &&
+          (m.id.toLowerCase() === needle ||
+            m.slug.toLowerCase() === needle ||
+            m.name.toLowerCase() === needle ||
+            m.name.toLowerCase().includes(needle)),
+      );
+
+    if (storeMcp) {
+      const secret = store.getMcpServerSecret(storeMcp.id);
+      if (storeMcp.transport === 'stdio' && storeMcp.command) {
+        const resStdio = await callMcpStdioTool(storeMcp.command, mcpTool, parsedArgs, {
+          secret,
+          secretEnvVar: storeMcp.secretEnvVar,
+          cwd: localRoot ?? process.cwd(),
+          timeoutMs: 10_000,
+        });
+        if (!resStdio.ok) {
+          return {
+            ok: false,
+            label: `MCP ${storeMcp.name}:${mcpTool}`,
+            summary: 'Stdio MCP call failed',
+            output: { error: resStdio.error || 'Stdio MCP call failed' },
+          };
+        }
+        const serialized = redactSecrets(JSON.stringify(resStdio.result ?? {})).slice(0, 8000);
+        return {
+          ok: true,
+          label: `MCP ${storeMcp.name}:${mcpTool}`,
+          summary: `Stdio OK (${resStdio.latencyMs}ms)`,
+          output: { server: storeMcp.name, transport: 'stdio', tool: mcpTool, response: serialized },
+        };
+      }
+      if (storeMcp.transport === 'http' && storeMcp.endpointUrl) {
+        const urlCheck = await validateAndResolveExternalUrl(storeMcp.endpointUrl, {
+          allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
+        });
+        if (!urlCheck.ok) {
+          return {
+            ok: false,
+            label: `MCP ${storeMcp.name}:${mcpTool}`,
+            summary: 'Endpoint blocked by security policy',
+            output: { error: urlCheck.error },
+          };
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10_000);
+        try {
+          const resp = await fetch(urlCheck.url.toString(), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+            },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: randomUUID().slice(0, 8),
+              method: 'tools/call',
+              params: { name: mcpTool, arguments: parsedArgs },
+            }),
+            signal: controller.signal,
+          });
+          const text = redactSecrets(await resp.text()).slice(0, 8000);
+          if (!resp.ok) {
+            return {
+              ok: false,
+              label: `MCP ${storeMcp.name}:${mcpTool}`,
+              summary: `HTTP ${resp.status}`,
+              output: { error: `MCP server returned HTTP ${resp.status}: ${text.slice(0, 400)}` },
+            };
+          }
+          return {
+            ok: true,
+            label: `MCP ${storeMcp.name}:${mcpTool}`,
+            summary: `200 OK (${text.length} chars)`,
+            output: { server: storeMcp.name, transport: 'http', tool: mcpTool, response: text },
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            label: `MCP ${storeMcp.name}:${mcpTool}`,
+            summary: 'Request failed or timed out',
+            output: { error: err instanceof Error ? redactSecrets(err.message) : 'MCP call failed' },
+          };
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    }
+
+    // 2. Fallback to legacy integrations slot
     const mcpInt = store
       .getState()
       .integrations.find(
         (i) =>
           (i.id === 'mcp' || i.name.toLowerCase().includes('mcp')) &&
-          (i.id === serverName || i.name.toLowerCase() === serverName.toLowerCase() || i.name.toLowerCase().includes(serverName.toLowerCase())),
+          (i.id === serverName || i.name.toLowerCase() === needle || i.name.toLowerCase().includes(needle)),
       );
     if (!mcpInt || !mcpInt.endpointUrl) {
       return {
         ok: false,
         label: `MCP ${serverName}:${mcpTool}`,
         summary: 'MCP server not configured',
-        output: { error: `No configured MCP integration matching "${serverName}". Add one in Skills & MCP.` },
+        output: { error: `No enabled Store MCP server or integration matching "${serverName}". Enable one in IDE Store -> MCP Servers.` },
       };
     }
     const urlCheck = await validateAndResolveExternalUrl(mcpInt.endpointUrl, {
@@ -470,19 +764,6 @@ async function executeAgentTool(
         summary: 'Endpoint blocked by security policy',
         output: { error: urlCheck.error },
       };
-    }
-    let parsedArgs: Record<string, unknown> = {};
-    if (typeof rawArgs.argumentsJson === 'string' && rawArgs.argumentsJson.trim()) {
-      try {
-        parsedArgs = JSON.parse(rawArgs.argumentsJson) as Record<string, unknown>;
-      } catch {
-        return {
-          ok: false,
-          label: `MCP ${mcpInt.name}:${mcpTool}`,
-          summary: 'Invalid JSON arguments',
-          output: { error: 'argumentsJson must be valid JSON.' },
-        };
-      }
     }
     const secret = store.getIntegrationSecret(mcpInt.id);
     const controller = new AbortController();
@@ -528,6 +809,241 @@ async function executeAgentTool(
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  // Policy-governed Herdr multi-CLI orchestration tools
+  if (toolName === 'herdr_wait_or_status') {
+    const state = store.getState();
+    const targetId = typeof rawArgs.sessionId === 'string' ? rawArgs.sessionId.trim() : '';
+    if (!targetId) {
+      const list = state.herdrSessions.slice(0, 12).map((s) => ({
+        id: s.id,
+        paneId: s.paneId,
+        title: s.title,
+        cliId: s.cliId,
+        state: s.state,
+        branchName: s.branchName,
+        costUsd: s.costUsd ?? 0,
+      }));
+      return {
+        ok: true,
+        label: `Herdr sessions (${list.length})`,
+        summary: `${list.filter((s) => s.state === 'running' || s.state === 'awaiting_input').length} active`,
+        output: { sessions: list },
+      };
+    }
+    const sess = state.herdrSessions.find((s) => s.id === targetId || s.paneId === targetId);
+    if (!sess) {
+      return { ok: false, label: 'Herdr wait', summary: 'Session not found', output: { error: `Session "${targetId}" not found.` } };
+    }
+    const until =
+      rawArgs.until === 'blocked' || rawArgs.until === 'done' || rawArgs.until === 'idle' ? rawArgs.until : 'idle';
+    const waitRes = await waitHerdrAgentState(sess.paneId, until, 10_000, sess.machineLabel);
+    if (waitRes.stateHint) {
+      sess.state = waitRes.stateHint;
+      store.save();
+    }
+    return {
+      ok: waitRes.ok,
+      label: `Herdr wait (${sess.paneId})`,
+      summary: waitRes.detail,
+      output: { sessionId: sess.id, paneId: sess.paneId, state: sess.state, detail: waitRes.detail },
+    };
+  }
+
+  if (toolName === 'herdr_read_pane') {
+    const targetId = typeof rawArgs.sessionId === 'string' ? rawArgs.sessionId.trim() : '';
+    const sess = store.getState().herdrSessions.find((s) => s.id === targetId || s.paneId === targetId);
+    if (!sess) {
+      return { ok: false, label: 'Herdr read pane', summary: 'Session not found', output: { error: `Session "${targetId}" not found.` } };
+    }
+    const cap = await captureHerdrPaneOutput(sess.paneId, sess.machineLabel);
+    if (cap.ok) {
+      const ts = new Date().toISOString();
+      store.appendHerdrTerminalLines(
+        sess,
+        cap.lines.slice(-40).map((text) => ({ timestamp: ts, stream: 'stdout', text })),
+      );
+      if (cap.stateHint) sess.state = cap.stateHint;
+      store.save();
+    }
+    const lines = cap.ok ? cap.lines.slice(-60) : store.getHerdrTerminalLines(sess, 40).map((l) => l.text);
+    return {
+      ok: cap.ok || lines.length > 0,
+      label: `Herdr read (${sess.paneId})`,
+      summary: `${lines.length} lines · state=${sess.state}`,
+      output: { sessionId: sess.id, paneId: sess.paneId, state: sess.state, lines, error: cap.error },
+    };
+  }
+
+  if (toolName === 'herdr_send_prompt') {
+    const targetId = typeof rawArgs.sessionId === 'string' ? rawArgs.sessionId.trim() : '';
+    const promptText = typeof rawArgs.prompt === 'string' ? rawArgs.prompt.trim().slice(0, 3000) : '';
+    const sess = store.getState().herdrSessions.find((s) => s.id === targetId || s.paneId === targetId);
+    if (!sess || !promptText) {
+      return { ok: false, label: 'Herdr prompt', summary: 'Missing session or prompt', output: { error: 'Valid sessionId and prompt are required.' } };
+    }
+    const dispatched = await sendPromptToHerdrPane(sess.paneId, promptText, sess.machineLabel);
+    const ts = new Date().toISOString();
+    store.appendHerdrTerminalLines(sess, [
+      { timestamp: ts, stream: 'prompt', text: promptText },
+      { timestamp: ts, stream: dispatched.ok ? 'stdout' : 'system', text: dispatched.detail },
+    ]);
+    if (dispatched.ok) sess.state = 'running';
+    sess.updatedAt = ts;
+    store.save();
+    return {
+      ok: dispatched.ok,
+      label: `Herdr prompt (${sess.paneId})`,
+      summary: dispatched.ok ? 'Dispatched' : dispatched.detail.slice(0, 80),
+      output: { ok: dispatched.ok, sessionId: sess.id, detail: dispatched.detail },
+    };
+  }
+
+  if (toolName === 'herdr_collect_git_evidence') {
+    const targetId = typeof rawArgs.sessionId === 'string' ? rawArgs.sessionId.trim() : '';
+    const sess = store.getState().herdrSessions.find((s) => s.id === targetId || s.paneId === targetId);
+    if (!sess) {
+      return { ok: false, label: 'Herdr git evidence', summary: 'Session not found', output: { error: `Session "${targetId}" not found.` } };
+    }
+    const diff = await getMissionFullDiff(sess.id, sess.workingDirectory, sess.baseCommitSha, sess.branchName);
+    return {
+      ok: true,
+      label: `Herdr git diff (${sess.paneId})`,
+      summary: diff.clean ? 'Clean worktree' : `${diff.files.length} changed file(s)`,
+      output: {
+        sessionId: sess.id,
+        branchName: diff.branchName,
+        clean: diff.clean,
+        files: diff.files.slice(0, 30),
+        diffPreview: diff.diffText.slice(0, 6000),
+      },
+    };
+  }
+
+  if (toolName === 'herdr_spawn_vertical_agent') {
+    const state = store.getState();
+    const targetVertId = typeof rawArgs.verticalId === 'string' && rawArgs.verticalId.trim() ? rawArgs.verticalId.trim() : vertical?.id;
+    const targetVert = state.verticals.find((v) => v.id === targetVertId) ?? vertical;
+    const cliId =
+      (typeof rawArgs.cliId === 'string' && rawArgs.cliId.trim()) ||
+      (targetVert ? state.verticalCliBindings[targetVert.id] : '') ||
+      'claude-code';
+    const profile = getHerdrCliDefinition(cliId) ?? getHerdrCliDefinition('claude-code')!;
+    const missionTitle = typeof rawArgs.title === 'string' && rawArgs.title.trim() ? rawArgs.title.trim().slice(0, 120) : `${profile.name} Mission`;
+    const missionPrompt = typeof rawArgs.prompt === 'string' ? rawArgs.prompt.trim().slice(0, 3000) : '';
+    const machineLabel = typeof rawArgs.machineLabel === 'string' && rawArgs.machineLabel.trim() ? rawArgs.machineLabel.trim() : undefined;
+
+    const policy = evaluateGovernanceProposal(
+      {
+        actorType: 'brain',
+        responsibility: 'DELEGATE',
+        riskLevel: 'medium',
+        actionType: `herdr_spawn:${profile.id}`,
+        destructive: false,
+        budgetLimitUsd: targetVert?.operationalLimits.maxCostPerRunUsd ?? 10,
+        requestedTools: [],
+        projectId: project?.id,
+      },
+      {
+        policies: state.policies,
+        budgets: state.budgets,
+        capabilities: state.capabilities,
+        skills: state.agentSkills,
+      },
+    );
+    if (policy.verdict === 'deny') {
+      return {
+        ok: false,
+        label: `Herdr spawn (${profile.name})`,
+        summary: 'Denied by Policy Engine',
+        output: { error: policy.reasons.join(' ') },
+      };
+    }
+
+    const cwdBase = localRoot ?? process.cwd();
+    const paneSlug = `brain-${profile.id.slice(0, 8)}-${randomUUID().slice(0, 6)}`.replace(/[^a-zA-Z0-9._-]/g, '-');
+    let worktree: ReturnType<typeof createMissionWorktree> | null = null;
+    let briefPath: string | undefined;
+    let initialPrompt = missionPrompt;
+    let mcpConfigPath: string | undefined;
+
+    if (!machineLabel) {
+      try {
+        worktree = createMissionWorktree(cwdBase, paneSlug);
+        const materialized = materializeMissionContext({
+          worktreeDir: worktree.workingDirectory,
+          missionTitle,
+          objective: missionPrompt,
+          vertical: targetVert,
+          skills: state.agentSkills.filter((s) => s.trustStatus === 'approved').slice(0, 8),
+          mcps: state.installedMcpServers.filter((m) => m.enabled),
+          plugins: state.installedPlugins.filter((p) => p.enabled),
+          brainMemories: state.memoryEntries.filter((m) => m.status !== 'invalidated').slice(0, 20),
+        });
+        briefPath = materialized.briefPath;
+        mcpConfigPath = materialized.mcpConfigPath;
+        initialPrompt = materialized.compactInitialPrompt;
+      } catch {
+        // Non-git directory fallback
+      }
+    }
+
+    const spawned = await spawnHerdrPane({
+      paneId: paneSlug,
+      cliBinary: profile.binary,
+      workingDirectory: worktree ? worktree.workingDirectory : cwdBase,
+      initialPrompt,
+      machineLabel,
+      multiCliMcp: { mcpConfigFilePath: mcpConfigPath },
+    });
+    if (!spawned.nativePaneId && worktree) worktree.removeIfClean();
+
+    const ts = new Date().toISOString();
+    const newSession = {
+      id: `hs-${randomUUID().slice(0, 8)}`,
+      paneId: spawned.nativePaneId ?? paneSlug,
+      cliId: profile.id,
+      cliName: profile.name,
+      supportTier: profile.supportTier,
+      executionMode: spawned.executionMode,
+      machineLabel,
+      projectId: project?.id,
+      workingDirectory: spawned.nativePaneId && worktree ? worktree.workingDirectory : cwdBase,
+      branchName: spawned.nativePaneId && worktree ? worktree.branchName : undefined,
+      baseCommitSha: spawned.nativePaneId && worktree ? worktree.baseCommitSha : undefined,
+      baseBranch: spawned.nativePaneId && worktree ? worktree.branch : undefined,
+      briefPath: spawned.nativePaneId ? briefPath : undefined,
+      verticalId: targetVert?.id,
+      title: missionTitle,
+      state: spawned.state,
+      lastPrompt: redactSecrets(missionPrompt),
+      lastActivityAt: ts,
+      terminalBuffer: [],
+      createdBy: 'central-brain',
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    store.appendHerdrTerminalLines(newSession, [
+      { timestamp: ts, stream: 'system', text: `[Brain Orchestrator] ${spawned.output}` },
+    ]);
+    state.herdrSessions.unshift(newSession);
+    store.save();
+    realtimeBus.publish('herdr:updated', newSession.id, { sessionId: newSession.id, state: newSession.state });
+
+    return {
+      ok: spawned.ok,
+      label: `Spawned ${profile.name} (${newSession.paneId})`,
+      summary: spawned.ok ? `Running in ${newSession.paneId}` : spawned.output.slice(0, 100),
+      output: {
+        ok: spawned.ok,
+        sessionId: newSession.id,
+        paneId: newSession.paneId,
+        state: newSession.state,
+        branchName: newSession.branchName,
+        detail: spawned.output,
+      },
+    };
   }
 
   if (!localRoot) {
@@ -776,8 +1292,9 @@ export async function runStreamingBrainTurn(
   const assistantTurnId = `turn-${randomUUID().slice(0, 10)}`;
   const now = new Date().toISOString();
 
-  // Load prior persisted turns BEFORE saving the new user turn so multi-turn history is clean
-  const priorTurns = store.sqlite.listBrainTurns(input.sessionId).slice(-12);
+  // Load all prior persisted turns & compact older turns cleanly so long threads retain context
+  const compactedHistory = compactConversationHistory(store.sqlite.listBrainTurns(input.sessionId), 10, 24_000);
+  const priorTurns = compactedHistory.turns;
 
   // Persist user turn to SQLite immediately
   store.sqlite.saveBrainTurn({
@@ -805,51 +1322,94 @@ export async function runStreamingBrainTurn(
     sendSse(res, 'artifact', artifact);
   };
 
-  // Context hydration: Central Brain Memory + Specialist Skills + MCP bindings
+  // Context hydration: Central Brain Memory + Best Practices + Dynamic Skills + Store MCPs + Plugins
   const memStart = Date.now();
-  const relevantMemory: MemoryEntry[] = state.memoryEntries
-    .filter(
-      (m) =>
-        m.scope === 'organization' ||
-        (project && m.projectId === project.id) ||
-        (vertical && m.verticalId === vertical.id),
-    )
-    .slice(0, 10);
+  const includeBestPractices = input.includeBestPractices !== false;
+  const relevantMemory: MemoryEntry[] = includeBestPractices
+    ? state.memoryEntries
+        .filter(
+          (m) =>
+            m.status !== 'invalidated' &&
+            (m.scope === 'organization' ||
+              m.type === 'best_practice' ||
+              m.type === 'lesson_learned' ||
+              m.type === 'security_guardrail' ||
+              (project && m.projectId === project.id) ||
+              (vertical && m.verticalId === vertical.id)),
+        )
+        .slice(0, 14)
+    : [];
   const memTrace: BrainToolTrace = {
     id: `tool-${randomUUID().slice(0, 8)}`,
     tool: 'query_brain_memory',
-    label: `Loaded ${relevantMemory.length} Brain rules`,
+    label: `Brain Memory & Lessons (${relevantMemory.length})`,
     status: 'ok',
     durationMs: Math.max(1, Date.now() - memStart),
-    summary: relevantMemory.map((m) => m.title).join(', ') || 'No custom memory rules yet',
+    summary: relevantMemory.map((m) => m.title).join(', ') || (includeBestPractices ? 'No memory rules yet' : 'Best practices paused for this turn'),
   };
   toolCalls.push(memTrace);
   sendSse(res, 'tool_call', memTrace);
 
   const skillStart = Date.now();
   const explicitSlugs = new Set<string>([
+    ...(input.activeSkillSlugs ?? []),
     ...(agent?.assignedSkillSlugs ?? []),
     ...(vertical?.assignedSkillSlugs ?? []),
   ]);
-  const activeSkills = state.agentSkills
-    .filter((s) => s.trustStatus === 'approved' && (explicitSlugs.size === 0 || explicitSlugs.has(s.slug)))
-    .slice(0, 10);
-  const assignedMcp = [
+  const activeSkills =
+    input.activeSkillSlugs && input.activeSkillSlugs.length === 0
+      ? []
+      : state.agentSkills
+          .filter((s) => s.trustStatus === 'approved' && (explicitSlugs.size === 0 || explicitSlugs.has(s.slug)))
+          .slice(0, 10);
+
+  const enabledStoreMcps = (state.installedMcpServers ?? []).filter((m) => m.enabled);
+  const explicitMcpIds = new Set<string>([
+    ...(input.activeMcpIds ?? []),
     ...(agent?.assignedMcpServerIds ?? []),
     ...(vertical?.assignedMcpServerIds ?? []),
-  ];
-  const configuredMcpNames = state.integrations
-    .filter((i) => i.id === 'mcp' || i.name.toLowerCase().includes('mcp'))
-    .map((i) => i.name);
+  ]);
+  const activeMcps =
+    input.activeMcpIds && input.activeMcpIds.length === 0
+      ? []
+      : explicitMcpIds.size > 0
+        ? enabledStoreMcps.filter((m) => explicitMcpIds.has(m.id) || explicitMcpIds.has(m.slug))
+        : enabledStoreMcps;
+
+  const enabledStorePlugins = (state.installedPlugins ?? []).filter((p) => p.enabled);
+  const explicitPluginIds = new Set<string>([
+    ...(input.activePluginIds ?? []),
+    ...(agent?.assignedPluginIds ?? []),
+    ...(vertical?.assignedPluginIds ?? []),
+  ]);
+  const activePlugins =
+    input.activePluginIds && input.activePluginIds.length === 0
+      ? []
+      : explicitPluginIds.size > 0
+        ? enabledStorePlugins.filter((p) => explicitPluginIds.has(p.id) || explicitPluginIds.has(p.slug))
+        : enabledStorePlugins;
+
+  const dynamicContextBlock = buildDynamicContextInjectionBlock({
+    skills: activeSkills,
+    mcps: activeMcps,
+    plugins: activePlugins,
+    bestPractices: relevantMemory,
+  });
+
   const skillTrace: BrainToolTrace = {
     id: `tool-${randomUUID().slice(0, 8)}`,
     tool: 'load_specialist_skills',
-    label: `Active skills (${activeSkills.length})`,
+    label: `Dynamic stack (${activeSkills.length} skills · ${activeMcps.length} MCP · ${activePlugins.length} plugins)`,
     status: 'ok',
     durationMs: Math.max(1, Date.now() - skillStart),
     summary:
-      activeSkills.map((s) => s.slug).join(', ') ||
-      (assignedMcp.length > 0 ? `MCP: ${assignedMcp.join(', ')}` : 'Standard engineering profile'),
+      [
+        activeSkills.length > 0 ? `Skills: ${activeSkills.map((s) => s.slug).join(', ')}` : '',
+        activeMcps.length > 0 ? `MCP: ${activeMcps.map((m) => m.name).join(', ')}` : '',
+        activePlugins.length > 0 ? `Plugins: ${activePlugins.map((p) => p.name).join(', ')}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ') || 'Standard engineering profile',
   };
   toolCalls.push(skillTrace);
   sendSse(res, 'tool_call', skillTrace);
@@ -862,7 +1422,7 @@ export async function runStreamingBrainTurn(
   }
 
   const systemInstruction = [
-    `You are Kepler Central Brain operating as an Antigravity-class AI software engineering workspace.`,
+    `You are Kepler Central Brain operating as an Antigravity-class dynamic multi-model AI software engineering workspace.`,
     project ? `Active Project: ${project.name} (${project.environment}). ${project.description}` : '',
     vertical
       ? `Active Vertical Specialist: ${vertical.code} ${vertical.name} — ${vertical.mission}\nOperating Instructions: ${vertical.operatingInstructions}`
@@ -871,18 +1431,11 @@ export async function runStreamingBrainTurn(
       ? `Active Custom Agent: ${agent.name} (type: ${agent.type}, preferred model: ${agent.model}).${agent.systemPrompt ? `\nCustom Instructions: ${agent.systemPrompt}` : ''}`
       : '',
     input.cliId ? `Target Herdr CLI Engine: ${input.cliId}` : '',
-    assignedMcp.length > 0 || configuredMcpNames.length > 0
-      ? `Available MCP Servers: ${[...new Set([...assignedMcp, ...configuredMcpNames])].join(', ')}`
-      : '',
-    relevantMemory.length > 0
-      ? `Central Brain Memory & Mandatory Rules:\n${relevantMemory.map((m) => `- [${m.type}] ${m.title}: ${m.content}`).join('\n')}`
-      : '',
-    activeSkills.length > 0
-      ? `Installed Engineering Skills:\n${activeSkills.map((s) => `- ${s.slug}: ${s.description}`).join('\n')}`
-      : '',
+    dynamicContextBlock,
     `Workspace Context:\n${workspaceSummary}`,
     `Tool Usage:`,
     `- You have real workspace tools: list_workspace_files, read_workspace_file, search_codebase, git_status_and_diff, propose_file_edit, run_workspace_check, query_brain_memory, call_mcp_tool.`,
+    `- You can also orchestrate verticalized coding CLIs on Herdr: herdr_spawn_vertical_agent, herdr_send_prompt, herdr_read_pane, herdr_wait_or_status, herdr_collect_git_evidence.`,
     `- Whenever the user asks about files, bugs, architecture, git changes, or code edits, ALWAYS inspect the codebase first using tools instead of guessing.`,
     `- To propose concrete edits the user can accept in 1 click (with automatic Time-Travel Checkpoint), call propose_file_edit with exact before/after lines.`,
     `Response Guidelines:`,
@@ -895,11 +1448,25 @@ export async function runStreamingBrainTurn(
     .join('\n\n');
 
   const geminiClient = getGeminiClient();
-  const modelRoutes = resolveConfiguredModelRoutes(store);
+  const allModelRoutes = resolveConfiguredModelRoutes(store);
+  const requestedModelId = input.modelId?.trim() || (agent?.model && agent.model !== 'unspecified' ? agent.model : '');
+  const requestedRoute = input.routeId
+    ? allModelRoutes.find((r) => r.route.id === input.routeId)
+    : requestedModelId
+      ? allModelRoutes.find((r) => r.route.modelId === requestedModelId || r.route.id === requestedModelId)
+      : undefined;
+  const modelRoutes = requestedRoute
+    ? [requestedRoute, ...allModelRoutes.filter((r) => r.route.id !== requestedRoute.route.id)]
+    : allModelRoutes;
+  const preferExternalRouteFirst = Boolean(requestedRoute && !ALLOWED_BUILTIN_GEMINI_MODELS.has(requestedModelId));
+  const selectedGeminiModel = ALLOWED_BUILTIN_GEMINI_MODELS.has(requestedModelId)
+    ? requestedModelId
+    : DEFAULT_GEMINI_MODEL;
+
   let fullResponse = '';
   let thinkingTrace = '';
-  let usedModel = DEFAULT_GEMINI_MODEL;
-  let usedProvider = 'gemini';
+  let usedModel = preferExternalRouteFirst ? requestedRoute!.route.modelId : selectedGeminiModel;
+  let usedProvider = preferExternalRouteFirst ? requestedRoute!.route.provider : 'gemini';
   let totalToolRounds = 0;
   let inputTokens: number | undefined;
   let outputTokens: number | undefined;
@@ -916,13 +1483,13 @@ export async function runStreamingBrainTurn(
   };
 
   try {
-    // 1. Primary Gemini provider with multi-round agentic tools + streaming
-    if (geminiClient) {
+    // 1. Primary Gemini provider with multi-round agentic tools + streaming (unless user selected an external Model Route)
+    if (geminiClient && !preferExternalRouteFirst) {
       try {
-        usedModel = DEFAULT_GEMINI_MODEL;
+        usedModel = selectedGeminiModel;
         usedProvider = 'gemini';
         sendSse(res, 'thinking', {
-          text: `Routing to ${usedModel} with ${agent ? agent.name : vertical ? vertical.code : 'Central Brain'} (${priorTurns.length} prior turns, ${relevantMemory.length} Brain rules, ${activeSkills.length} skills)...`,
+          text: `Routing to ${usedModel} with ${agent ? agent.name : vertical ? vertical.code : 'Central Brain'} (${priorTurns.length} prior turns, ${relevantMemory.length} Brain rules, ${activeSkills.length} skills, ${activeMcps.length} MCP, ${activePlugins.length} plugins)...`,
         });
 
         const contents: Content[] = [];
@@ -1058,12 +1625,29 @@ export async function runStreamingBrainTurn(
             const endpoint = route.endpointUrl.endsWith('/messages')
               ? route.endpointUrl
               : `${route.endpointUrl.replace(/\/+$/, '')}/messages`;
+            const anthropicUserContent: Array<Record<string, unknown>> = [];
+            for (const att of (input.attachments ?? []).slice(0, 4)) {
+              if (att.mimeType.startsWith('image/') && att.dataBase64) {
+                anthropicUserContent.push({
+                  type: 'image',
+                  source: { type: 'base64', media_type: att.mimeType, data: att.dataBase64 },
+                });
+              } else if (att.dataBase64) {
+                try {
+                  const decoded = Buffer.from(att.dataBase64, 'base64').toString('utf8').slice(0, 8000);
+                  anthropicUserContent.push({ type: 'text', text: `Attached file "${att.name}":\n\`\`\`\n${decoded}\n\`\`\`` });
+                } catch {
+                  // Ignore non-UTF8 attachment
+                }
+              }
+            }
+            anthropicUserContent.push({ type: 'text', text: input.prompt });
             const messages: Array<Record<string, unknown>> = [
               ...priorTurns.map((t) => ({
                 role: t.role === 'user' ? 'user' : 'assistant',
-                content: t.content.slice(0, 3000),
+                content: t.content.slice(0, 3500),
               })),
-              { role: 'user', content: input.prompt },
+              { role: 'user', content: anthropicUserContent.length > 1 ? anthropicUserContent : input.prompt },
             ];
             const anthropicTools = GENERIC_TOOL_SPECS.map((t) => ({
               name: t.name,
@@ -1144,13 +1728,30 @@ export async function runStreamingBrainTurn(
             const endpoint = route.endpointUrl.endsWith('/chat/completions')
               ? route.endpointUrl
               : `${route.endpointUrl.replace(/\/+$/, '')}/chat/completions`;
+            const openAiUserParts: Array<Record<string, unknown>> = [];
+            for (const att of (input.attachments ?? []).slice(0, 4)) {
+              if (att.mimeType.startsWith('image/') && att.dataBase64) {
+                openAiUserParts.push({
+                  type: 'image_url',
+                  image_url: { url: `data:${att.mimeType};base64,${att.dataBase64}` },
+                });
+              } else if (att.dataBase64) {
+                try {
+                  const decoded = Buffer.from(att.dataBase64, 'base64').toString('utf8').slice(0, 8000);
+                  openAiUserParts.push({ type: 'text', text: `Attached file "${att.name}":\n\`\`\`\n${decoded}\n\`\`\`` });
+                } catch {
+                  // Ignore binary attachment
+                }
+              }
+            }
+            openAiUserParts.push({ type: 'text', text: input.prompt });
             const messages: Array<Record<string, unknown>> = [
               { role: 'system', content: systemInstruction },
               ...priorTurns.map((t) => ({
                 role: t.role === 'user' ? 'user' : 'assistant',
-                content: t.content.slice(0, 3000),
+                content: t.content.slice(0, 3500),
               })),
-              { role: 'user', content: input.prompt },
+              { role: 'user', content: openAiUserParts.length > 1 ? openAiUserParts : input.prompt },
             ];
             const openAiTools = GENERIC_TOOL_SPECS.map((t) => ({
               type: 'function',
@@ -1314,6 +1915,24 @@ export async function runStreamingBrainTurn(
       },
     );
     store.save();
+
+    void emitOtelSpan(store, {
+      name: `brain.stream.${usedProvider}`,
+      operation: 'brain_stream',
+      projectId: project?.id,
+      verticalId: vertical?.id,
+      agentId: agent?.id,
+      status: 'ok',
+      durationMs: metrics.durationMs,
+      attributes: {
+        'llm.model': usedModel,
+        'llm.provider': usedProvider,
+        'llm.input_tokens': inputTokens ?? 0,
+        'llm.output_tokens': outputTokens ?? 0,
+        'llm.tool_rounds': totalToolRounds,
+        'llm.compacted_turns': compactedHistory.compactedCount,
+      },
+    });
 
     realtimeBus.publish('brain:updated', input.sessionId, { turnId: assistantTurnId, model: usedModel });
     sendSse(res, 'done', { turn: assistantTurn, metrics });

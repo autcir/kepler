@@ -1,30 +1,102 @@
-import { execFile, execFileSync } from 'node:child_process';
-import { promisify } from 'node:util';
+import { execFile } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { resolve } from 'node:path';
+import { promisify } from 'node:util';
 import type {
   HerdrCliProfile,
+  HerdrControlKey,
   HerdrRoutingRecommendation,
   HerdrRuntimeStatus,
   HerdrSessionState,
   HerdrStructuredEvidence,
   HerdrTerminalLine,
+  HerdrUsageTelemetry,
   OrchestrationPlan,
 } from '../../shared/commandCenter';
 import { redactSecrets } from '../security';
+
+const execFileAsync = promisify(execFile);
 
 function nowIso(): string {
   return new Date().toISOString();
 }
 
 const SAFE_ID_REGEX = /^[a-zA-Z0-9._-]{1,64}$/;
-const HERDR_PANE_ID = /^w[A-Za-z0-9]+:p[0-9]+$/;
+export const SAFE_MACHINE_LABEL_REGEX = /^[a-zA-Z0-9._-]{1,48}$/;
+export const HERDR_PANE_ID_REGEX = /^w[A-Za-z0-9]+:p[0-9]+$/;
+
+export const ALLOWED_CONTROL_KEYS: ReadonlySet<HerdrControlKey> = new Set([
+  'enter',
+  'esc',
+  'ctrl+c',
+  'y',
+  'n',
+  'tab',
+  'up',
+  'down',
+  'space',
+]);
+
 const NATIVE_AGENT_KINDS: Readonly<Record<string, string>> = {
-  claude: 'claude', codex: 'codex', opencode: 'opencode', gemini: 'gemini',
-  'cursor-agent': 'cursor', amp: 'amp', kimi: 'kimi', qwen: 'qwen',
-  hermes: 'hermes', grok: 'grok', droid: 'droid', kilocode: 'kilo',
+  claude: 'claude',
+  codex: 'codex',
+  opencode: 'opencode',
+  gemini: 'gemini',
+  'cursor-agent': 'cursor',
+  amp: 'amp',
+  kimi: 'kimi',
+  qwen: 'qwen',
+  hermes: 'hermes',
+  grok: 'grok',
+  droid: 'droid',
+  kilocode: 'kilo',
 };
+
+export interface HerdrCommandResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  notInstalled?: boolean;
+}
+
+export type HerdrCliExecutor = (
+  binary: string,
+  args: string[],
+  timeoutMs: number,
+) => Promise<HerdrCommandResult>;
+
+let customExecutorForTesting: HerdrCliExecutor | null = null;
+
+/**
+ * Allows deterministic unit tests to stub `herdr` / CLI executions without spawning real processes.
+ */
+export function setHerdrExecutorForTesting(executor: HerdrCliExecutor | null): void {
+  customExecutorForTesting = executor;
+}
+
+/**
+ * Per-pane serialized async command queue.
+ * Different panes execute in parallel without blocking Node's event loop,
+ * while commands targeting the same pane execute strictly in order.
+ */
+class HerdrCommandQueue {
+  private readonly chains = new Map<string, Promise<unknown>>();
+
+  enqueue<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const prev = this.chains.get(key) ?? Promise.resolve();
+    const next = prev.then(task, task);
+    const cleanup = next.finally(() => {
+      if (this.chains.get(key) === cleanup) {
+        this.chains.delete(key);
+      }
+    });
+    this.chains.set(key, cleanup);
+    return next;
+  }
+}
+
+const paneCommandQueue = new HerdrCommandQueue();
 
 function decodeHerdrResult<T>(output: string): T | undefined {
   try {
@@ -34,9 +106,21 @@ function decodeHerdrResult<T>(output: string): T | undefined {
   }
 }
 
+export function sanitizeMachineLabel(label?: string): string | undefined {
+  if (!label) return undefined;
+  const trimmed = label.trim();
+  if (!trimmed || trimmed === 'local') return undefined;
+  if (!SAFE_MACHINE_LABEL_REGEX.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+function withMachineArgs(args: string[], machineLabel?: string): string[] {
+  const safe = sanitizeMachineLabel(machineLabel);
+  return safe ? ['--machine', safe, ...args] : args;
+}
+
 /**
  * Canonical catalog of CLI coding agents supported by Herdr (github.com/herdrdev/herdr).
- * Explicitly distinguishes full integration + session resume vs terminal-state-only detection.
  */
 const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally' | 'localVersion'>> = [
   {
@@ -47,7 +131,7 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     supportsSessionResume: true,
     recommendedVerticalIds: ['v02-backend', 'v01-architecture', 'v06-database'],
     defaultCapabilities: ['full_session_resume', 'multi_file_edit', 'mcp_tools', 'diff_verification'],
-    notes: 'Full Herdr integration with session ID tracking and post-restart session resume.',
+    notes: 'Full Herdr integration with session ID tracking, --mcp-config injection, and post-restart resume.',
   },
   {
     id: 'codex-cli',
@@ -56,8 +140,8 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     supportTier: 'full_session_resume',
     supportsSessionResume: true,
     recommendedVerticalIds: ['v03-frontend', 'v07-qa', 'v02-backend'],
-    defaultCapabilities: ['full_session_resume', 'sandbox_exec', 'patch_generation'],
-    notes: 'Full Herdr integration with session resume and structured sandbox output.',
+    defaultCapabilities: ['full_session_resume', 'sandbox_exec', 'mcp_tools', 'patch_generation'],
+    notes: 'Full Herdr integration with session resume, sandboxed execution, and MCP server injection.',
   },
   {
     id: 'opencode',
@@ -66,7 +150,7 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     supportTier: 'full_session_resume',
     supportsSessionResume: true,
     recommendedVerticalIds: ['v04-security', 'v09-code-review', 'v02-backend'],
-    defaultCapabilities: ['full_session_resume', 'multi_provider_llm', 'security_review'],
+    defaultCapabilities: ['full_session_resume', 'multi_provider_llm', 'mcp_tools', 'security_review'],
     notes: 'Full Herdr integration; strong fit for independent security & code review panes.',
   },
   {
@@ -173,22 +257,51 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
 
 const ALLOWED_CLI_BINARIES = new Set(HERDR_CLI_DEFINITIONS.map((d) => d.binary));
 
-function probeHardcodedBinary(binary: string): { installed: boolean; version?: string } {
+async function defaultExecuteBinary(
+  binary: string,
+  args: string[],
+  timeoutMs: number,
+): Promise<HerdrCommandResult> {
+  if (customExecutorForTesting) {
+    return customExecutorForTesting(binary, args, timeoutMs);
+  }
+  try {
+    const { stdout, stderr } = await execFileAsync(binary, args, {
+      encoding: 'utf8',
+      timeout: timeoutMs,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    return { ok: true, stdout: redactSecrets(stdout), stderr: redactSecrets(stderr) };
+  } catch (err: unknown) {
+    const e = err as NodeJS.ErrnoException & { stdout?: string | Buffer; stderr?: string | Buffer };
+    if (e.code === 'ENOENT') {
+      return {
+        ok: false,
+        stdout: '',
+        stderr: `${binary} binary is not installed in PATH on this host.`,
+        notInstalled: true,
+      };
+    }
+    const stdout =
+      typeof e.stdout === 'string' ? e.stdout : Buffer.isBuffer(e.stdout) ? e.stdout.toString('utf8') : '';
+    const stderr =
+      typeof e.stderr === 'string'
+        ? e.stderr
+        : Buffer.isBuffer(e.stderr)
+          ? e.stderr.toString('utf8')
+          : e.message || `${binary} command failed`;
+    return { ok: false, stdout: redactSecrets(stdout), stderr: redactSecrets(stderr) };
+  }
+}
+
+async function probeHardcodedBinaryAsync(binary: string): Promise<{ installed: boolean; version?: string }> {
   if (binary !== 'herdr' && !ALLOWED_CLI_BINARIES.has(binary)) {
     return { installed: false };
   }
-  try {
-    const out = execFileSync(binary, ['--version'], {
-      encoding: 'utf8',
-      timeout: 2000,
-      maxBuffer: 32 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const firstLine = out.trim().split(/\r?\n/)[0]?.slice(0, 100) || 'installed';
-    return { installed: true, version: redactSecrets(firstLine) };
-  } catch {
-    return { installed: false };
-  }
+  const res = await defaultExecuteBinary(binary, ['--version'], 2000);
+  if (!res.ok) return { installed: false };
+  const firstLine = res.stdout.trim().split(/\r?\n/)[0]?.slice(0, 100) || 'installed';
+  return { installed: true, version: redactSecrets(firstLine) };
 }
 
 export function getHerdrCliDefinition(id: string) {
@@ -196,34 +309,28 @@ export function getHerdrCliDefinition(id: string) {
 }
 
 export function getHerdrCliCatalog(): HerdrCliProfile[] {
-  return HERDR_CLI_DEFINITIONS.map((def) => {
-    const probe = probeHardcodedBinary(def.binary);
-    return {
-      ...def,
-      binaryInstalledLocally: probe.installed,
-      localVersion: probe.version,
-    };
-  });
+  return HERDR_CLI_DEFINITIONS.map((def) => ({
+    ...def,
+    binaryInstalledLocally: false,
+  }));
 }
 
-const executeVersion = promisify(execFile);
-
 export async function getHerdrCliCatalogAsync(): Promise<HerdrCliProfile[]> {
-  return Promise.all(HERDR_CLI_DEFINITIONS.map(async (definition) => {
-    try {
-      const { stdout } = await executeVersion(definition.binary, ['--version'], { timeout: 2000, maxBuffer: 32 * 1024 });
-      const localVersion = redactSecrets(stdout.trim().split(/\r?\n/)[0]?.slice(0, 100) || 'installed');
-      return { ...definition, binaryInstalledLocally: true, localVersion };
-    } catch {
-      return { ...definition, binaryInstalledLocally: false };
-    }
-  }));
+  return Promise.all(
+    HERDR_CLI_DEFINITIONS.map(async (definition) => {
+      const probe = await probeHardcodedBinaryAsync(definition.binary);
+      return {
+        ...definition,
+        binaryInstalledLocally: probe.installed,
+        localVersion: probe.version,
+      };
+    }),
+  );
 }
 
 export function resolveHerdrSocketPath(): string | undefined {
   const configured = process.env.HERDR_SOCKET_PATH?.trim();
   if (configured) {
-    // Reject obvious control chars or shell metacharacters
     if (/[\0\r\n;|&$`]/.test(configured)) return undefined;
     return resolve(configured);
   }
@@ -262,13 +369,38 @@ async function probeUnixSocket(socketPath: string): Promise<boolean> {
   });
 }
 
-export async function probeHerdrRuntime(discoveredCatalog?: HerdrCliProfile[]): Promise<HerdrRuntimeStatus> {
+/**
+ * Invokes Herdr CLI asynchronously (argv-only, no shell, non-blocking).
+ * Propagates `--machine <label>` safely when targeting a remote SSH runner.
+ */
+export async function runHerdrCliCommandAsync(
+  args: string[],
+  timeoutMs = 8000,
+  machineLabel?: string,
+  queueKey?: string,
+): Promise<HerdrCommandResult> {
+  const finalArgs = withMachineArgs(args, machineLabel);
+  const run = () => defaultExecuteBinary('herdr', finalArgs, timeoutMs);
+  return queueKey ? paneCommandQueue.enqueue(queueKey, run) : run();
+}
+
+export async function probeHerdrRuntime(
+  discoveredCatalog?: HerdrCliProfile[],
+  machinesCount = 0,
+): Promise<HerdrRuntimeStatus> {
   const checkedAt = nowIso();
-  const cliProbe = probeHardcodedBinary('herdr');
+  const [cliProbe, catalog] = await Promise.all([
+    probeHardcodedBinaryAsync('herdr'),
+    discoveredCatalog ? Promise.resolve(discoveredCatalog) : getHerdrCliCatalogAsync(),
+  ]);
   let socketPath = resolveHerdrSocketPath();
   let activePanesDiscovered = 0;
+
   if (cliProbe.installed) {
-    const status = runHerdrCliCommand(['status', 'server', '--json'], 3000);
+    const [status, panes] = await Promise.all([
+      runHerdrCliCommandAsync(['status', 'server', '--json'], 3000),
+      runHerdrCliCommandAsync(['pane', 'list'], 3000),
+    ]);
     if (status.ok) {
       try {
         const reported: unknown = (JSON.parse(status.stdout) as { socket?: unknown }).socket;
@@ -277,14 +409,13 @@ export async function probeHerdrRuntime(discoveredCatalog?: HerdrCliProfile[]): 
         // Older versions may return plain text.
       }
     }
-    const panes = runHerdrCliCommand(['pane', 'list'], 3000);
     if (panes.ok) {
       const result = decodeHerdrResult<{ panes?: unknown[] }>(panes.stdout);
       if (Array.isArray(result?.panes)) activePanesDiscovered = result.panes.length;
     }
   }
+
   const socketReachable = socketPath ? await probeUnixSocket(socketPath) : false;
-  const catalog = discoveredCatalog ?? await getHerdrCliCatalogAsync();
   const installedCliCount = catalog.filter((c) => c.binaryInstalledLocally).length;
 
   const transportMode: HerdrRuntimeStatus['transportMode'] = socketReachable
@@ -294,14 +425,14 @@ export async function probeHerdrRuntime(discoveredCatalog?: HerdrCliProfile[]): 
       : 'not_installed';
 
   const persistenceSemantics =
-    'Herdr TUI keeps CLI processes alive when Electron disconnects; after host reboot it restores layout and supported sessions (not original OS PIDs).';
+    'Herdr daemon keeps CLI agents alive across UI disconnects and restarts (resets on host reboot); use Reconcile to re-attach live panes or configure remote SSH runners.';
 
   const detail =
     transportMode === 'socket_api'
       ? `Herdr Unix socket reachable at ${socketPath} (${activePanesDiscovered} active pane(s); ${installedCliCount}/${catalog.length} CLI binaries detected).`
       : transportMode === 'cli_binary'
         ? `Herdr CLI detected (${cliProbe.version}); ${activePanesDiscovered} active pane(s), ${installedCliCount}/${catalog.length} CLI binaries installed locally.`
-        : `Herdr CLI/socket is not installed on this host (${installedCliCount}/${catalog.length} coding CLI binaries detected). Execution Fabric adapter is ready and waiting for local Herdr installation.`;
+        : `Herdr CLI/socket is not installed on this host (${installedCliCount}/${catalog.length} coding CLI binaries detected). Install Herdr locally or add a remote SSH machine runner.`;
 
   return {
     provider: 'herdr',
@@ -314,6 +445,7 @@ export async function probeHerdrRuntime(discoveredCatalog?: HerdrCliProfile[]): 
     activePanesDiscovered,
     installedCliCount,
     totalCatalogClis: catalog.length,
+    machinesCount,
     checkedAt,
     detail,
     remediationHint:
@@ -323,118 +455,155 @@ export async function probeHerdrRuntime(discoveredCatalog?: HerdrCliProfile[]): 
   };
 }
 
-/**
- * Invokes Herdr CLI safely (argv-only, no shell) when installed locally.
- * Never fabricates execution when Herdr is absent.
- */
-export function runHerdrCliCommand(
-  args: string[],
-  timeoutMs = 8000,
-): { ok: boolean; stdout: string; stderr: string; notInstalled?: boolean } {
-  const probe = probeHardcodedBinary('herdr');
-  if (!probe.installed) {
-    return {
-      ok: false,
-      stdout: '',
-      stderr: 'Herdr binary is not installed in PATH on this host.',
-      notInstalled: true,
-    };
-  }
-  try {
-    const stdout = execFileSync('herdr', args, {
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      maxBuffer: 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    return { ok: true, stdout: redactSecrets(stdout), stderr: '' };
-  } catch (err: unknown) {
-    const e = err as { stdout?: string | Buffer; stderr?: string | Buffer; message?: string };
-    const stdout = typeof e.stdout === 'string' ? e.stdout : Buffer.isBuffer(e.stdout) ? e.stdout.toString('utf8') : '';
-    const stderr =
-      typeof e.stderr === 'string'
-        ? e.stderr
-        : Buffer.isBuffer(e.stderr)
-          ? e.stderr.toString('utf8')
-          : e.message || 'Herdr command failed';
-    return { ok: false, stdout: redactSecrets(stdout), stderr: redactSecrets(stderr) };
-  }
+export interface MissionMcp {
+  endpoint: string;
+  tools: string[];
+  bearerTokenEnv?: string;
 }
 
-export interface MissionMcp { endpoint: string; tools: string[]; bearerTokenEnv?: string }
+export interface MultiCliMcpConfig {
+  legacyMissionMcp?: MissionMcp;
+  mcpConfigFilePath?: string;
+  httpServers?: Array<{
+    slug: string;
+    endpointUrl: string;
+    tools: string[];
+    bearerTokenEnv?: string;
+  }>;
+}
 
-export function spawnHerdrPane(input: {
+export async function spawnHerdrPane(input: {
   paneId: string;
   cliBinary: string;
   workingDirectory: string;
   initialPrompt?: string;
   mcp?: MissionMcp;
-}): {
+  multiCliMcp?: MultiCliMcpConfig;
+  machineLabel?: string;
+}): Promise<{
   ok: boolean;
   executionMode: 'live_herdr_cli' | 'herdr_not_installed';
   output: string;
   state: HerdrSessionState;
   nativePaneId?: string;
-} {
+}> {
   const agentKind = NATIVE_AGENT_KINDS[input.cliBinary];
   const failed = (output: string) => ({
-    ok: false, executionMode: 'live_herdr_cli' as const, output, state: 'failed' as const,
+    ok: false,
+    executionMode: 'live_herdr_cli' as const,
+    output,
+    state: 'failed' as const,
   });
   if (!SAFE_ID_REGEX.test(input.paneId) || !ALLOWED_CLI_BINARIES.has(input.cliBinary) || !agentKind) {
     return failed('This CLI has no verified Herdr agent-start mapping.');
   }
-  const cwd = resolve(input.workingDirectory);
-  if (!existsSync(cwd)) return failed('Working directory does not exist.');
+  const machineLabel = sanitizeMachineLabel(input.machineLabel);
+  const cwd = machineLabel ? input.workingDirectory.trim() : resolve(input.workingDirectory);
+  if (!machineLabel && !existsSync(cwd)) {
+    return failed('Working directory does not exist.');
+  }
 
-  const created = runHerdrCliCommand(['workspace', 'create', '--label', input.paneId, '--cwd', cwd, '--no-focus']);
+  const created = await runHerdrCliCommandAsync(
+    ['workspace', 'create', '--label', input.paneId, '--cwd', cwd, '--no-focus'],
+    10_000,
+    machineLabel,
+  );
   if (created.notInstalled) {
-    return { ok: false, executionMode: 'herdr_not_installed', output: created.stderr, state: 'runtime_unavailable' };
+    return {
+      ok: false,
+      executionMode: 'herdr_not_installed',
+      output: created.stderr,
+      state: 'runtime_unavailable',
+    };
   }
   if (!created.ok) return failed(created.stderr || 'Herdr could not create the workspace.');
-  const result = decodeHerdrResult<{ root_pane?: { pane_id?: string }; workspace?: { workspace_id?: string } }>(created.stdout);
+
+  const result = decodeHerdrResult<{ root_pane?: { pane_id?: string }; workspace?: { workspace_id?: string } }>(
+    created.stdout,
+  );
   const nativePaneId = result?.root_pane?.pane_id;
-  if (typeof nativePaneId !== 'string' || !HERDR_PANE_ID.test(nativePaneId)) {
+  if (typeof nativePaneId !== 'string' || !HERDR_PANE_ID_REGEX.test(nativePaneId)) {
     const workspaceId = result?.workspace?.workspace_id;
-    if (typeof workspaceId === 'string' && /^w[A-Za-z0-9]+$/.test(workspaceId)) runHerdrCliCommand(['workspace', 'close', workspaceId]);
+    if (typeof workspaceId === 'string' && /^w[A-Za-z0-9]+$/.test(workspaceId)) {
+      await runHerdrCliCommandAsync(['workspace', 'close', workspaceId], 5000, machineLabel);
+    }
     return failed('Herdr did not return a usable pane ID.');
   }
+
   const args = ['agent', 'start', input.paneId, '--kind', agentKind, '--pane', nativePaneId, '--timeout', '30000'];
-  if (agentKind === 'codex') args.push('--', '--sandbox', 'workspace-write');
-  if (input.mcp && agentKind === 'codex') args.push(
-    '-c', `mcp_servers.vdo_mission.url=${JSON.stringify(input.mcp.endpoint)}`,
-    '-c', `mcp_servers.vdo_mission.enabled_tools=${JSON.stringify(input.mcp.tools)}`,
-    '-c', 'mcp_servers.vdo_mission.required=true');
-  if (input.mcp?.bearerTokenEnv && agentKind === 'codex') args.push('-c',
-    `mcp_servers.vdo_mission.bearer_token_env_var=${JSON.stringify(input.mcp.bearerTokenEnv)}`);
-  const started = runHerdrCliCommand(args, 35000);
+  const extraCliArgs: string[] = [];
+
+  if (agentKind === 'codex') {
+    extraCliArgs.push('--sandbox', 'workspace-write');
+    const missionMcp = input.multiCliMcp?.legacyMissionMcp ?? input.mcp;
+    if (missionMcp) {
+      extraCliArgs.push(
+        '-c',
+        `mcp_servers.vdo_mission.url=${JSON.stringify(missionMcp.endpoint)}`,
+        '-c',
+        `mcp_servers.vdo_mission.enabled_tools=${JSON.stringify(missionMcp.tools)}`,
+        '-c',
+        'mcp_servers.vdo_mission.required=true',
+      );
+      if (missionMcp.bearerTokenEnv) {
+        extraCliArgs.push(
+          '-c',
+          `mcp_servers.vdo_mission.bearer_token_env_var=${JSON.stringify(missionMcp.bearerTokenEnv)}`,
+        );
+      }
+    }
+    for (const srv of (input.multiCliMcp?.httpServers ?? []).slice(0, 6)) {
+      const safeKey = srv.slug.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 32);
+      if (!safeKey) continue;
+      extraCliArgs.push('-c', `mcp_servers.${safeKey}.url=${JSON.stringify(srv.endpointUrl)}`);
+      if (srv.tools.length > 0) {
+        extraCliArgs.push('-c', `mcp_servers.${safeKey}.enabled_tools=${JSON.stringify(srv.tools)}`);
+      }
+    }
+  } else if (agentKind === 'claude' && input.multiCliMcp?.mcpConfigFilePath) {
+    extraCliArgs.push('--mcp-config', input.multiCliMcp.mcpConfigFilePath);
+  }
+
+  if (extraCliArgs.length > 0) {
+    args.push('--', ...extraCliArgs);
+  }
+
+  const started = await runHerdrCliCommandAsync(args, 35_000, machineLabel, nativePaneId);
   if (!started.ok) {
-    runHerdrCliCommand(['pane', 'close', nativePaneId]);
+    await runHerdrCliCommandAsync(['pane', 'close', nativePaneId], 5000, machineLabel, nativePaneId);
     return failed(started.stderr || 'Herdr did not detect a ready agent.');
   }
+
   if (input.initialPrompt) {
-    const dispatch = sendPromptToHerdrPane(nativePaneId, input.initialPrompt);
+    const dispatch = await sendPromptToHerdrPane(nativePaneId, input.initialPrompt, machineLabel);
     if (!dispatch.ok) return { ...failed(dispatch.detail), nativePaneId };
   }
+
   return {
-    ok: true, executionMode: 'live_herdr_cli', nativePaneId,
-    output: `Herdr agent ready in pane ${nativePaneId}`,
+    ok: true,
+    executionMode: 'live_herdr_cli',
+    nativePaneId,
+    output: `Herdr agent ready in pane ${nativePaneId}${machineLabel ? ` (machine=${machineLabel})` : ''}`,
     state: input.initialPrompt ? 'running' : 'idle',
   };
 }
 
-export function sendPromptToHerdrPane(
+export async function sendPromptToHerdrPane(
   paneId: string,
   prompt: string,
-): { ok: boolean; notInstalled?: boolean; detail: string } {
-  if (!HERDR_PANE_ID.test(paneId)) {
+  machineLabel?: string,
+): Promise<{ ok: boolean; notInstalled?: boolean; detail: string }> {
+  if (!HERDR_PANE_ID_REGEX.test(paneId)) {
     return { ok: false, detail: 'Invalid paneId' };
   }
-  const res = runHerdrCliCommand(['agent', 'prompt', paneId, (prompt.startsWith('-') ? ' ' + prompt : prompt).slice(0, 4000)]);
+  const safePrompt = (prompt.startsWith('-') ? ` ${prompt}` : prompt).slice(0, 4000);
+  const res = await runHerdrCliCommandAsync(['agent', 'prompt', paneId, safePrompt], 12_000, machineLabel, paneId);
   if (res.notInstalled) {
     return {
       ok: false,
       notInstalled: true,
-      detail: 'Herdr binary is not installed locally — prompt recorded in session history; connect a live Herdr host to dispatch to the CLI PTY.',
+      detail:
+        'Herdr binary is not installed locally — prompt recorded in session history; connect a live Herdr host to dispatch to the CLI PTY.',
     };
   }
   return {
@@ -443,23 +612,128 @@ export function sendPromptToHerdrPane(
   };
 }
 
-export function respondToMissionMcpPrompt(paneId: string, tool: string, decision: 'allow' | 'deny') {
-  if (!HERDR_PANE_ID.test(paneId) || !/^[a-zA-Z0-9_.-]{1,160}$/.test(tool)) return false;
-  const screen = runHerdrCliCommand(['pane', 'read', paneId, '--source', 'visible', '--format', 'text'], 3000);
-  if (!screen.ok) return false;
-  const lines = screen.stdout.split(/\r?\n/).map((line) => line.trim());
-  if (!lines.includes(`Allow the vdo_mission MCP server to run tool "${tool}"?`) ||
-    !lines.some((line) => /^›\s*1\. Allow\s+Run the tool and continue$/.test(line))) return false;
-  return runHerdrCliCommand(['pane', 'send-keys', paneId, decision === 'allow' ? 'enter' : 'esc'], 3000).ok;
+export async function sendKeysToHerdrPane(
+  paneId: string,
+  key: HerdrControlKey,
+  machineLabel?: string,
+): Promise<{ ok: boolean; notInstalled?: boolean; detail: string }> {
+  if (!HERDR_PANE_ID_REGEX.test(paneId)) {
+    return { ok: false, detail: 'Invalid paneId' };
+  }
+  if (!ALLOWED_CONTROL_KEYS.has(key)) {
+    return { ok: false, detail: `Key "${key}" is not in the allowed control key whitelist.` };
+  }
+  const res = await runHerdrCliCommandAsync(['pane', 'send-keys', paneId, key], 5000, machineLabel, paneId);
+  if (res.notInstalled) {
+    return { ok: false, notInstalled: true, detail: 'Herdr binary is not installed on this host.' };
+  }
+  return {
+    ok: res.ok,
+    detail: res.ok ? `Sent key "${key}" to Herdr pane ${paneId}` : res.stderr || 'Failed to send keys',
+  };
 }
 
-export function captureHerdrPaneOutput(
+export async function splitHerdrPane(
   paneId: string,
-): { ok: boolean; notInstalled?: boolean; lines: string[]; stateHint?: HerdrSessionState; error?: string } {
-  if (!HERDR_PANE_ID.test(paneId)) {
+  direction: 'right' | 'down' = 'right',
+  machineLabel?: string,
+): Promise<{ ok: boolean; notInstalled?: boolean; newPaneId?: string; detail: string }> {
+  if (!HERDR_PANE_ID_REGEX.test(paneId)) {
+    return { ok: false, detail: 'Invalid paneId' };
+  }
+  const flag = direction === 'down' ? '--down' : '--right';
+  const res = await runHerdrCliCommandAsync(['pane', 'split', paneId, flag], 8000, machineLabel, paneId);
+  if (res.notInstalled) {
+    return { ok: false, notInstalled: true, detail: 'Herdr binary is not installed on this host.' };
+  }
+  if (!res.ok) {
+    return { ok: false, detail: res.stderr || 'Failed to split Herdr pane' };
+  }
+  const parsed = decodeHerdrResult<{ pane?: { pane_id?: string }; pane_id?: string }>(res.stdout);
+  const newPaneId = parsed?.pane?.pane_id ?? parsed?.pane_id;
+  return {
+    ok: true,
+    newPaneId: typeof newPaneId === 'string' && HERDR_PANE_ID_REGEX.test(newPaneId) ? newPaneId : undefined,
+    detail: newPaneId ? `Split pane ${paneId} -> created ${newPaneId}` : `Split pane ${paneId} (${direction})`,
+  };
+}
+
+export async function waitHerdrAgentState(
+  paneId: string,
+  until: 'idle' | 'blocked' | 'done' = 'idle',
+  timeoutMs = 15_000,
+  machineLabel?: string,
+): Promise<{ ok: boolean; notInstalled?: boolean; stateHint?: HerdrSessionState; detail: string }> {
+  if (!HERDR_PANE_ID_REGEX.test(paneId)) {
+    return { ok: false, detail: 'Invalid paneId' };
+  }
+  const clampedSec = Math.max(2, Math.min(60, Math.round(timeoutMs / 1000)));
+  const res = await runHerdrCliCommandAsync(
+    ['agent', 'wait', paneId, '--until', until, '--timeout', String(clampedSec * 1000)],
+    clampedSec * 1000 + 3000,
+    machineLabel,
+  );
+  if (res.notInstalled) {
+    return { ok: false, notInstalled: true, detail: 'Herdr binary is not installed on this host.' };
+  }
+  const status = decodeHerdrResult<{ agent_status?: string; status?: string }>(res.stdout);
+  const mapped = mapNativeAgentStatus(status?.agent_status ?? status?.status);
+  return {
+    ok: res.ok,
+    stateHint: mapped,
+    detail: res.ok ? `Agent wait resolved (status=${mapped ?? until})` : res.stderr || 'Wait timed out',
+  };
+}
+
+export async function respondToMissionMcpPrompt(
+  paneId: string,
+  tool: string,
+  decision: 'allow' | 'deny',
+  machineLabel?: string,
+): Promise<boolean> {
+  if (!HERDR_PANE_ID_REGEX.test(paneId) || !/^[a-zA-Z0-9_.-]{1,160}$/.test(tool)) return false;
+  const screen = await runHerdrCliCommandAsync(
+    ['pane', 'read', paneId, '--source', 'visible', '--format', 'text'],
+    3000,
+    machineLabel,
+    paneId,
+  );
+  if (!screen.ok) return false;
+  const lines = screen.stdout.split(/\r?\n/).map((line) => line.trim());
+  if (
+    !lines.includes(`Allow the vdo_mission MCP server to run tool "${tool}"?`) ||
+    !lines.some((line) => /^›\s*1\. Allow\s+Run the tool and continue$/.test(line))
+  ) {
+    return false;
+  }
+  const sent = await sendKeysToHerdrPane(paneId, decision === 'allow' ? 'enter' : 'esc', machineLabel);
+  return sent.ok;
+}
+
+export function mapNativeAgentStatus(agentStatus?: string): HerdrSessionState | undefined {
+  if (!agentStatus) return undefined;
+  const normalized = agentStatus.toLowerCase();
+  if (normalized === 'working' || normalized === 'running') return 'running';
+  if (normalized === 'blocked' || normalized === 'awaiting_input') return 'awaiting_input';
+  if (normalized === 'done' || normalized === 'completed') return 'completed';
+  if (normalized === 'idle') return 'idle';
+  if (normalized === 'failed' || normalized === 'error') return 'failed';
+  return undefined;
+}
+
+export async function captureHerdrPaneOutput(
+  paneId: string,
+  machineLabel?: string,
+): Promise<{ ok: boolean; notInstalled?: boolean; lines: string[]; stateHint?: HerdrSessionState; error?: string }> {
+  if (!HERDR_PANE_ID_REGEX.test(paneId)) {
     return { ok: false, lines: [], error: 'Invalid paneId' };
   }
-  const res = runHerdrCliCommand(['pane', 'read', paneId, '--source', 'recent-unwrapped', '--lines', '200', '--format', 'text']);
+  const res = await runHerdrCliCommandAsync(
+    ['pane', 'read', paneId, '--source', 'recent-unwrapped', '--lines', '200', '--format', 'text'],
+    8000,
+    machineLabel,
+    paneId,
+  );
   if (res.notInstalled) {
     return {
       ok: false,
@@ -473,18 +747,126 @@ export function captureHerdrPaneOutput(
     return { ok: false, lines: [], error: res.stderr };
   }
   const lines = res.stdout.split(/\r?\n/).filter((l) => l.length > 0).slice(-200);
-  const status = runHerdrCliCommand(['agent', 'get', paneId], 3000);
-  const agentStatus = status.ok ? decodeHerdrResult<{ agent?: { agent_status?: string } }>(status.stdout)?.agent?.agent_status : undefined;
-  const stateHint: HerdrSessionState | undefined =
-    agentStatus === 'working' ? 'running' :
-      agentStatus === 'blocked' ? 'awaiting_input' :
-        agentStatus === 'idle' || agentStatus === 'done' ? 'idle' : undefined;
-  return { ok: true, lines, stateHint };
+  const status = await runHerdrCliCommandAsync(['agent', 'get', paneId], 3000, machineLabel, paneId);
+  const agentStatus = status.ok
+    ? decodeHerdrResult<{ agent?: { agent_status?: string }; agent_status?: string }>(status.stdout)?.agent
+        ?.agent_status ??
+      decodeHerdrResult<{ agent_status?: string }>(status.stdout)?.agent_status
+    : undefined;
+  return { ok: true, lines, stateHint: mapNativeAgentStatus(agentStatus) };
 }
 
-export function stopHerdrPane(paneId: string): { ok: boolean; notInstalled?: boolean; detail: string } {
-  if (!HERDR_PANE_ID.test(paneId)) return { ok: false, detail: 'Invalid paneId' };
-  const res = runHerdrCliCommand(['pane', 'close', paneId]);
+export interface DiscoveredHerdrPane {
+  paneId: string;
+  cwd?: string;
+  title?: string;
+  agentKind?: string;
+  agentStatus?: string;
+}
+
+export async function listHerdrPanesAndAgents(machineLabel?: string): Promise<{
+  ok: boolean;
+  notInstalled?: boolean;
+  panes: DiscoveredHerdrPane[];
+  error?: string;
+}> {
+  const [panesRes, agentsRes] = await Promise.all([
+    runHerdrCliCommandAsync(['pane', 'list'], 5000, machineLabel),
+    runHerdrCliCommandAsync(['agent', 'list'], 5000, machineLabel),
+  ]);
+  if (panesRes.notInstalled) {
+    return { ok: false, notInstalled: true, panes: [], error: panesRes.stderr };
+  }
+  if (!panesRes.ok) {
+    return { ok: false, panes: [], error: panesRes.stderr || 'Failed to list Herdr panes' };
+  }
+
+  const rawPanes =
+    decodeHerdrResult<{
+      panes?: Array<{ pane_id?: string; cwd?: string; title?: string; label?: string }>;
+    }>(panesRes.stdout)?.panes ?? [];
+
+  const rawAgents = agentsRes.ok
+    ? decodeHerdrResult<{
+        agents?: Array<{ pane_id?: string; kind?: string; agent_kind?: string; agent_status?: string; status?: string; name?: string }>;
+      }>(agentsRes.stdout)?.agents ?? []
+    : [];
+
+  const agentByPane = new Map(
+    rawAgents
+      .filter((a) => typeof a.pane_id === 'string')
+      .map((a) => [a.pane_id as string, a]),
+  );
+
+  const panes: DiscoveredHerdrPane[] = [];
+  for (const p of rawPanes) {
+    if (typeof p.pane_id !== 'string' || !HERDR_PANE_ID_REGEX.test(p.pane_id)) continue;
+    const ag = agentByPane.get(p.pane_id);
+    panes.push({
+      paneId: p.pane_id,
+      cwd: typeof p.cwd === 'string' ? p.cwd : undefined,
+      title: typeof ag?.name === 'string' ? ag.name : typeof p.title === 'string' ? p.title : p.label,
+      agentKind: typeof ag?.kind === 'string' ? ag.kind : typeof ag?.agent_kind === 'string' ? ag.agent_kind : undefined,
+      agentStatus:
+        typeof ag?.agent_status === 'string'
+          ? ag.agent_status
+          : typeof ag?.status === 'string'
+            ? ag.status
+            : undefined,
+    });
+  }
+
+  return { ok: true, panes };
+}
+
+export async function probeHerdrMachine(machineLabel: string): Promise<{ ok: boolean; detail: string; notInstalled?: boolean }> {
+  const safe = sanitizeMachineLabel(machineLabel);
+  if (!safe) return { ok: false, detail: 'Invalid machine label.' };
+  const res = await runHerdrCliCommandAsync(['status', 'server', '--json'], 6000, safe);
+  if (res.notInstalled) {
+    return { ok: false, notInstalled: true, detail: 'Local Herdr CLI binary is required to connect to remote SSH machines.' };
+  }
+  return {
+    ok: res.ok,
+    detail: res.ok ? `Remote Herdr runner "${safe}" is reachable.` : res.stderr || `Unable to reach "${safe}"`,
+  };
+}
+
+export async function registerHerdrMachineCli(input: {
+  label: string;
+  sshHost: string;
+  sshUser?: string;
+  port?: number;
+}): Promise<{ ok: boolean; notInstalled?: boolean; detail: string }> {
+  const safeLabel = sanitizeMachineLabel(input.label);
+  if (!safeLabel) return { ok: false, detail: 'Invalid machine label.' };
+  const host = input.sshHost.trim();
+  if (!/^[a-zA-Z0-9._:@-]{2,128}$/.test(host)) {
+    return { ok: false, detail: 'Invalid SSH host format.' };
+  }
+  const target = input.sshUser && /^[a-zA-Z0-9._-]{1,48}$/.test(input.sshUser) && !host.includes('@')
+    ? `${input.sshUser}@${host}`
+    : host;
+  const args = ['machine', 'add', safeLabel, target];
+  if (input.port && Number.isInteger(input.port) && input.port > 0 && input.port < 65536) {
+    args.push('--port', String(input.port));
+  }
+  const res = await runHerdrCliCommandAsync(args, 8000);
+  if (res.notInstalled) {
+    return { ok: false, notInstalled: true, detail: 'Saved in Kepler machine registry (Herdr CLI not installed locally yet).' };
+  }
+  return {
+    ok: res.ok,
+    detail: res.ok ? `Registered Herdr SSH machine "${safeLabel}" (${target})` : res.stderr || 'Failed to register machine in Herdr CLI',
+  };
+}
+
+export async function stopHerdrPane(
+  paneId: string,
+  machineLabel?: string,
+): Promise<{ ok: boolean; notInstalled?: boolean; detail: string }> {
+  if (!HERDR_PANE_ID_REGEX.test(paneId)) return { ok: false, detail: 'Invalid paneId' };
+  const res = await runHerdrCliCommandAsync(['pane', 'close', paneId], 6000, machineLabel, paneId);
   if (res.notInstalled) {
     return { ok: false, notInstalled: true, detail: 'Herdr is unavailable; stop could not be verified.' };
   }
@@ -493,7 +875,7 @@ export function stopHerdrPane(paneId: string): { ok: boolean; notInstalled?: boo
 
 /**
  * Pure routing engine: maps Central Brain OrchestrationPlan vertical steps to the optimal
- * Herdr coding CLI (e.g., Backend -> Claude Code, Frontend -> Codex CLI, Security/Review -> OpenCode).
+ * Herdr coding CLI.
  */
 export function buildHerdrPlanRouting(plan: OrchestrationPlan): HerdrRoutingRecommendation[] {
   const catalogById = new Map(HERDR_CLI_DEFINITIONS.map((c) => [c.id, c]));
@@ -555,8 +937,70 @@ export function buildHerdrPlanRouting(plan: OrchestrationPlan): HerdrRoutingReco
 }
 
 /**
- * Parses captured Herdr terminal output into structured, secret-redacted engineering evidence
- * (detected touched file paths, executed commands, test pass signals, and errors).
+ * Extracts real token usage and USD cost telemetry from Claude Code, Codex CLI,
+ * Gemini CLI, and OpenCode terminal transcripts.
+ */
+export function extractTelemetryFromHerdrOutput(lines: string[]): HerdrUsageTelemetry | null {
+  const joined = lines.join('\n');
+  if (!joined.trim()) return null;
+
+  const parseNum = (raw: string): number => {
+    const cleaned = raw.replace(/,/g, '').trim().toLowerCase();
+    if (cleaned.endsWith('k')) return Math.round(parseFloat(cleaned.slice(0, -1)) * 1000);
+    if (cleaned.endsWith('m')) return Math.round(parseFloat(cleaned.slice(0, -1)) * 1_000_000);
+    const n = Number(cleaned);
+    return Number.isFinite(n) ? Math.round(n) : 0;
+  };
+
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let totalTokens = 0;
+  let estimatedCostUsd = 0;
+
+  const inMatches = [
+    ...joined.matchAll(/(?:input|prompt)\s*tokens?\s*[:=]\s*([0-9][0-9,.]*[km]?)/gi),
+    ...joined.matchAll(/([0-9][0-9,.]*[km]?)\s+(?:input|prompt)\s*tokens?/gi),
+  ];
+  const outMatches = [
+    ...joined.matchAll(/(?:output|completion)\s*tokens?\s*[:=]\s*([0-9][0-9,.]*[km]?)/gi),
+    ...joined.matchAll(/([0-9][0-9,.]*[km]?)\s+(?:output|completion)\s*tokens?/gi),
+  ];
+  const totMatches = [
+    ...joined.matchAll(/(?:total\s*tokens?|tokens?\s*used)\s*[:=]\s*([0-9][0-9,.]*[km]?)/gi),
+    ...joined.matchAll(/([0-9][0-9,.]*[km]?)\s+total\s*tokens?/gi),
+  ];
+  const costMatches = [...joined.matchAll(/(?:total\s*cost|session\s*cost|cost)\s*[:=]?\s*\$([0-9]+(?:\.[0-9]+)?)/gi)];
+
+  if (inMatches.length > 0) inputTokens = parseNum(inMatches[inMatches.length - 1][1]);
+  if (outMatches.length > 0) outputTokens = parseNum(outMatches[outMatches.length - 1][1]);
+  if (totMatches.length > 0) totalTokens = parseNum(totMatches[totMatches.length - 1][1]);
+  if (costMatches.length > 0) {
+    const c = Number(costMatches[costMatches.length - 1][1]);
+    if (Number.isFinite(c) && c >= 0 && c < 10_000) estimatedCostUsd = Number(c.toFixed(4));
+  }
+
+  if (totalTokens === 0 && (inputTokens > 0 || outputTokens > 0)) {
+    totalTokens = inputTokens + outputTokens;
+  }
+  if (totalTokens === 0 && estimatedCostUsd === 0) return null;
+
+  if (estimatedCostUsd === 0 && totalTokens > 0) {
+    // Conservative fallback estimation when CLI logs tokens without explicit USD cost
+    const est = (inputTokens * 0.000003) + (outputTokens * 0.000015) + (inputTokens === 0 && outputTokens === 0 ? totalTokens * 0.000006 : 0);
+    estimatedCostUsd = Number(est.toFixed(4));
+  }
+
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    estimatedCostUsd,
+    lastParsedAt: nowIso(),
+  };
+}
+
+/**
+ * Parses captured Herdr terminal output into structured, secret-redacted engineering evidence.
  */
 export function extractStructuredEvidenceFromTerminal(
   buffer: HerdrTerminalLine[],
@@ -587,3 +1031,183 @@ export function extractStructuredEvidenceFromTerminal(
     errorsDetected,
   };
 }
+
+export interface HerdrOsc7501Event {
+  raw: string;
+  nativeStatus?: 'working' | 'blocked' | 'done' | 'idle';
+  mappedState?: HerdrSessionState;
+  title?: string;
+  agent?: string;
+}
+
+/**
+ * Parses Herdr OSC 7501 terminal escape sequences emitted by herdr-core / CLI adapters:
+ *   ESC ] 7501 ; key=value ; ... BEL   (or ST = ESC \)
+ */
+export function parseHerdrOsc7501Events(rawOutput: string): HerdrOsc7501Event[] {
+  if (!rawOutput || !rawOutput.includes('7501;')) return [];
+  const events: HerdrOsc7501Event[] = [];
+  const regex = /\x1b\]7501;([^\x07\x1b]+)(?:\x07|\x1b\\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(rawOutput)) !== null) {
+    const body = match[1].trim();
+    const kv: Record<string, string> = {};
+    for (const part of body.split(';')) {
+      const eq = part.indexOf('=');
+      if (eq > 0) {
+        kv[part.slice(0, eq).trim().toLowerCase()] = part.slice(eq + 1).trim();
+      } else if (part.trim()) {
+        kv.status = part.trim().toLowerCase();
+      }
+    }
+    const rawStatus = (kv.status || kv.state || '').toLowerCase();
+    let nativeStatus: HerdrOsc7501Event['nativeStatus'];
+    let mappedState: HerdrSessionState | undefined;
+    if (rawStatus === 'working' || rawStatus === 'running' || rawStatus === 'busy') {
+      nativeStatus = 'working';
+      mappedState = 'running';
+    } else if (rawStatus === 'blocked' || rawStatus === 'waiting' || rawStatus === 'needs_input') {
+      nativeStatus = 'blocked';
+      mappedState = 'awaiting_input';
+    } else if (rawStatus === 'done' || rawStatus === 'completed' || rawStatus === 'finished') {
+      nativeStatus = 'done';
+      mappedState = 'completed';
+    } else if (rawStatus === 'idle' || rawStatus === 'ready') {
+      nativeStatus = 'idle';
+      mappedState = 'idle';
+    }
+    events.push({
+      raw: body.slice(0, 200),
+      nativeStatus,
+      mappedState,
+      title: kv.title ? kv.title.slice(0, 120) : undefined,
+      agent: kv.agent ? kv.agent.slice(0, 64) : undefined,
+    });
+  }
+  return events;
+}
+
+/**
+ * Sends a direct line-delimited JSON-RPC request over the herdr-core Unix Domain Socket
+ * when available, avoiding CLI process spawn latency.
+ */
+export async function sendHerdrSocketRequest(
+  method: string,
+  params?: Record<string, unknown>,
+  socketPathOverride?: string,
+  timeoutMs = 2500,
+): Promise<{ ok: boolean; result?: unknown; error?: string; socketPath?: string }> {
+  const socketPath =
+    socketPathOverride ||
+    process.env.HERDR_SOCKET_PATH?.trim() ||
+    resolveHerdrSocketCandidates().find((candidate) => existsSync(candidate));
+
+  if (!socketPath || !existsSync(socketPath)) {
+    return { ok: false, error: 'Herdr Unix socket is not present on this host.' };
+  }
+
+  return await new Promise((resolvePromise) => {
+    let settled = false;
+    let buf = '';
+    const reqId = `kepler-${Date.now()}`;
+    const finish = (payload: { ok: boolean; result?: unknown; error?: string; socketPath?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        sock.destroy();
+      } catch {
+        // Ignore teardown
+      }
+      resolvePromise(payload);
+    };
+
+    const sock = createConnection(socketPath);
+    const timer = setTimeout(() => {
+      finish({ ok: false, socketPath, error: `Herdr socket request "${method}" timed out after ${timeoutMs}ms.` });
+    }, timeoutMs);
+
+    sock.on('error', (err) => {
+      finish({ ok: false, socketPath, error: redactSecrets(err.message) });
+    });
+
+    sock.on('connect', () => {
+      try {
+        sock.write(`${JSON.stringify({ jsonrpc: '2.0', id: reqId, method, params: params ?? {} })}\n`);
+      } catch (err) {
+        finish({ ok: false, socketPath, error: err instanceof Error ? err.message : 'Socket write failed' });
+      }
+    });
+
+    sock.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      const nl = buf.indexOf('\n');
+      if (nl !== -1) {
+        const line = buf.slice(0, nl).trim();
+        try {
+          const parsed = JSON.parse(line) as { result?: unknown; error?: { message?: string } };
+          if (parsed.error) {
+            finish({ ok: false, socketPath, error: parsed.error.message || 'Herdr socket RPC error' });
+          } else {
+            finish({ ok: true, socketPath, result: parsed.result ?? parsed });
+          }
+        } catch {
+          finish({ ok: true, socketPath, result: line });
+        }
+      }
+    });
+  });
+}
+
+function resolveHerdrSocketCandidates(): string[] {
+  const xdg = process.env.XDG_RUNTIME_DIR?.trim();
+  const home = process.env.HOME?.trim();
+  return [
+    ...(xdg ? [resolve(xdg, 'herdr.sock'), resolve(xdg, 'herdr', 'herdr.sock')] : []),
+    ...(home ? [resolve(home, '.herdr', 'herdr.sock')] : []),
+    '/tmp/herdr.sock',
+  ];
+}
+
+export async function focusHerdrPane(
+  paneId: string,
+  machineLabel?: string,
+): Promise<{ ok: boolean; detail: string }> {
+  if (!HERDR_PANE_ID_REGEX.test(paneId)) {
+    return { ok: false, detail: 'Invalid Herdr pane ID format.' };
+  }
+  const res = await runHerdrCliCommandAsync(['pane', 'focus', paneId], 8000, machineLabel, paneId);
+  return {
+    ok: res.ok,
+    detail: res.ok ? `Focused Herdr pane ${paneId}.` : res.stderr || 'Failed to focus pane.',
+  };
+}
+
+export async function listHerdrWorkspaces(
+  machineLabel?: string,
+): Promise<{ ok: boolean; workspaces: Array<{ id: string; name?: string; path?: string }>; error?: string }> {
+  const res = await runHerdrCliCommandAsync(['workspace', 'list', '--json'], 8000, machineLabel);
+  if (!res.ok) {
+    return { ok: false, workspaces: [], error: res.stderr || 'Failed to list workspaces' };
+  }
+  try {
+    const parsed = JSON.parse(res.stdout) as unknown;
+    const arr = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray((parsed as Record<string, unknown>)?.workspaces)
+        ? ((parsed as Record<string, unknown>).workspaces as unknown[])
+        : [];
+    const workspaces = arr
+      .filter((w): w is Record<string, unknown> => Boolean(w && typeof w === 'object'))
+      .map((w) => ({
+        id: String(w.id ?? w.workspace_id ?? ''),
+        name: typeof w.name === 'string' ? w.name : undefined,
+        path: typeof w.path === 'string' ? w.path : typeof w.cwd === 'string' ? w.cwd : undefined,
+      }))
+      .filter((w) => w.id);
+    return { ok: true, workspaces };
+  } catch {
+    return { ok: true, workspaces: [] };
+  }
+}
+

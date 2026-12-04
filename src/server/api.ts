@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import type {
   Agent,
@@ -17,6 +17,7 @@ import type {
   IncidentStatus,
   IntegrationId,
   KnowledgeDocument,
+  OidcProviderPublic,
   OverviewSummary,
   Permission,
   Project,
@@ -31,12 +32,17 @@ import { checkErosHealth } from './integrations/eros';
 import { checkGitHubHealth, syncGitHubRepository } from './integrations/github';
 import { probeMcpServer } from './integrations/mcp';
 import { checkOpenHandsHealth, dispatchOpenHandsRun, stopOpenHandsRun } from './integrations/openhands';
+import { dispatchOperationalAlert } from './integrations/telemetryAndAlerts';
+import { realtimeBus } from './realtimeBus';
 import {
   RateLimiter,
+  SESSION_COOKIE_NAME,
   SessionManager,
+  buildSessionCookieHeader,
   hasPermission,
   isUsingEphemeralEncryptionKey,
   isValidRole,
+  parseCookieHeader,
   redactSecrets,
   sanitizeHttpUrl,
   timingSafeStringEqual,
@@ -54,6 +60,7 @@ import { createWorkflowRouter } from './workflows/router';
 import { createGovernorRouter } from './governor/router';
 import { createPhase9Router } from './intelligence/router';
 import { createWebParityRouter } from './execution/webParityRouter';
+import { createStoreCatalogRouter } from './storeCatalogRouter';
 import { CommandCenterStore, WorkspaceWriteConflict, type StoredUser } from './store';
 
 interface AuthedRequest extends Request {
@@ -128,13 +135,18 @@ export function createApiRouter(
     }),
   );
 
-  // General API sliding-window rate limit (300 requests / 60s per IP)
+  // General API sliding-window rate limit (1500 reads / 300 writes per 60s per IP)
   router.use((req, res, next) => {
     if (req.path === '/health') {
       next();
       return;
     }
-    const check = apiLimiter.check(`api:${clientIp(req)}`, 300, 60_000);
+    const isRead = req.method === 'GET' || req.method === 'HEAD';
+    const check = apiLimiter.check(
+      `api:${isRead ? 'read' : 'write'}:${clientIp(req)}`,
+      isRead ? 1500 : 300,
+      60_000,
+    );
     if (!check.allowed) {
       res.setHeader('Retry-After', String(check.retryAfterSec));
       res.status(429).json({ error: 'API rate limit exceeded. Retry later.' });
@@ -182,21 +194,91 @@ export function createApiRouter(
     res.status(403).json({ error: 'Access denied: you are not assigned to this project' });
   };
 
+  const isSecureRequest = (req: Request): boolean => {
+    const proto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim().toLowerCase();
+    return req.secure || proto === 'https';
+  };
+
+  const setSessionCookie = (req: Request, res: Response, token: string | null): void => {
+    res.setHeader('Set-Cookie', buildSessionCookieHeader(token, { secure: isSecureRequest(req) }));
+  };
+
+  const getConfiguredOidcProviders = (): OidcProviderPublic[] => [
+    {
+      id: 'github',
+      label: 'GitHub OAuth / OIDC',
+      configured: Boolean(process.env.OIDC_GITHUB_CLIENT_ID?.trim() && process.env.OIDC_GITHUB_CLIENT_SECRET?.trim()),
+      issuerUrl: 'https://github.com/login/oauth',
+      clientId: process.env.OIDC_GITHUB_CLIENT_ID?.trim() || undefined,
+    },
+    {
+      id: 'google',
+      label: 'Google Workspace OIDC',
+      configured: Boolean(process.env.OIDC_GOOGLE_CLIENT_ID?.trim() && process.env.OIDC_GOOGLE_CLIENT_SECRET?.trim()),
+      issuerUrl: 'https://accounts.google.com',
+      clientId: process.env.OIDC_GOOGLE_CLIENT_ID?.trim() || undefined,
+    },
+    {
+      id: 'okta',
+      label: 'Okta Enterprise OIDC',
+      configured: Boolean(
+        process.env.OIDC_OKTA_ISSUER_URL?.trim() &&
+          process.env.OIDC_OKTA_CLIENT_ID?.trim() &&
+          process.env.OIDC_OKTA_CLIENT_SECRET?.trim(),
+      ),
+      issuerUrl: process.env.OIDC_OKTA_ISSUER_URL?.trim() || undefined,
+      clientId: process.env.OIDC_OKTA_CLIENT_ID?.trim() || undefined,
+    },
+  ];
+
+  const oidcStates = new Map<string, { provider: 'github' | 'google' | 'okta'; createdAt: number }>();
+
   const authenticate = (req: AuthedRequest, res: Response, next: NextFunction): void => {
     const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    let token = '';
+    let viaCookie = false;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      token = authHeader.slice(7).trim();
+    } else {
+      const cookies = parseCookieHeader(req.headers.cookie);
+      if (cookies[SESSION_COOKIE_NAME]) {
+        token = cookies[SESSION_COOKIE_NAME].trim();
+        viaCookie = true;
+      }
+    }
+    if (!token) {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const token = authHeader.slice(7).trim();
+    // CSRF defense-in-depth for cookie-authenticated state-changing requests
+    const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
+    if (viaCookie && isMutation) {
+      const hasClientHeader = req.headers['x-kepler-client'] === '1';
+      const reqHost = (req.headers['x-forwarded-host']?.toString().split(',')[0]?.trim() || req.headers.host || '').toLowerCase();
+      const originHeader = req.headers.origin;
+      let sameOrigin = false;
+      if (typeof originHeader === 'string' && reqHost) {
+        try {
+          sameOrigin = new URL(originHeader).host.toLowerCase() === reqHost;
+        } catch {
+          sameOrigin = false;
+        }
+      }
+      if (!hasClientHeader && !sameOrigin) {
+        res.status(403).json({ error: 'CSRF check failed: missing X-Kepler-Client header or same-origin Origin' });
+        return;
+      }
+    }
     const session = sessions.get(token);
     if (!session) {
+      if (viaCookie) setSessionCookie(req, res, null);
       res.status(401).json({ error: 'Session expired or invalid' });
       return;
     }
     const user = store.getState().users.find((u) => u.id === session.userId && u.status === 'active');
     if (!user) {
       sessions.revoke(token);
+      if (viaCookie) setSessionCookie(req, res, null);
       res.status(401).json({ error: 'User account is inactive' });
       return;
     }
@@ -252,8 +334,108 @@ export function createApiRouter(
       organizationName: state.organization.name,
       erosConfigured: Boolean(eros?.endpointUrl),
       ephemeralEncryptionKey: isUsingEphemeralEncryptionKey(),
+      oidcProviders: getConfiguredOidcProviders(),
     };
     res.json(payload);
+  });
+
+  router.get('/auth/oidc/providers', (_req, res) => {
+    res.json({ providers: getConfiguredOidcProviders() });
+  });
+
+  router.get('/auth/oidc/start/:provider', (req, res) => {
+    const providerId = paramStr(req.params.provider) as 'github' | 'google' | 'okta';
+    const provider = getConfiguredOidcProviders().find((p) => p.id === providerId);
+    if (!provider) {
+      res.status(404).json({ error: 'Unsupported OIDC provider' });
+      return;
+    }
+    if (!provider.configured || !provider.clientId) {
+      res.status(503).json({
+        error: `${provider.label} is not configured on this server. Export OIDC_${providerId.toUpperCase()}_CLIENT_ID and OIDC_${providerId.toUpperCase()}_CLIENT_SECRET.`,
+      });
+      return;
+    }
+    const stateToken = randomBytes(24).toString('hex');
+    oidcStates.set(stateToken, { provider: providerId, createdAt: Date.now() });
+    // Prune stale OIDC states older than 10 minutes
+    const cutoff = Date.now() - 10 * 60_000;
+    for (const [k, v] of oidcStates.entries()) {
+      if (v.createdAt < cutoff) oidcStates.delete(k);
+    }
+    const proto = isSecureRequest(req) ? 'https' : 'http';
+    const host = req.headers['x-forwarded-host']?.toString().split(',')[0]?.trim() || req.headers.host || 'localhost:3000';
+    const redirectUri = `${proto}://${host}/api/v1/auth/oidc/callback/${providerId}`;
+    const authorizeBase =
+      providerId === 'github'
+        ? 'https://github.com/login/oauth/authorize'
+        : providerId === 'google'
+          ? 'https://accounts.google.com/o/oauth2/v2/auth'
+          : `${(provider.issuerUrl ?? '').replace(/\/+$/, '')}/v1/authorize`;
+    const url = new URL(authorizeBase);
+    url.searchParams.set('client_id', provider.clientId);
+    url.searchParams.set('redirect_uri', redirectUri);
+    url.searchParams.set('response_type', 'code');
+    url.searchParams.set('scope', providerId === 'github' ? 'read:user user:email' : 'openid email profile');
+    url.searchParams.set('state', stateToken);
+    res.json({ ok: true, provider: providerId, authorizationUrl: url.toString(), state: stateToken });
+  });
+
+  // Public single-use Team Invite acceptance endpoint
+  router.post('/auth/accept-invite', (req, res) => {
+    const rate = authLimiter.check(`accept-invite:${clientIp(req)}`, 15, 15 * 60_000);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+      res.status(429).json({ error: 'Too many invite attempts. Try again later.' });
+      return;
+    }
+    const inviteToken = str(req.body?.inviteToken ?? req.body?.token, 200);
+    const name = str(req.body?.name, 120);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!inviteToken || name.length < 2 || password.length < 10) {
+      res.status(400).json({ error: 'Invite token, full name (min 2 chars), and password (min 10 chars) are required' });
+      return;
+    }
+    const tokenHash = createHash('sha256').update(inviteToken).digest('hex');
+    const state = store.getState();
+    const invite = state.teamInvites.find((inv) => inv.tokenHash === tokenHash);
+    if (!invite || invite.status !== 'pending') {
+      res.status(404).json({ error: 'Invite token is invalid or has already been used' });
+      return;
+    }
+    if (Date.now() > new Date(invite.expiresAt).getTime()) {
+      invite.status = 'expired';
+      store.save();
+      res.status(410).json({ error: 'Invite token has expired. Request a new invite from your workspace admin.' });
+      return;
+    }
+    if (state.users.some((u) => u.email === invite.email)) {
+      res.status(409).json({ error: 'An account with this email already exists. Sign in instead.' });
+      return;
+    }
+    const created = store.createUser({ email: invite.email, name, password, role: invite.role });
+    created.lastLoginAt = nowIso();
+    invite.status = 'accepted';
+    invite.acceptedAt = nowIso();
+    store.save();
+
+    const session = sessions.create(created.id);
+    setSessionCookie(req, res, session.token);
+    store.appendAudit({
+      actorUserId: created.id,
+      actorEmail: created.email,
+      actorRole: created.role,
+      action: 'auth:invite_accept',
+      resourceType: 'invite',
+      resourceId: invite.id,
+      outcome: 'success',
+      details: `Accepted team invite for ${created.email} (role=${created.role})`,
+    });
+    res.status(201).json({
+      token: session.token,
+      expiresAt: session.expiresAt,
+      user: store.toPublicUser(created),
+    });
   });
 
   router.post('/auth/claim', (req, res) => {
@@ -308,6 +490,7 @@ export function createApiRouter(
       details: `Initialized AutCir workspace "${state.organization.name}" with owner ${owner.email}`,
     });
 
+    setSessionCookie(req, res, session.token);
     res.status(201).json({
       token: session.token,
       expiresAt: session.expiresAt,
@@ -391,6 +574,7 @@ export function createApiRouter(
       details: 'Signed in via Bearer session',
     });
 
+    setSessionCookie(req, res, session.token);
     res.json({
       token: session.token,
       expiresAt: session.expiresAt,
@@ -426,7 +610,15 @@ export function createApiRouter(
     const deliveryId = str(req.headers['x-github-delivery'], 80) || randomUUID().slice(0, 8);
     // Mark matching Project Intelligence indexes as stale on push / pull_request merge events
     const repoFullName = str(req.body?.repository?.full_name, 220).toLowerCase();
-    if (repoFullName && (eventName === 'push' || eventName === 'pull_request' || eventName === 'workflow_run' || eventName === 'issues')) {
+    if (
+      repoFullName &&
+      (eventName === 'push' ||
+        eventName === 'pull_request' ||
+        eventName === 'workflow_run' ||
+        eventName === 'issues' ||
+        eventName === 'check_run' ||
+        eventName === 'check_suite')
+    ) {
       const state = store.getState();
       if (eventName === 'push' || eventName === 'pull_request') {
         for (const repo of state.repositories) {
@@ -459,6 +651,107 @@ export function createApiRouter(
           title: `Repository push received on ${repoFullName}`,
           detail: `Webhook delivery ${deliveryId} invalidated AST index and queued autonomous verification.`,
         });
+      }
+
+      // Bidirectional GitHub Webhook -> Herdr Session Synchronization (kepler/* branches & PRs)
+      if (eventName === 'pull_request' && req.body?.pull_request) {
+        const pr = req.body.pull_request as Record<string, unknown>;
+        const headBranch = str((pr.head as Record<string, unknown> | undefined)?.ref, 160);
+        const prNumber = typeof pr.number === 'number' ? pr.number : undefined;
+        const prAction = str(req.body?.action, 40);
+        const merged = Boolean(pr.merged);
+        const prUrl = sanitizeHttpUrl(str(pr.html_url, 400));
+
+        const matchingSessions = state.herdrSessions.filter(
+          (s) =>
+            (headBranch && s.branchName === headBranch) ||
+            (prNumber !== undefined && s.prNumber === prNumber),
+        );
+        for (const sess of matchingSessions) {
+          if (prUrl) sess.prUrl = prUrl;
+          if (prNumber !== undefined) sess.prNumber = prNumber;
+          if (merged) {
+            sess.prMerged = true;
+            sess.state = 'completed';
+            sess.stoppedAt = sess.stoppedAt ?? nowIso();
+          }
+          sess.lastActivityAt = nowIso();
+          sess.terminalBuffer.push({
+            timestamp: nowIso(),
+            stream: 'system',
+            text: `[github-webhook] PR #${prNumber ?? '?'} ${merged ? 'MERGED' : prAction || 'updated'} on branch ${headBranch || sess.branchName || 'unknown'}.`,
+          });
+          if (sess.terminalBuffer.length > 200) sess.terminalBuffer = sess.terminalBuffer.slice(-200);
+
+          // Auto-learning loop: capture merged PR lesson in Central Brain memory
+          if (merged) {
+            const lessonTs = nowIso();
+            state.memoryEntries.unshift({
+              id: `mem-${randomUUID().slice(0, 8)}`,
+              scope: sess.projectId ? 'project' : 'organization',
+              projectId: sess.projectId,
+              verticalId: sess.verticalId,
+              type: 'lesson_learned',
+              title: `Merged PR #${prNumber ?? ''}: ${sess.title}`.slice(0, 120),
+              content: `Branch ${headBranch || sess.branchName || 'kepler'} merged into ${repoFullName} via ${sess.cliName}. Task summary: ${sess.structuredEvidence?.summary || sess.title}.`,
+              confidence: 0.92,
+              source: `github:pr:${prNumber ?? deliveryId}`,
+              author: 'webhook@github.internal',
+              version: 1,
+              status: 'active',
+              evidenceRefs: prUrl ? [prUrl] : [],
+              createdAt: lessonTs,
+              updatedAt: lessonTs,
+            });
+          }
+        }
+        if (matchingSessions.length > 0) {
+          store.save();
+          realtimeBus.publish('herdr:updated', matchingSessions[0].id, {
+            event: 'github_pr_sync',
+            merged,
+            prNumber,
+          });
+        }
+      } else if ((eventName === 'check_run' || eventName === 'check_suite') && req.body) {
+        const checkObj = (req.body.check_run ?? req.body.check_suite ?? {}) as Record<string, unknown>;
+        const headBranch = str(
+          (checkObj.check_suite as Record<string, unknown> | undefined)?.head_branch ?? checkObj.head_branch,
+          160,
+        );
+        const conclusion = str(checkObj.conclusion, 40);
+        const checkName = str(checkObj.name, 120) || 'CI Check';
+        if (headBranch) {
+          const matchingSessions = state.herdrSessions.filter((s) => s.branchName === headBranch);
+          for (const sess of matchingSessions) {
+            sess.lastActivityAt = nowIso();
+            sess.terminalBuffer.push({
+              timestamp: nowIso(),
+              stream: conclusion === 'failure' ? 'stderr' : 'system',
+              text: `[github-ci] ${checkName}: ${conclusion || str(checkObj.status, 40) || 'updated'} (${headBranch})`,
+            });
+            if (sess.terminalBuffer.length > 200) sess.terminalBuffer = sess.terminalBuffer.slice(-200);
+            if (conclusion === 'failure') {
+              void dispatchOperationalAlert(store, {
+                severity: 'warning',
+                category: 'github_ci_failed',
+                title: `CI failed on ${headBranch} (${checkName})`,
+                message: `Herdr session "${sess.title}" failed GitHub check "${checkName}" on ${repoFullName}.`,
+                projectId: sess.projectId,
+                sessionId: sess.id,
+                url: sess.prUrl,
+              });
+            }
+          }
+          if (matchingSessions.length > 0) {
+            store.save();
+            realtimeBus.publish('herdr:updated', matchingSessions[0].id, {
+              event: 'github_ci_sync',
+              checkName,
+              conclusion,
+            });
+          }
+        }
       }
     }
     store.appendAudit({
@@ -516,6 +809,7 @@ export function createApiRouter(
 
   router.post('/auth/logout', (req: AuthedRequest, res) => {
     if (req.autcirToken) sessions.revoke(req.autcirToken);
+    setSessionCookie(req, res, null);
     if (req.autcirUser) {
       store.appendAudit({
         actorUserId: req.autcirUser.id,
@@ -538,6 +832,116 @@ export function createApiRouter(
       organization: state.organization,
       teams: state.teams,
     });
+  });
+
+  // Team Invites (time-limited SHA-256 hashed single-use invite links)
+  router.get('/auth/invites', requirePerm('governance:write', 'invite'), (_req, res) => {
+    const state = store.getState();
+    const now = Date.now();
+    let changed = false;
+    for (const inv of state.teamInvites) {
+      if (inv.status === 'pending' && now > new Date(inv.expiresAt).getTime()) {
+        inv.status = 'expired';
+        changed = true;
+      }
+    }
+    if (changed) store.save();
+    res.json({
+      invites: state.teamInvites.map(({ tokenHash: _th, ...pub }) => pub),
+    });
+  });
+
+  router.post('/auth/invites', requirePerm('governance:write', 'invite'), (req: AuthedRequest, res) => {
+    const actor = req.autcirUser!;
+    const email = str(req.body?.email, 160).toLowerCase();
+    const role = req.body?.role;
+    const ttlHours = Math.max(1, Math.min(168, Number(req.body?.expiresInHours ?? 72)));
+    if (!email || !email.includes('@')) {
+      res.status(400).json({ error: 'Valid work email is required' });
+      return;
+    }
+    if (!isValidRole(role) || role === 'owner') {
+      res.status(400).json({ error: 'Valid non-owner role is required for team invites' });
+      return;
+    }
+    const state = store.getState();
+    if (state.users.some((u) => u.email === email)) {
+      res.status(409).json({ error: 'User with this email already exists in the workspace' });
+      return;
+    }
+    const rawInviteToken = `kpi_${randomBytes(24).toString('base64url')}`;
+    const tokenHash = createHash('sha256').update(rawInviteToken).digest('hex');
+    const createdAt = nowIso();
+    const expiresAt = new Date(Date.now() + ttlHours * 3600_000).toISOString();
+    const invite = {
+      id: `inv-${randomUUID().slice(0, 8)}`,
+      email,
+      role,
+      invitedByUserId: actor.id,
+      invitedByEmail: actor.email,
+      status: 'pending' as const,
+      expiresAt,
+      createdAt,
+      tokenHash,
+    };
+    state.teamInvites.unshift(invite);
+    store.save();
+    store.appendAudit({
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'auth:invite_create',
+      resourceType: 'invite',
+      resourceId: invite.id,
+      outcome: 'success',
+      details: `Created ${ttlHours}h team invite for ${email} (role=${role})`,
+    });
+    const { tokenHash: _th, ...publicInvite } = invite;
+    res.status(201).json({
+      invite: publicInvite,
+      inviteToken: rawInviteToken,
+    });
+  });
+
+  router.delete('/auth/invites/:id', requirePerm('governance:write', 'invite'), (req: AuthedRequest, res) => {
+    const actor = req.autcirUser!;
+    const id = paramStr(req.params.id);
+    const state = store.getState();
+    const invite = state.teamInvites.find((inv) => inv.id === id);
+    if (!invite) {
+      res.status(404).json({ error: 'Invite not found' });
+      return;
+    }
+    invite.status = 'revoked';
+    store.save();
+    store.appendAudit({
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'auth:invite_revoke',
+      resourceType: 'invite',
+      resourceId: invite.id,
+      outcome: 'success',
+      details: `Revoked team invite for ${invite.email}`,
+    });
+    res.json({ ok: true });
+  });
+
+  // Operator SQLite/State Backup Export (redacted of secrets/password hashes)
+  router.post('/governance/backup', requirePerm('governance:write', 'backup'), (req: AuthedRequest, res) => {
+    const actor = req.autcirUser!;
+    const backup = store.exportBackupSnapshot();
+    store.appendAudit({
+      actorUserId: actor.id,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'governance:backup_export',
+      resourceType: 'storage',
+      resourceId: backup.engine,
+      outcome: 'success',
+      details: `Exported redacted workspace backup (${backup.bytes} bytes, engine=${backup.engine})`,
+    });
+    res.json(backup);
   });
 
   // ---------------------------------------------------------------------------
@@ -1236,6 +1640,18 @@ export function createApiRouter(
       assignedMcpServerIds: Array.isArray(req.body?.assignedMcpServerIds)
         ? req.body.assignedMcpServerIds.filter((x: unknown): x is string => typeof x === 'string').slice(0, 20)
         : [],
+      assignedPluginIds: Array.isArray(req.body?.assignedPluginIds)
+        ? req.body.assignedPluginIds.filter((x: unknown): x is string => typeof x === 'string').slice(0, 20)
+        : [],
+      preferredCliId: str(req.body?.preferredCliId, 60) || undefined,
+      maxConcurrentRuns:
+        Number.isFinite(Number(req.body?.maxConcurrentRuns)) && Number(req.body?.maxConcurrentRuns) >= 1
+          ? Math.min(10, Math.floor(Number(req.body?.maxConcurrentRuns)))
+          : undefined,
+      maxCostPerRunUsd:
+        Number.isFinite(Number(req.body?.maxCostPerRunUsd)) && Number(req.body?.maxCostPerRunUsd) > 0
+          ? Math.min(500, Number(req.body?.maxCostPerRunUsd))
+          : undefined,
       systemPrompt: str(req.body?.systemPrompt, 4000) || undefined,
       projectPermissions: Array.isArray(req.body?.projectPermissions)
         ? req.body.projectPermissions.filter((x: unknown): x is string => typeof x === 'string').slice(0, 20)
@@ -1288,6 +1704,29 @@ export function createApiRouter(
     }
     if (Array.isArray(req.body?.assignedVerticalIds)) {
       agent.assignedVerticalIds = req.body.assignedVerticalIds.filter((x: unknown): x is string => typeof x === 'string').slice(0, 12);
+    }
+    if (Array.isArray(req.body?.assignedSkillSlugs)) {
+      agent.assignedSkillSlugs = req.body.assignedSkillSlugs.filter((x: unknown): x is string => typeof x === 'string').slice(0, 40);
+    }
+    if (Array.isArray(req.body?.assignedMcpServerIds)) {
+      agent.assignedMcpServerIds = req.body.assignedMcpServerIds.filter((x: unknown): x is string => typeof x === 'string').slice(0, 20);
+    }
+    if (Array.isArray(req.body?.assignedPluginIds)) {
+      agent.assignedPluginIds = req.body.assignedPluginIds.filter((x: unknown): x is string => typeof x === 'string').slice(0, 20);
+    }
+    if (typeof req.body?.preferredCliId === 'string') {
+      agent.preferredCliId = str(req.body.preferredCliId, 60) || undefined;
+    }
+    if (req.body?.maxConcurrentRuns !== undefined) {
+      const n = Number(req.body.maxConcurrentRuns);
+      agent.maxConcurrentRuns = Number.isFinite(n) && n >= 1 ? Math.min(10, Math.floor(n)) : undefined;
+    }
+    if (req.body?.maxCostPerRunUsd !== undefined) {
+      const c = Number(req.body.maxCostPerRunUsd);
+      agent.maxCostPerRunUsd = Number.isFinite(c) && c > 0 ? Math.min(500, c) : undefined;
+    }
+    if (typeof req.body?.systemPrompt === 'string') {
+      agent.systemPrompt = str(req.body.systemPrompt, 4000) || undefined;
     }
     if (Array.isArray(req.body?.projectPermissions)) {
       agent.projectPermissions = req.body.projectPermissions.filter((x: unknown): x is string => typeof x === 'string').slice(0, 20);
@@ -2434,6 +2873,15 @@ export function createApiRouter(
   // Phase 12 — Real-Time SSE, Streaming LLM Brain, Web-Electron Parity, & Full Agent/Vertical CRUD
   router.use(
     createWebParityRouter({
+      store,
+      requirePerm,
+      allowHostWorkspace: options.allowHostWorkspace !== false,
+    }),
+  );
+
+  // Phase 13 — Unified IDE Store (MCP Servers, Plugins) & Codebase Repo Study -> Central Brain
+  router.use(
+    createStoreCatalogRouter({
       store,
       requirePerm,
       allowHostWorkspace: options.allowHostWorkspace !== false,

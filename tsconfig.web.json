@@ -1,40 +1,30 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2023",
     "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "moduleResolution": "bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     "strict": true,
-    "noEmit": true,
     "skipLibCheck": true,
+    "noEmit": true,
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "types": ["vite/client"],
-    "paths": {
-      "@private/*": ["./private/*", "./src/shared/noOverlay.ts"]
-    }
+    "types": ["vite/client", "node"]
   },
   "include": [
-    "src/preload/index.d.ts",
     "src/renderer/src/App.tsx",
-    "src/renderer/src/command-center/**/*.ts",
-    "src/renderer/src/command-center/**/*.tsx",
-    "src/shared/bridge.ts",
+    "src/renderer/src/command-center/**/*",
     "src/shared/commandCenter.ts",
-    "src/shared/commandCenterDesktop.ts",
+    "src/shared/storeCatalog.ts",
     "src/shared/workflows.ts",
     "src/shared/workspaceBrowser.ts",
     "src/shared/workspaceEditor.ts",
     "src/shared/workspaceTools.ts",
     "src/shared/visibility.ts",
-    "src/shared/theme.ts",
-    "src/shared/uploads.ts"
+    "src/shared/i18n/private.d.ts",
+    "src/preload/index.d.ts"
   ],
-  "exclude": [
-    "src/renderer/src/command-center/**/*.test.ts",
-    "node_modules",
-    "out"
-  ]
+  "exclude": ["**/*.test.ts"]
 }

@@ -143,5 +143,5 @@ test('groupMissionsByWorkspace assigns workflows and plans into matching reposit
   const groups = groupMissionsByWorkspace(repos, workflows, plans);
   assert.equal(groups.length, 2);
   assert.equal(groups[0].name, 'autcir/platform');
-  assert.equal(groups[1].name, 'AutCir Workspace');
+  assert.equal(groups[1].name, 'Kepler Workspace');
 });

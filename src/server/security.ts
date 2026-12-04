@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
+import { dirname } from 'node:path';
 import type { AuditEvent, Permission, Role } from '../shared/commandCenter';
 
 export const ALL_ROLES: readonly Role[] = [
@@ -227,9 +229,49 @@ export function verifyHmacSha256Signature(
 
 let ephemeralKey: Buffer | null = null;
 let workspaceKey: string | undefined;
+let vaultKeyFilePath: string | null = null;
+let loadedFileKey: Buffer | null = null;
 
 export function configureWorkspaceEncryption(key: string): void {
   workspaceKey = key;
+}
+
+/**
+ * Configures a local persistent vault master key file (mode 0o600) so AES-256-GCM
+ * secrets survive server restarts even when AUTCIR_ENCRYPTION_KEY is not exported.
+ */
+export function configureVaultKeyFile(filePath: string): void {
+  vaultKeyFilePath = filePath;
+  loadedFileKey = null;
+}
+
+export function resetVaultKeyStateForTesting(): void {
+  workspaceKey = undefined;
+  vaultKeyFilePath = null;
+  loadedFileKey = null;
+  ephemeralKey = null;
+}
+
+function loadOrCreatePersistedVaultKey(filePath: string): Buffer | null {
+  try {
+    if (existsSync(filePath)) {
+      const raw = readFileSync(filePath, 'utf8').trim();
+      if (/^[0-9a-fA-F]{64}$/.test(raw)) {
+        return Buffer.from(raw, 'hex');
+      }
+    }
+    mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
+    const generated = randomBytes(32);
+    writeFileSync(filePath, `${generated.toString('hex')}\n`, { encoding: 'utf8', mode: 0o600 });
+    try {
+      chmodSync(filePath, 0o600);
+    } catch {
+      // Ignore chmod error on platforms without POSIX modes
+    }
+    return generated;
+  } catch {
+    return null;
+  }
 }
 
 function resolveEncryptionKey(): { key: Buffer; ephemeral: boolean } {
@@ -244,6 +286,14 @@ function resolveEncryptionKey(): { key: Buffer; ephemeral: boolean } {
     }
     return { key: createHash('sha256').update(raw).digest(), ephemeral: false };
   }
+  if (vaultKeyFilePath) {
+    if (!loadedFileKey) {
+      loadedFileKey = loadOrCreatePersistedVaultKey(vaultKeyFilePath);
+    }
+    if (loadedFileKey) {
+      return { key: loadedFileKey, ephemeral: false };
+    }
+  }
   if (!ephemeralKey) {
     ephemeralKey = randomBytes(32);
   }
@@ -252,6 +302,44 @@ function resolveEncryptionKey(): { key: Buffer; ephemeral: boolean } {
 
 export function isUsingEphemeralEncryptionKey(): boolean {
   return resolveEncryptionKey().ephemeral;
+}
+
+export const SESSION_COOKIE_NAME = 'kepler_session';
+
+export function parseCookieHeader(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+export function buildSessionCookieHeader(
+  token: string | null,
+  options?: { secure?: boolean; maxAgeSec?: number },
+): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${token ? encodeURIComponent(token) : ''}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    `Max-Age=${token ? Math.max(60, options?.maxAgeSec ?? 86_400) : 0}`,
+  ];
+  if (options?.secure) {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
 }
 
 export function sealSecret(plaintext: string, aad: string): string {

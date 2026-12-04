@@ -8,8 +8,8 @@ import type { Permission, Repository } from '../../shared/commandCenter';
 import type { CommandCenterStore, StoredUser } from '../store';
 import { realtimeBus } from '../realtimeBus';
 import { runStreamingBrainTurn, type BrainStreamAttachment } from '../brain/llmStream';
-import { captureHerdrPaneOutput } from '../integrations/herdr';
-import { redactSecrets } from '../security';
+import { isUsingEphemeralEncryptionKey, redactSecrets } from '../security';
+import { getMcpStdioPoolStats } from '../integrations/mcpStdio';
 import { parseAgentFromKeplerYaml, serializeAgentToKeplerYaml } from '../../shared/agentYaml';
 import {
   applyDiffWithCheckpoint,
@@ -110,6 +110,182 @@ export function searchWorkspaceCodebase(
   return hits;
 }
 
+export interface WorkspaceCodeIntelDefinition {
+  path: string;
+  line: number;
+  column: number;
+  kind: 'function' | 'class' | 'interface' | 'type' | 'const' | 'symbol';
+  signature: string;
+}
+
+export interface WorkspaceCodeIntelResult {
+  symbol: string;
+  definitions: WorkspaceCodeIntelDefinition[];
+  hover: {
+    symbol: string;
+    signature: string;
+    documentation?: string;
+    definedIn: string;
+    line: number;
+  } | null;
+  suggestions: string[];
+}
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractSymbolAtPosition(content: string, lineIndex: number, columnIndex: number): string {
+  const lines = content.split('\n');
+  const line = lines[lineIndex] ?? '';
+  if (!line) return '';
+  const col = Math.max(0, Math.min(columnIndex, line.length));
+  let start = col;
+  let end = col;
+  while (start > 0 && /[\w$]/.test(line[start - 1])) start--;
+  while (end < line.length && /[\w$]/.test(line[end])) end++;
+  return line.slice(start, end);
+}
+
+export function queryWorkspaceCodeIntel(
+  repoRoot: string,
+  opts: { filePath?: string; line?: number; column?: number; symbol?: string; contentOverride?: string },
+): WorkspaceCodeIntelResult {
+  let symbol = (opts.symbol ?? '').trim().replace(/[^\w$]/g, '').slice(0, 80);
+  let activeContent = opts.contentOverride;
+
+  if (!symbol && opts.filePath) {
+    const safeFile = resolveConfinedRepoPath(repoRoot, opts.filePath);
+    if (safeFile && existsSync(safeFile) && statSync(safeFile).isFile()) {
+      activeContent = activeContent ?? readFileSync(safeFile, 'utf8');
+      symbol = extractSymbolAtPosition(activeContent, opts.line ?? 0, opts.column ?? 0);
+    }
+  }
+
+  if (!symbol) {
+    return { symbol: '', definitions: [], hover: null, suggestions: [] };
+  }
+
+  const skip = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.next', '.playwright-cli', 'coverage']);
+  const escaped = escapeRegexLiteral(symbol);
+  const patterns: Array<{ kind: WorkspaceCodeIntelDefinition['kind']; regex: RegExp }> = [
+    { kind: 'function', regex: new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?function\\s+${escaped}\\b`) },
+    { kind: 'class', regex: new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:abstract\\s+)?class\\s+${escaped}\\b`) },
+    { kind: 'interface', regex: new RegExp(`^\\s*(?:export\\s+)?interface\\s+${escaped}\\b`) },
+    { kind: 'type', regex: new RegExp(`^\\s*(?:export\\s+)?type\\s+${escaped}\\b`) },
+    { kind: 'const', regex: new RegExp(`^\\s*(?:export\\s+)?(?:const|let|var|enum)\\s+${escaped}\\b`) },
+    { kind: 'function', regex: new RegExp(`^\\s*(?:async\\s+)?def\\s+${escaped}\\b`) },
+    { kind: 'function', regex: new RegExp(`^\\s*(?:pub\\s+)?(?:async\\s+)?fn\\s+${escaped}\\b`) },
+    { kind: 'symbol', regex: new RegExp(`^\\s*(?:pub\\s+)?(?:struct|enum|trait)\\s+${escaped}\\b`) },
+  ];
+
+  const definitions: WorkspaceCodeIntelDefinition[] = [];
+  let bestHover: WorkspaceCodeIntelResult['hover'] = null;
+  const suggestionSet = new Set<string>();
+  const prefixLower = symbol.toLowerCase();
+
+  function walk(dir: string, depth: number): void {
+    if (depth > 5 || definitions.length >= 20) return;
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      if (definitions.length >= 20) break;
+      if (skip.has(name) || name.startsWith('.env')) continue;
+      const full = join(dir, name);
+      try {
+        const st = statSync(full);
+        if (st.isDirectory()) {
+          walk(full, depth + 1);
+          continue;
+        }
+        if (st.size > 250_000 || !/\.(?:[cm]?[jt]sx?|py|rs|go)$/i.test(name)) continue;
+        const content = readFileSync(full, 'utf8');
+        const rel = relative(repoRoot, full);
+        const lines = content.split('\n');
+
+        if (content.includes(symbol)) {
+          for (let i = 0; i < lines.length && definitions.length < 20; i++) {
+            const lineText = lines[i];
+            for (const p of patterns) {
+              if (p.regex.test(lineText)) {
+                const col = Math.max(0, lineText.indexOf(symbol));
+                const signature = lineText.trim().slice(0, 180);
+                definitions.push({
+                  path: rel,
+                  line: i + 1,
+                  column: col + 1,
+                  kind: p.kind,
+                  signature,
+                });
+                if (!bestHover) {
+                  // Collect up to 4 preceding comment lines as JSDoc / docstring hover context
+                  const docLines: string[] = [];
+                  for (let k = i - 1; k >= Math.max(0, i - 6); k--) {
+                    const prev = lines[k].trim();
+                    if (prev.startsWith('//') || prev.startsWith('*') || prev.startsWith('/**') || prev.startsWith('#')) {
+                      docLines.unshift(prev.replace(/^\/\*\*?|\*\/$|\*\s?|\/\/\s?|#\s?/g, '').trim());
+                    } else if (prev === '') {
+                      if (docLines.length > 0) break;
+                    } else {
+                      break;
+                    }
+                  }
+                  bestHover = {
+                    symbol,
+                    signature,
+                    documentation: docLines.filter(Boolean).join(' ').slice(0, 320) || undefined,
+                    definedIn: rel,
+                    line: i + 1,
+                  };
+                }
+                break;
+              }
+            }
+          }
+        }
+
+        // Collect exported symbol suggestions sharing prefix
+        if (suggestionSet.size < 20 && prefixLower.length >= 2) {
+          const exportMatches = content.matchAll(
+            /export\s+(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|const|enum)\s+([A-Za-z_$][\w$]*)/g,
+          );
+          for (const m of exportMatches) {
+            const candidate = m[1];
+            if (candidate && candidate !== symbol && candidate.toLowerCase().startsWith(prefixLower)) {
+              suggestionSet.add(candidate);
+              if (suggestionSet.size >= 20) break;
+            }
+          }
+        }
+      } catch {
+        // Ignore unreadable file
+      }
+    }
+  }
+
+  walk(repoRoot, 0);
+
+  // Prioritize definitions inside the active file first
+  if (opts.filePath) {
+    definitions.sort((a, b) => {
+      const aLocal = a.path === opts.filePath ? 0 : 1;
+      const bLocal = b.path === opts.filePath ? 0 : 1;
+      return aLocal - bLocal;
+    });
+  }
+
+  return {
+    symbol,
+    definitions,
+    hover: bestHover,
+    suggestions: Array.from(suggestionSet).slice(0, 16),
+  };
+}
+
 // Strict allowlist of safe read/test/build commands for Web Terminal fallback (no shell interpolation)
 const SAFE_WEB_COMMANDS: Record<string, { bin: string; args: string[]; label: string }> = {
   'git status': { bin: 'git', args: ['status', '--short', '--branch'], label: 'git status' },
@@ -134,7 +310,7 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
     realtimeBus.subscribe(user.id, res);
   });
 
-  // 2. Storage & Realtime Health Stats (SQLite WAL telemetry)
+  // 2. Storage, Security Vault, MCP Pool & Realtime Health Stats (SQLite WAL telemetry)
   router.get('/storage/stats', requireRead, (_req: AuthedReq, res: Response) => {
     res.json({
       storage: store.getStorageStats(),
@@ -143,6 +319,8 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
         geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
         configuredModelRoutes: store.getState().modelRoutes.filter((r) => r.enabled && r.configured).length,
       },
+      vaultKeyMode: isUsingEphemeralEncryptionKey() ? 'ephemeral' : 'persistent',
+      mcpStdioPool: getMcpStdioPoolStats(),
       hostWorkspaceEnabled: allowHostWorkspace,
     });
   });
@@ -179,6 +357,12 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
         verticalId: str(req.body?.verticalId, 80) || undefined,
         agentId: str(req.body?.agentId, 80) || undefined,
         cliId: str(req.body?.cliId, 60) || undefined,
+        modelId: str(req.body?.modelId, 120) || undefined,
+        routeId: str(req.body?.routeId, 80) || undefined,
+        activeSkillSlugs: Array.isArray(req.body?.activeSkillSlugs) ? strArray(req.body.activeSkillSlugs, 30, 80) : undefined,
+        activeMcpIds: Array.isArray(req.body?.activeMcpIds) ? strArray(req.body.activeMcpIds, 20, 80) : undefined,
+        activePluginIds: Array.isArray(req.body?.activePluginIds) ? strArray(req.body.activePluginIds, 20, 80) : undefined,
+        includeBestPractices: req.body?.includeBestPractices !== false,
         mode: req.body?.mode === 'execute' ? 'execute' : 'plan',
         attachments,
       },
@@ -541,6 +725,28 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
     }
     const matches = searchWorkspaceCodebase(found.root, q, 40);
     res.json({ query: q, matches });
+  });
+
+  // 7D. Web-Parity Code Intelligence (Go-to-Definition, Hover Signature, Symbol Suggestions — strictly path-confined)
+  router.post('/workspace/code-intel', requireRead, (req: AuthedReq, res: Response) => {
+    if (!allowHostWorkspace) {
+      res.status(403).json({ error: 'Host workspace access disabled.' });
+      return;
+    }
+    const found = getProjectRepoRoot(str(req.body?.projectId, 80) || undefined, str(req.body?.repositoryId, 80) || undefined);
+    const repoRoot = found?.root ?? resolve(process.cwd());
+    const filePath = str(req.body?.filePath, 400) || undefined;
+    if (filePath && !resolveConfinedRepoPath(repoRoot, filePath)) {
+      res.status(400).json({ error: 'File path escaped workspace boundary.' });
+      return;
+    }
+    const line = typeof req.body?.line === 'number' && Number.isFinite(req.body.line) ? Math.max(0, Math.floor(req.body.line)) : 0;
+    const column = typeof req.body?.column === 'number' && Number.isFinite(req.body.column) ? Math.max(0, Math.floor(req.body.column)) : 0;
+    const symbol = str(req.body?.symbol, 80) || undefined;
+    const contentOverride = typeof req.body?.content === 'string' ? req.body.content.slice(0, 150_000) : undefined;
+
+    const result = queryWorkspaceCodeIntel(repoRoot, { filePath, line, column, symbol, contentOverride });
+    res.json(result);
   });
 
   // 8. Apply Accepted Diff Hunk with Automatic Time-Travel Checkpoint (path-confined + audited)
@@ -923,6 +1129,9 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
       if (Array.isArray(req.body?.assignedMcpServerIds)) {
         agent.assignedMcpServerIds = strArray(req.body.assignedMcpServerIds, 20, 80);
       }
+      if (Array.isArray(req.body?.assignedPluginIds)) {
+        agent.assignedPluginIds = strArray(req.body.assignedPluginIds, 20, 80);
+      }
       if (Array.isArray(req.body?.capabilities)) {
         agent.capabilities = strArray(req.body.capabilities, 20, 80);
       }
@@ -932,6 +1141,16 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
       if (Array.isArray(req.body?.projectPermissions)) {
         agent.projectPermissions = strArray(req.body.projectPermissions, 30, 80);
       }
+      if (req.body?.preferredCliId !== undefined) {
+        agent.preferredCliId = str(req.body.preferredCliId, 60) || undefined;
+      }
+      if (typeof req.body?.maxConcurrentRuns === 'number' && Number.isFinite(req.body.maxConcurrentRuns)) {
+        agent.maxConcurrentRuns = Math.max(1, Math.min(20, Math.round(req.body.maxConcurrentRuns)));
+      }
+      if (typeof req.body?.maxCostPerRunUsd === 'number' && Number.isFinite(req.body.maxCostPerRunUsd)) {
+        agent.maxCostPerRunUsd = Math.max(0.25, Math.min(200, Number(req.body.maxCostPerRunUsd.toFixed(2))));
+      }
+      store.save();
       store.appendAudit({
         actorUserId: user.id,
         actorEmail: user.email,
@@ -1079,44 +1298,218 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
     },
   );
 
-  // 13. Live Background Herdr PTY Output Streamer (publishes herdr:pty via SSE whenever pane output changes)
-  if (allowHostWorkspace) {
-    const lastSeenLines = new Map<string, string>();
-    const ptyInterval = setInterval(() => {
-      if (realtimeBus.getConnectedCount() === 0) return;
-      const state = store.getState();
-      const liveSessions = state.herdrSessions.filter(
-        (s) => s.state === 'running' || s.state === 'idle' || s.state === 'awaiting_input',
-      );
-      if (liveSessions.length === 0) return;
-      for (const session of liveSessions.slice(0, 4)) {
-        try {
-          const cap = captureHerdrPaneOutput(session.paneId);
-          if (!cap.ok || !Array.isArray(cap.lines) || cap.lines.length === 0) continue;
-          const tailLines = cap.lines.slice(-40);
-          const fingerprint = `${cap.lines.length}:${tailLines.slice(-4).join('\n')}`;
-          if (lastSeenLines.get(session.id) === fingerprint) continue;
-          lastSeenLines.set(session.id, fingerprint);
-          const ts = new Date().toISOString();
-          session.terminalBuffer = tailLines.map((text: string, idx: number) => ({
-            id: `pty-${Date.now()}-${idx}`,
-            timestamp: ts,
-            stream: 'stdout',
-            text: redactSecrets(text),
-          }));
-          if (cap.stateHint) session.state = cap.stateHint;
-          session.updatedAt = ts;
-          realtimeBus.publish('herdr:pty', session.id, {
-            paneId: session.paneId,
-            lineCount: tailLines.length,
-          });
-        } catch {
-          // Ignore transient Herdr capture error
-        }
+  // 13. Active IDE Store Plugin Actions inside the Workspace Editor (strict allowlist + path confinement)
+  router.post(
+    '/workspace/plugin-action',
+    requirePerm('runs:manage', 'workspace_file'),
+    async (req: AuthedReq, res: Response) => {
+      if (!allowHostWorkspace) {
+        res.status(403).json({ error: 'Workspace plugin actions are available on local Kepler server.' });
+        return;
       }
-    }, 3000);
-    ptyInterval.unref?.();
-  }
+      const user = req.autcirUser!;
+      const action = str(req.body?.action, 48);
+      const allowedActions = new Set([
+        'typecheck_workspace',
+        'run_file_tests',
+        'lint_file',
+        'git_blame_file',
+        'security_scan_file',
+      ]);
+      if (!allowedActions.has(action)) {
+        res.status(400).json({ error: `Unsupported plugin action "${action}".` });
+        return;
+      }
+
+      const state = store.getState();
+      const enabledPlugins = state.installedPlugins.filter((p) => p.enabled);
+      const findPlugin = (slugs: string[], categories: string[]) =>
+        enabledPlugins.find((p) => slugs.includes(p.slug) || categories.includes(p.category));
+
+      const projectId = str(req.body?.projectId, 80) || undefined;
+      const found = getProjectRepoRoot(projectId);
+      const repoRoot = found?.root ?? resolve(process.cwd());
+      const relFilePath = str(req.body?.filePath, 400);
+      const confinedFile = relFilePath ? resolveConfinedRepoPath(repoRoot, relFilePath) : null;
+      if (relFilePath && !confinedFile) {
+        res.status(400).json({ error: 'Invalid or out-of-workspace filePath.' });
+        return;
+      }
+
+      const started = Date.now();
+      let pluginName = 'IDE Plugin';
+      let ok = true;
+      let output = '';
+      const findings: Array<{ line: number; severity: 'high' | 'medium' | 'info'; rule: string; message: string }> = [];
+
+      try {
+        if (action === 'typecheck_workspace') {
+          const plugin = findPlugin(['typescript-strict-lsp'], ['language']);
+          if (!plugin) {
+            res.status(409).json({ error: 'Enable the TypeScript Strict LSP plugin in IDE Store first.' });
+            return;
+          }
+          pluginName = plugin.name;
+          try {
+            const { stdout, stderr } = await execFileAsync('npx', ['tsc', '--noEmit'], {
+              cwd: repoRoot,
+              timeout: 25_000,
+              maxBuffer: 2 * 1024 * 1024,
+            });
+            output = redactSecrets((stdout || stderr || 'TypeScript check passed with 0 errors.').trim());
+          } catch (err) {
+            const e = err as { stdout?: string; stderr?: string; message?: string };
+            ok = false;
+            output = redactSecrets(`${e.stdout ?? ''}\n${e.stderr ?? e.message ?? ''}`.trim().slice(0, 6000));
+          }
+        } else if (action === 'run_file_tests') {
+          const plugin = findPlugin(['vitest-runner-bridge'], ['testing']);
+          if (!plugin) {
+            res.status(409).json({ error: 'Enable the Vitest Runner Bridge plugin in IDE Store first.' });
+            return;
+          }
+          pluginName = plugin.name;
+          if (!confinedFile || !existsSync(confinedFile)) {
+            res.status(400).json({ error: 'Open a test file (*.test.ts or *.spec.ts) to run file tests.' });
+            return;
+          }
+          const isTestFile = /\.(test|spec)\.(ts|tsx|js|mjs)$/i.test(confinedFile);
+          if (!isTestFile) {
+            res.status(400).json({ error: 'Active file is not a *.test.* or *.spec.* test suite.' });
+            return;
+          }
+          const relTarget = relative(repoRoot, confinedFile);
+          const runnerArgs = relTarget.includes('src/renderer/') || relTarget.includes('phase11')
+            ? ['vitest', 'run', relTarget]
+            : ['tsx', '--test', relTarget];
+          try {
+            const { stdout, stderr } = await execFileAsync('npx', runnerArgs, {
+              cwd: repoRoot,
+              timeout: 25_000,
+              maxBuffer: 2 * 1024 * 1024,
+            });
+            output = redactSecrets(`${stdout}\n${stderr}`.trim().slice(0, 6000));
+          } catch (err) {
+            const e = err as { stdout?: string; stderr?: string; message?: string };
+            ok = false;
+            output = redactSecrets(`${e.stdout ?? ''}\n${e.stderr ?? e.message ?? ''}`.trim().slice(0, 6000));
+          }
+        } else if (action === 'lint_file') {
+          const plugin = findPlugin(['eslint-autofix-guard'], ['lint']);
+          if (!plugin) {
+            res.status(409).json({ error: 'Enable the ESLint Guard plugin in IDE Store first.' });
+            return;
+          }
+          pluginName = plugin.name;
+          if (!confinedFile || !existsSync(confinedFile)) {
+            res.status(400).json({ error: 'Select a workspace file to lint.' });
+            return;
+          }
+          const content = readFileSync(confinedFile, 'utf8');
+          const lines = content.split('\n');
+          lines.forEach((line, idx) => {
+            if (/\bconsole\.log\(/.test(line)) {
+              findings.push({ line: idx + 1, severity: 'info', rule: 'no-console', message: 'Unexpected console.log statement.' });
+            }
+            if (/\bany\b/.test(line) && /:\s*any\b|as\s+any\b/.test(line)) {
+              findings.push({ line: idx + 1, severity: 'medium', rule: 'no-explicit-any', message: 'Avoid explicit `any` type.' });
+            }
+            if (/TODO|FIXME/.test(line)) {
+              findings.push({ line: idx + 1, severity: 'info', rule: 'no-warning-comments', message: 'Pending TODO/FIXME marker.' });
+            }
+          });
+          output =
+            findings.length === 0
+              ? `Lint clean for ${relative(repoRoot, confinedFile)} (0 diagnostics).`
+              : findings.map((f) => `L${f.line} [${f.severity}] ${f.rule}: ${f.message}`).join('\n');
+        } else if (action === 'git_blame_file') {
+          const plugin = findPlugin(['gitlens-diff-inspector'], ['git']);
+          if (!plugin) {
+            res.status(409).json({ error: 'Enable the GitLens Diff Inspector plugin in IDE Store first.' });
+            return;
+          }
+          pluginName = plugin.name;
+          if (!confinedFile || !existsSync(confinedFile)) {
+            res.status(400).json({ error: 'Select a workspace file to inspect git history.' });
+            return;
+          }
+          const relTarget = relative(repoRoot, confinedFile);
+          const { stdout: logOut } = await execFileAsync(
+            'git',
+            ['log', '-n', '8', '--pretty=format:%h %ad %an — %s', '--date=short', '--', relTarget],
+            { cwd: repoRoot, timeout: 8000 },
+          );
+          const { stdout: statOut } = await execFileAsync('git', ['status', '--short', '--', relTarget], {
+            cwd: repoRoot,
+            timeout: 5000,
+          });
+          output = [
+            `File: ${relTarget}`,
+            `Status: ${statOut.trim() || 'clean'}`,
+            'Recent Commits:',
+            logOut.trim() || '(no commit history found)',
+          ].join('\n');
+        } else if (action === 'security_scan_file') {
+          const plugin = findPlugin(['security-sast-scanner'], ['security']);
+          if (!plugin) {
+            res.status(409).json({ error: 'Enable the Security SAST Scanner plugin in IDE Store first.' });
+            return;
+          }
+          pluginName = plugin.name;
+          if (!confinedFile || !existsSync(confinedFile)) {
+            res.status(400).json({ error: 'Select a workspace file to scan.' });
+            return;
+          }
+          const content = readFileSync(confinedFile, 'utf8');
+          const lines = content.split('\n');
+          const rules: Array<{ regex: RegExp; severity: 'high' | 'medium'; rule: string; message: string }> = [
+            { regex: /\beval\s*\(/, severity: 'high', rule: 'sast/no-eval', message: 'Dynamic eval() execution detected.' },
+            { regex: /dangerouslySetInnerHTML/, severity: 'high', rule: 'sast/xss-html', message: 'Raw HTML injection via dangerouslySetInnerHTML.' },
+            { regex: /shell\s*:\s*true/, severity: 'high', rule: 'sast/shell-injection', message: 'Child process spawned with shell: true.' },
+            { regex: /\bexecSync\s*\(|\bexec\s*\(/, severity: 'medium', rule: 'sast/shell-exec', message: 'Prefer argv-based execFile/execFileSync over shell exec.' },
+            { regex: /(?:api[_-]?key|secret|password|token)\s*[:=]\s*['"][A-Za-z0-9_\-]{16,}['"]/i, severity: 'high', rule: 'sast/hardcoded-secret', message: 'Potential hardcoded secret literal.' },
+            { regex: /innerHTML\s*=/, severity: 'high', rule: 'sast/dom-xss', message: 'Direct innerHTML assignment.' },
+          ];
+          lines.forEach((line, idx) => {
+            for (const rule of rules) {
+              if (rule.regex.test(line)) {
+                findings.push({ line: idx + 1, severity: rule.severity, rule: rule.rule, message: rule.message });
+              }
+            }
+          });
+          ok = !findings.some((f) => f.severity === 'high');
+          output =
+            findings.length === 0
+              ? `SAST Scan PASSED for ${relative(repoRoot, confinedFile)} (0 security findings).`
+              : findings.map((f) => `L${f.line} [${f.severity.toUpperCase()}] ${f.rule}: ${f.message}`).join('\n');
+        }
+      } catch (err) {
+        ok = false;
+        output = redactSecrets(err instanceof Error ? err.message : String(err));
+      }
+
+      store.appendAudit({
+        actorUserId: user.id,
+        actorEmail: user.email,
+        actorRole: user.role,
+        action: 'workspace:plugin_action',
+        resourceType: 'workspace_file',
+        resourceId: relFilePath || 'workspace',
+        outcome: ok ? 'success' : 'error',
+        details: `${pluginName} (${action}) -> ${findings.length} finding(s) in ${Date.now() - started}ms`,
+      });
+
+      res.json({
+        ok,
+        action,
+        pluginName,
+        filePath: relFilePath || undefined,
+        findings,
+        output,
+        durationMs: Date.now() - started,
+      });
+    },
+  );
 
   return router;
 }

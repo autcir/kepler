@@ -33,7 +33,6 @@ import {
   LayoutGrid,
   ListChecks,
   LogOut,
-  Moon,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
@@ -51,7 +50,6 @@ import {
   ShieldCheck,
   Sliders,
   Square,
-  Sun,
   Terminal,
 } from 'lucide-react';
 import type {
@@ -68,6 +66,9 @@ import type {
   DaemonRuntimeState,
   EngineeringVertical,
   HerdrCliProfile,
+  HerdrControlKey,
+  HerdrDiffSummary,
+  HerdrMachine,
   HerdrRoutingRecommendation,
   HerdrRuntimeStatus,
   HerdrSession,
@@ -126,19 +127,25 @@ import {
   type RightSidebarTab,
   type WorkspaceLayoutPrefs,
 } from '../workspaceLayout';
+import type {
+  InstalledMcpServer,
+  InstalledPlugin,
+  RepoStudyReportRecord,
+} from '../../../../shared/storeCatalog';
 import { ActiveWorkspaceCanvas } from '../components/ActiveWorkspaceCanvas';
 import { AgentVerticalizerModal, type AgentStudioMode } from '../components/AgentVerticalizerModal';
 import { AntigravityThreadView } from '../components/AntigravityThreadView';
 import { HerdrSetupBanner } from '../components/HerdrSetupBanner';
+import { HerdrXtermSurface } from '../components/HerdrXtermSurface';
 import { KeplerLeftSidebar } from '../components/KeplerLeftSidebar';
 import { KeplerRightSidebar } from '../components/KeplerRightSidebar';
 import { KeplerTopBar } from '../components/KeplerTopBar';
 import { LiveWebTerminal } from '../components/LiveWebTerminal';
+import { RepoStudyKnowledgeHub } from '../components/RepoStudyKnowledgeHub';
 import { SkillsMarketplaceView } from '../components/SkillsMarketplaceView';
 import { WorkspaceOnboardingModal } from '../components/WorkspaceOnboardingModal';
 import { AgentManagerInspector, type InspectorTab } from './AgentManagerInspector';
 import { AntigravityComposer, type ComposerMode } from './AntigravityComposer';
-import { ThemeStudioView } from './ThemeStudioView';
 
 interface Props {
   activeView: string;
@@ -163,7 +170,6 @@ interface Props {
   erosConfigured: boolean;
   themeId: AutCirThemeId;
   onSelectTheme: (themeId: AutCirThemeId) => void;
-  onToggleTheme: () => void;
   onOpenPalette: () => void;
   paletteOpen: boolean;
   onNavigate: (view: string) => void;
@@ -180,7 +186,7 @@ interface Props {
   onToast: (msg: string) => void;
 }
 
-type CenterMode = 'workflows' | 'module' | 'editor' | 'workspace_tools' | 'agent_thread' | 'inbox' | 'parallel_grid' | 'herdr_fleet' | 'themes' | 'marketplace';
+type CenterMode = 'workflows' | 'module' | 'editor' | 'workspace_tools' | 'agent_thread' | 'inbox' | 'parallel_grid' | 'herdr_fleet' | 'themes' | 'marketplace' | 'repo_study';
 
 export function MissionControlView({
   activeView,
@@ -205,7 +211,6 @@ export function MissionControlView({
   erosConfigured,
   themeId,
   onSelectTheme,
-  onToggleTheme,
   onOpenPalette,
   paletteOpen,
   onNavigate,
@@ -242,21 +247,37 @@ export function MissionControlView({
   const [herdrRuntime, setHerdrRuntime] = useState<HerdrRuntimeStatus | null>(null);
   const [herdrCatalog, setHerdrCatalog] = useState<HerdrCliProfile[]>([]);
   const [herdrSessions, setHerdrSessions] = useState<HerdrSession[]>([]);
+  const [herdrMachines, setHerdrMachines] = useState<HerdrMachine[]>([]);
   const [herdrAgents, setHerdrAgents] = useState<Agent[]>([]);
   const [verticalCliBindings, setVerticalCliBindings] = useState<Record<string, string>>({});
   const [planRoutingPreview, setPlanRoutingPreview] = useState<HerdrRoutingRecommendation[]>([]);
+  const [activeSessionDiff, setActiveSessionDiff] = useState<{ sessionId: string; diff: HerdrDiffSummary } | null>(null);
+  const [showCommitBar, setShowCommitBar] = useState(false);
+  const [herdrCommitMsg, setHerdrCommitMsg] = useState('');
 
-  // Governor Skills & Capabilities Market + Agent Studio Modal state
+  // Governor Skills, Unified IDE Store (MCP + Plugins + Themes) & Repo Study Knowledge Hub state
   const [governorSkills, setGovernorSkills] = useState<AgentSkill[]>([]);
   const [governorCapabilities, setGovernorCapabilities] = useState<CapabilityRegistryEntry[]>([]);
+  const [storeMcpServers, setStoreMcpServers] = useState<InstalledMcpServer[]>([]);
+  const [storePlugins, setStorePlugins] = useState<InstalledPlugin[]>([]);
+  const [repoStudyReports, setRepoStudyReports] = useState<RepoStudyReportRecord[]>([]);
   const [agentStudioOpen, setAgentStudioOpen] = useState(false);
   const [agentStudioMode, setAgentStudioMode] = useState<AgentStudioMode>('agent');
+
+  // Mammouth-style Dynamic Model & Live Context Stack controls
+  const [selectedModelId, setSelectedModelId] = useState<string>('gemini-4-hydrogen');
+  const [selectedRouteId, setSelectedRouteId] = useState<string | undefined>(undefined);
+  const [activeSkillSlugs, setActiveSkillSlugs] = useState<string[] | null>(null);
+  const [activeMcpIds, setActiveMcpIds] = useState<string[] | null>(null);
+  const [activePluginIds, setActivePluginIds] = useState<string[] | null>(null);
+  const [includeBestPractices, setIncludeBestPractices] = useState<boolean>(true);
 
   // Phase 12 & SOTA — Streaming Central Brain, Checkpoints, Conversation Meta, Onboarding, Live Web Shell
   const [selectedAgentId, setSelectedAgentId] = useState<string>('');
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [terminalTab, setTerminalTab] = useState<'shell' | 'herdr'>('shell');
+  const [herdrRenderMode, setHerdrRenderMode] = useState<'xterm' | 'log'>('xterm');
   const [composerAttachments, setComposerAttachments] = useState<ClientBrainAttachment[]>([]);
   const [activeStreamSessionId, setActiveStreamSessionId] = useState<string | null>(null);
   const [streamTurns, setStreamTurns] = useState<ClientRichBrainTurn[]>([]);
@@ -273,6 +294,8 @@ export function MissionControlView({
     storage: { engine: 'sqlite-wal' | 'json-fallback'; dbPath: string; auditRows: number; streamTurns: number };
     realtime: { connectedClients: number };
     llm: { geminiConfigured: boolean; configuredModelRoutes: number };
+    vaultKeyMode?: 'persistent' | 'ephemeral';
+    mcpStdioPool?: { activeConnections: number; maxConnections: number; entries: Array<{ serverId: string; command: string; toolCount: number; lastUsedAt: string }> };
     hostWorkspaceEnabled: boolean;
   } | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -471,14 +494,28 @@ export function MissionControlView({
   const canApprove = ['owner', 'admin', 'tech_lead', 'devops', 'reviewer'].includes(currentUser.role);
   const activeTheme = useMemo(() => getThemeById(themeId), [themeId]);
 
+  const refreshStoreData = useCallback(async () => {
+    const [mcpRes, pluginsRes, reportsRes] = await Promise.all([
+      api.getStoreMcpServers().catch(() => null),
+      api.getStorePlugins().catch(() => null),
+      api.getRepoStudyReports().catch(() => null),
+    ]);
+    if (mcpRes) setStoreMcpServers(mcpRes.servers);
+    if (pluginsRes) setStorePlugins(pluginsRes.plugins);
+    if (reportsRes) setRepoStudyReports(reportsRes.reports);
+  }, []);
+
   const loadData = useCallback(async () => {
     try {
-      const [autoRes, herdrRes, govRes, statsRes, sessionsRes] = await Promise.all([
+      const [autoRes, herdrRes, govRes, statsRes, sessionsRes, mcpRes, pluginsRes, reportsRes] = await Promise.all([
         api.getAutonomousOverview(),
         api.getHerdrStatus(),
         api.getGovernorSummary().catch(() => null),
         api.getStorageStats().catch(() => null),
         api.listStreamSessions().catch(() => null),
+        api.getStoreMcpServers().catch(() => null),
+        api.getStorePlugins().catch(() => null),
+        api.getRepoStudyReports().catch(() => null),
       ]);
       setLatestCapabilities(autoRes.latestCapabilities);
       setOtlpConfig(autoRes.otlpConfig);
@@ -496,6 +533,7 @@ export function MissionControlView({
       setHerdrRuntime(herdrRes.runtime);
       setHerdrCatalog(herdrRes.catalog);
       setHerdrSessions(herdrRes.sessions);
+      setHerdrMachines(herdrRes.machines ?? []);
       setHerdrAgents(herdrRes.registeredAgents);
       setVerticalCliBindings(herdrRes.verticalCliBindings);
 
@@ -509,6 +547,9 @@ export function MissionControlView({
       if (sessionsRes) {
         setStreamSessionMeta(sessionsRes.sessions);
       }
+      if (mcpRes) setStoreMcpServers(mcpRes.servers);
+      if (pluginsRes) setStorePlugins(pluginsRes.plugins);
+      if (reportsRes) setRepoStudyReports(reportsRes.reports);
 
       setSelectedSessionId((prev) => prev ?? herdrRes.sessions[0]?.id ?? null);
     } catch (err) {
@@ -540,7 +581,19 @@ export function MissionControlView({
       ) {
         if (debounceTimer) clearTimeout(debounceTimer);
         debounceTimer = setTimeout(() => {
-          void Promise.all([loadData(), onRefresh()]);
+          void Promise.all([
+            loadData(),
+            onRefresh(),
+            activeStreamSessionId && (evt.type === 'brain:updated' || evt.type === 'herdr:updated')
+              ? api
+                  .listStreamTurns(activeStreamSessionId)
+                  .then((r) => {
+                    setStreamTurns(r.turns);
+                    if (r.checkpoints) setStreamCheckpoints(r.checkpoints);
+                  })
+                  .catch(() => undefined)
+              : Promise.resolve(),
+          ]);
         }, evt.type === 'herdr:pty' ? 250 : 450);
       }
     });
@@ -549,7 +602,7 @@ export function MissionControlView({
       disconnect();
       streamAbortRef.current?.abort();
     };
-  }, [loadData, onRefresh]);
+  }, [loadData, onRefresh, activeStreamSessionId]);
 
   useEffect(() => {
     if (!mandateRepoId && repositories.length > 0) setMandateRepoId(repositories[0].id);
@@ -804,18 +857,25 @@ export function MissionControlView({
     setComposerAttachments([]);
   }, []);
 
-  const dispatchMission = async (overridePrompt?: string) => {
+  const dispatchMission = async (
+    overridePrompt?: string,
+    overrides?: { modelId?: string; routeId?: string; agentId?: string; verticalId?: string },
+  ) => {
     const promptText = (overridePrompt ?? dockPrompt).trim();
     if (!promptText) {
       onToast('Enter a DevOps objective or task to launch.');
       return;
     }
+    const effectiveModelId = overrides?.modelId ?? selectedModelId;
+    const effectiveRouteId = overrides && 'routeId' in overrides ? overrides.routeId : selectedRouteId;
+    const effectiveAgentId = overrides && 'agentId' in overrides ? overrides.agentId : (selectedAgentId || undefined);
+    const effectiveVerticalId = overrides?.verticalId ?? selectedVerticalId;
     setBusy(true);
     try {
       const repo = repositories.find((r) => r.id === dockRepoId);
       const projectId = activePlan?.projectId ?? repo?.projectId ?? (dockProjectId || projects[0]?.id);
 
-      if (composerMode === 'planning') {
+      if (composerMode === 'planning' || overrides) {
         const existingSessionId = activeStreamSessionId ?? activePlan?.sessionId ?? null;
         const existing = existingSessionId
           ? brainSessions.find((session) => session.id === existingSessionId)
@@ -850,7 +910,7 @@ export function MissionControlView({
           content: promptText,
           toolCalls: [],
           artifacts: [],
-          verticalId: selectedVerticalId,
+          verticalId: effectiveVerticalId,
           attachments: attachmentsToSend.map((a) => ({
             name: a.name,
             mimeType: a.mimeType,
@@ -870,10 +930,16 @@ export function MissionControlView({
             prompt: promptText,
             projectId,
             repositoryId: repo?.id,
-            verticalId: selectedVerticalId,
-            agentId: selectedAgentId || undefined,
+            verticalId: effectiveVerticalId,
+            agentId: effectiveAgentId,
             cliId: dockCliId,
             mode: 'plan',
+            modelId: effectiveModelId,
+            routeId: effectiveRouteId,
+            activeSkillSlugs: activeSkillSlugs ?? undefined,
+            activeMcpIds: activeMcpIds ?? undefined,
+            activePluginIds: activePluginIds ?? undefined,
+            includeBestPractices,
             attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
           },
           {
@@ -1066,24 +1132,113 @@ export function MissionControlView({
       const projectId = repo?.projectId ?? adaptiveContext.currentProject?.id ?? projects[0]?.id;
       const primaryVerticalId = agent.assignedVerticalIds[0] || selectedVerticalId;
       const boundCliId =
+        agent.preferredCliId ||
         (primaryVerticalId ? verticalCliBindings[primaryVerticalId] : undefined) ||
         dockCliId ||
         'claude-code';
       const res = await api.spawnHerdrSession({
         cliId: boundCliId,
+        agentId: agent.id,
+        streamSessionId: activeStreamSessionId || undefined,
         projectId,
         repositoryId: repo?.id,
         verticalId: primaryVerticalId || undefined,
+        budgetLimitUsd: agent.maxCostPerRunUsd,
         title: `${agent.name} · ${agent.type}`,
         initialPrompt: `Activate ${agent.name} (${agent.type}). Inspect current project state and report actionable next steps.`,
       });
       setSelectedSessionId(res.session.id);
       setRightTab('herdr');
+      setTerminalTab('herdr');
       setTerminalOpen(true);
       onToast(`Launched ${agent.name} on ${res.session.cliName} (${res.session.paneId})`);
       await loadData();
     } catch (err) {
       onToast(err instanceof Error ? err.message : `Failed to launch ${agent.name}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSendHerdrKey = async (sessionId: string, key: HerdrControlKey) => {
+    setBusy(true);
+    try {
+      const res = await api.sendHerdrKeys(sessionId, key);
+      await loadData();
+      onToast(res.ok ? `Sent [${key}] to pane.` : res.detail);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : `Failed to send ${key}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSplitHerdrPane = async (sessionId: string) => {
+    setBusy(true);
+    try {
+      const res = await api.splitHerdrPane(sessionId, 'right');
+      await loadData();
+      onToast(res.ok ? `Opened companion split pane (${res.splitPaneId || 'right'}).` : res.detail);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to split Herdr pane');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInspectSessionDiff = async (sessionId: string) => {
+    if (activeSessionDiff?.sessionId === sessionId) {
+      setActiveSessionDiff(null);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.getHerdrSessionDiff(sessionId);
+      setActiveSessionDiff({ sessionId, diff: res.diff });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load worktree diff');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCommitSession = async (sessionId: string) => {
+    if (!herdrCommitMsg.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api.commitHerdrSession(sessionId, herdrCommitMsg.trim());
+      setHerdrCommitMsg('');
+      setShowCommitBar(false);
+      await loadData();
+      onToast(`Committed worktree changes (${res.commitSha || 'ok'}).`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Commit failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApplySession = async (sessionId: string) => {
+    setBusy(true);
+    try {
+      const res = await api.applyHerdrSession(sessionId);
+      await loadData();
+      onToast(`Merged ${res.mergedBranch || 'worktree branch'} into ${res.targetBranch || 'base branch'}.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Merge/apply failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenSessionPr = async (sessionId: string) => {
+    setBusy(true);
+    try {
+      const res = await api.openHerdrSessionPr(sessionId);
+      await loadData();
+      onToast(`Opened PR #${res.prNumber}: ${res.prUrl}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to open Pull Request');
     } finally {
       setBusy(false);
     }
@@ -1645,6 +1800,8 @@ export function MissionControlView({
       : centerMode === 'workflows' ? 'Workflows'
       : centerMode === 'editor' ? 'Editor'
       : centerMode === 'workspace_tools' ? 'GitHub & Docker'
+      : centerMode === 'marketplace' ? 'IDE Store'
+      : centerMode === 'repo_study' ? 'Repo Study & Lessons'
       : centerMode === 'inbox'
       ? 'Inbox'
       : centerMode === 'parallel_grid'
@@ -1652,7 +1809,7 @@ export function MissionControlView({
         : centerMode === 'herdr_fleet'
           ? 'Herdr CLIs'
           : centerMode === 'themes'
-            ? 'Themes'
+            ? 'IDE Store · Themes'
             : activeWorkflow
               ? activeWorkflow.title
               : activePlan
@@ -1687,6 +1844,73 @@ export function MissionControlView({
       .some(({ stream, text }) => stream === 'stdout' && text.trim() === `Allow the vdo_mission MCP server to run tool "${tool}"?`))
     : undefined;
 
+  const bestPracticesCount = useMemo(
+    () =>
+      memoryEntries.filter(
+        (m) =>
+          m.status === 'active' &&
+          (m.type === 'best_practice' ||
+            m.type === 'lesson_learned' ||
+            m.type === 'architecture' ||
+            m.type === 'architecture_decision' ||
+            m.type === 'security_guardrail' ||
+            m.type === 'coding_convention'),
+      ).length,
+    [memoryEntries],
+  );
+
+  const enabledMcpCount = useMemo(
+    () => storeMcpServers.filter((s) => s.enabled).length,
+    [storeMcpServers],
+  );
+  const enabledPluginCount = useMemo(
+    () => storePlugins.filter((p) => p.enabled).length,
+    [storePlugins],
+  );
+  const totalStoreCount = governorSkills.length + storeMcpServers.length + storePlugins.length;
+
+  const handleToggleSkillSlug = useCallback(
+    (slug: string) => {
+      setActiveSkillSlugs((prev) => {
+        const current = prev ?? governorSkills.filter((s) => s.trustStatus === 'approved').map((s) => s.slug);
+        return current.includes(slug) ? current.filter((item) => item !== slug) : [...current, slug];
+      });
+    },
+    [governorSkills],
+  );
+
+  const handleToggleMcpId = useCallback(
+    (id: string) => {
+      setActiveMcpIds((prev) => {
+        const current = prev ?? storeMcpServers.filter((s) => s.enabled).map((s) => s.id);
+        return current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+      });
+    },
+    [storeMcpServers],
+  );
+
+  const handleTogglePluginId = useCallback(
+    (id: string) => {
+      setActivePluginIds((prev) => {
+        const current = prev ?? storePlugins.filter((p) => p.enabled).map((p) => p.id);
+        return current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+      });
+    },
+    [storePlugins],
+  );
+
+  const handleRepromptTurn = (
+    promptText: string,
+    opts: { modelId?: string; routeId?: string; agentId?: string; verticalId?: string },
+  ) => {
+    if (opts.modelId) setSelectedModelId(opts.modelId);
+    if ('routeId' in opts) setSelectedRouteId(opts.routeId);
+    if (opts.agentId !== undefined) setSelectedAgentId(opts.agentId);
+    if (opts.verticalId) setSelectedVerticalId(opts.verticalId);
+    setComposerMode('planning');
+    void dispatchMission(promptText, opts);
+  };
+
   const composerElement = (compact: boolean) => (
     <AntigravityComposer
       compact={compact}
@@ -1695,6 +1919,12 @@ export function MissionControlView({
       canManage={canManage}
       composerMode={composerMode}
       onChangeMode={setComposerMode}
+      selectedModelId={selectedModelId}
+      onChangeModelId={(nextModelId, nextRouteId) => {
+        setSelectedModelId(nextModelId);
+        setSelectedRouteId(nextRouteId);
+      }}
+      modelRoutes={modelRoutes}
       dockCliId={dockCliId}
       onChangeCliId={setDockCliId}
       selectedVerticalId={selectedVerticalId}
@@ -1707,12 +1937,23 @@ export function MissionControlView({
       verticals={verticals}
       agents={agents.length > 0 ? agents : herdrAgents}
       skills={governorSkills}
+      mcpServers={storeMcpServers}
+      plugins={storePlugins}
+      activeSkillSlugs={activeSkillSlugs}
+      onToggleSkillSlug={handleToggleSkillSlug}
+      activeMcpIds={activeMcpIds}
+      onToggleMcpId={handleToggleMcpId}
+      activePluginIds={activePluginIds}
+      onTogglePluginId={handleTogglePluginId}
+      includeBestPractices={includeBestPractices}
+      onToggleBestPractices={() => setIncludeBestPractices((v) => !v)}
+      bestPracticesCount={bestPracticesCount}
       repositories={repositories}
       verticalCliBindings={verticalCliBindings}
       attachments={composerAttachments}
       onChangeAttachments={setComposerAttachments}
       onSelectRepoId={setDockRepoId}
-      onSubmit={dispatchMission}
+      onSubmit={(p) => dispatchMission(p)}
       onStopStream={() => {
         streamAbortRef.current?.abort();
         setStreaming(false);
@@ -1723,6 +1964,7 @@ export function MissionControlView({
       onProbeCapabilities={handleProbeCapabilities}
       onOpenAgentStudio={openAgentStudio}
       onOpenMarket={() => setCenterMode('marketplace')}
+      onOpenRepoStudy={() => setCenterMode('repo_study')}
       onOpenMandateForm={() => {
         setInspectorTab('mandates');
         setShowMandateForm(true);
@@ -1868,7 +2110,7 @@ export function MissionControlView({
         agents={agents.length > 0 ? agents : herdrAgents}
         tasks={tasks}
         runs={runs}
-        skillsCount={governorSkills.length}
+        skillsCount={totalStoreCount}
         attentionCount={inbox.attentionCount}
         selectedVerticalId={selectedVerticalId}
         activeWorkflowId={activeWorkflow?.id}
@@ -1927,7 +2169,6 @@ export function MissionControlView({
         onPinConversation={handlePinConversation}
         onForkConversation={handleForkConversation}
         onDeleteConversation={handleDeleteConversation}
-        onToggleTheme={onToggleTheme}
         onLogout={onLogout}
       />
 
@@ -1962,6 +2203,7 @@ export function MissionControlView({
           rightOpen={rightOpen}
           terminalOpen={terminalOpen}
           browserOpen={browserOpen}
+          diagnosticsOpen={diagnosticsOpen}
           activeView={activeView}
           centerMode={centerMode}
           title={topTitle}
@@ -2003,6 +2245,7 @@ export function MissionControlView({
               return next;
             });
           }}
+          onToggleDiagnostics={() => setDiagnosticsOpen((v) => !v)}
           onOpenPalette={onOpenPalette}
           onSetCenterMode={(mode) => {
             if (mode === 'editor') {
@@ -2038,13 +2281,34 @@ export function MissionControlView({
               </div>
             )}
             {centerMode === 'module' && <div className="vdo-center-view">{workspaceContent}</div>}
-            {centerMode === 'marketplace' && (
+            {(centerMode === 'marketplace' || centerMode === 'themes') && (
               <div className="vdo-center-view">
                 <SkillsMarketplaceView
                   skills={governorSkills}
                   capabilities={governorCapabilities}
+                  mcpServers={storeMcpServers}
+                  plugins={storePlugins}
+                  activeThemeId={themeId}
+                  initialTab={centerMode === 'themes' ? 'themes' : 'skills'}
                   canGovern={canGovern}
+                  onSelectTheme={onSelectTheme}
                   onRefreshGovernor={loadData}
+                  onRefreshStore={refreshStoreData}
+                  onToast={onToast}
+                />
+              </div>
+            )}
+            {centerMode === 'repo_study' && (
+              <div className="vdo-center-view">
+                <RepoStudyKnowledgeHub
+                  projects={projects}
+                  repositories={repositories}
+                  focusedProjectId={effectiveFocusedProjectId ?? undefined}
+                  memoryEntries={memoryEntries}
+                  reports={repoStudyReports}
+                  canWrite={canManage}
+                  onRefreshAll={onRefresh}
+                  onRefreshReports={refreshStoreData}
                   onToast={onToast}
                 />
               </div>
@@ -2053,6 +2317,7 @@ export function MissionControlView({
               <div className="vdo-center-view" hidden={centerMode !== 'editor'}>
                 <WorkspaceEditorView
                   projectId={adaptiveContext.currentProject?.id}
+                  plugins={storePlugins}
                   onWorkspaceAttached={async () => {
                     await Promise.all([loadData(), onRefresh()]);
                   }}
@@ -2081,15 +2346,19 @@ export function MissionControlView({
             )}
 
             {/* ON-DEMAND RUNTIME DIAGNOSTICS (only shown when explicitly opened) */}
-            {centerMode === 'agent_thread' && diagnosticsOpen && (
+            {diagnosticsOpen && (
               <HerdrSetupBanner
                 currentProject={adaptiveContext.currentProject}
                 repositories={repositories}
                 herdrCatalog={herdrCatalog}
                 herdrRuntime={herdrRuntime}
+                herdrMachines={herdrMachines}
+                canGovern={canGovern}
                 storageEngine={storageStats?.storage.engine}
                 realtimeConnected={realtimeConnected}
                 geminiConfigured={storageStats?.llm.geminiConfigured}
+                vaultKeyMode={storageStats?.vaultKeyMode}
+                mcpStdioPool={storageStats?.mcpStdioPool}
                 forceOpenDiagnostics={diagnosticsOpen}
                 onCloseDiagnostics={() => setDiagnosticsOpen(false)}
                 onRefreshAll={async () => {
@@ -2117,7 +2386,10 @@ export function MissionControlView({
                 dockRepoId={dockRepoId}
                 busy={busy}
                 canManage={canManage}
-                skillsCount={governorSkills.length}
+                skillsCount={governorSkills.filter((s) => s.trustStatus === 'approved').length}
+                activeMcpCount={enabledMcpCount}
+                activePluginCount={enabledPluginCount}
+                bestPracticesCount={bestPracticesCount}
                 composerElement={composerElement(false)}
                 mcpOptionsElement={mcpOptionsElement}
                 onChangeDockProject={(projectId) => handleSelectProjectContext(projectId || null)}
@@ -2134,6 +2406,7 @@ export function MissionControlView({
                 onSpawnSquad={() => void handleSpawnParallelSquad()}
                 onOpenAgentStudio={openAgentStudio}
                 onOpenMarket={() => setCenterMode('marketplace')}
+                onOpenRepoStudy={() => setCenterMode('repo_study')}
                 onOpenParallelGrid={() => setCenterMode('parallel_grid')}
                 onProjectCreated={(project) => handleSelectProjectContext(project.id)}
                 onRefreshAll={onRefresh}
@@ -2159,6 +2432,10 @@ export function MissionControlView({
                         liveArtifacts={liveArtifacts}
                         streamError={streamError}
                         projectId={adaptiveContext.currentProject?.id}
+                        agents={agents.length > 0 ? agents : herdrAgents}
+                        verticals={verticals}
+                        modelRoutes={modelRoutes}
+                        onRepromptTurn={handleRepromptTurn}
                         onDismissError={() => setStreamError(null)}
                         onSteerWithComment={(steerPrompt) => {
                           setComposerMode('planning');
@@ -3044,10 +3321,7 @@ export function MissionControlView({
               </div>
             )}
 
-            {/* MODE 5: OMARCHY & DESIGN.MD THEME STUDIO */}
-            {centerMode === 'themes' && (
-              <ThemeStudioView activeThemeId={themeId} onSelectTheme={onSelectTheme} />
-            )}
+            {/* Unified IDE Store Themes is rendered inside SkillsMarketplaceView above when centerMode === 'themes' */}
 
             {centerMode === 'editor' && tasksOpen && !terminalOpen &&
               <div className="ag-resizer-h" role="separator" aria-orientation="horizontal"
@@ -3099,10 +3373,39 @@ export function MissionControlView({
                     </div>
 
                     {terminalTab === 'herdr' && activeSession && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0, flexWrap: 'wrap' }}>
+                        <span className="cc-mono" style={{ fontSize: 10.5, color: 'var(--cc-text-3)', marginRight: 4 }}>
+                          {activeSession.machineLabel ? `@${activeSession.machineLabel} · ` : ''}
+                          {activeSession.branchName ? `${activeSession.branchName} · ` : ''}
+                          ${(activeSession.costUsd ?? 0).toFixed(4)}
+                          {activeSession.usage?.totalTokens ? ` · ${activeSession.usage.totalTokens} tok` : ''}
+                          {activeSession.budgetLimitUsd ? ` / $${activeSession.budgetLimitUsd}` : ''}
+                        </span>
                         {activeSession.baseCommitSha && !activeSession.worktreeClosedAt && (
-                          <button type="button" className="cc-btn cc-btn-sm"
-                            onClick={() => openEditor(activeSession.workingDirectory)}>Open worktree</button>
+                          <>
+                            <button type="button" className="cc-btn cc-btn-sm" disabled={busy}
+                              onClick={() => void handleInspectSessionDiff(activeSession.id)}>
+                              Diff
+                            </button>
+                            {canManage && (
+                              <>
+                                <button type="button" className="cc-btn cc-btn-sm" disabled={busy}
+                                  onClick={() => setShowCommitBar((v) => !v)}>
+                                  Commit
+                                </button>
+                                <button type="button" className="cc-btn cc-btn-sm" disabled={busy}
+                                  onClick={() => void handleApplySession(activeSession.id)}>
+                                  Apply
+                                </button>
+                                <button type="button" className="cc-btn cc-btn-sm" disabled={busy}
+                                  onClick={() => void handleOpenSessionPr(activeSession.id)}>
+                                  Open PR
+                                </button>
+                              </>
+                            )}
+                            <button type="button" className="cc-btn cc-btn-sm"
+                              onClick={() => openEditor(activeSession.workingDirectory)}>Editor</button>
+                          </>
                         )}
                         {activeSession.state === 'stopped' && activeSession.baseCommitSha && !activeSession.worktreeClosedAt && canManage && (
                           <button type="button" className="cc-btn cc-btn-sm" disabled={busy} onClick={() => {
@@ -3110,7 +3413,7 @@ export function MissionControlView({
                             void api.closeHerdrWorktree(activeSession.id).then(() => loadData()).then(() => onToast('Clean worktree closed.'))
                               .catch((error: unknown) => onToast(error instanceof Error ? error.message : String(error)))
                               .finally(() => setBusy(false));
-                          }}>Close clean worktree</button>
+                          }}>Close Worktree</button>
                         )}
                         <button
                           type="button"
@@ -3147,6 +3450,111 @@ export function MissionControlView({
                     />
                   ) : (
                     <>
+                      {/* Interactive Herdr Control Keybar + Split Pane + Worktree Commit Bar */}
+                      {canManage && activeSession.state !== 'stopped' && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '4px 10px',
+                            borderBottom: '1px solid var(--cc-border)',
+                            background: 'var(--cc-bg)',
+                            flexWrap: 'wrap',
+                          }}
+                          role="group"
+                          aria-label="Herdr interactive pane keys"
+                        >
+                          <span className="cc-mono" style={{ fontSize: 10, color: 'var(--cc-text-3)', marginRight: 2 }}>
+                            Keys:
+                          </span>
+                          {(['enter', 'y', 'n', 'esc', 'ctrl+c', 'tab'] as const).map((k) => (
+                            <button
+                              key={k}
+                              type="button"
+                              className="cc-btn cc-btn-sm cc-mono"
+                              style={{ padding: '1px 7px', fontSize: 10.5 }}
+                              disabled={busy}
+                              onClick={() => void handleSendHerdrKey(activeSession.id, k)}
+                            >
+                              {k}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            className="cc-btn cc-btn-sm"
+                            style={{ padding: '1px 7px', fontSize: 10.5, marginLeft: 'auto' }}
+                            onClick={() => setHerdrRenderMode((m) => (m === 'xterm' ? 'log' : 'xterm'))}
+                          >
+                            {herdrRenderMode === 'xterm' ? 'ANSI xterm' : 'Log View'}
+                          </button>
+                          <button
+                            type="button"
+                            className="cc-btn cc-btn-sm"
+                            style={{ padding: '1px 7px', fontSize: 10.5 }}
+                            disabled={busy}
+                            onClick={() => void handleSplitHerdrPane(activeSession.id)}
+                          >
+                            Split Pane{activeSession.splitPaneIds?.length ? ` (${activeSession.splitPaneIds.length})` : ''}
+                          </button>
+                        </div>
+                      )}
+                      {showCommitBar && canManage && (
+                        <form
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '5px 10px',
+                            borderBottom: '1px solid var(--cc-border)',
+                            background: 'var(--cc-surface)',
+                          }}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleCommitSession(activeSession.id);
+                          }}
+                        >
+                          <input
+                            aria-label="Worktree commit message"
+                            className="cc-input"
+                            style={{ height: 26, fontSize: 11.5, flex: 1 }}
+                            placeholder="feat: commit isolated agent worktree changes..."
+                            value={herdrCommitMsg}
+                            onChange={(e) => setHerdrCommitMsg(e.target.value)}
+                            required
+                          />
+                          <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm" disabled={busy || !herdrCommitMsg.trim()}>
+                            Commit Branch
+                          </button>
+                          <button type="button" className="cc-btn cc-btn-sm" onClick={() => setShowCommitBar(false)}>
+                            Cancel
+                          </button>
+                        </form>
+                      )}
+                      {activeSessionDiff && activeSessionDiff.sessionId === activeSession.id && (
+                        <div
+                          style={{
+                            maxHeight: 150,
+                            overflow: 'auto',
+                            padding: '6px 10px',
+                            borderBottom: '1px solid var(--cc-border)',
+                            background: 'var(--cc-bg)',
+                            fontSize: 11,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                            <strong className="cc-mono">
+                              Worktree Diff · {activeSessionDiff.diff.branchName ?? 'HEAD'} ({activeSessionDiff.diff.files.length} files, +{activeSessionDiff.diff.files.reduce((sum, f) => sum + f.additions, 0)}/-{activeSessionDiff.diff.files.reduce((sum, f) => sum + f.deletions, 0)})
+                            </strong>
+                            <button type="button" className="cc-btn cc-btn-sm" onClick={() => setActiveSessionDiff(null)}>
+                              Hide
+                            </button>
+                          </div>
+                          <pre className="cc-mono" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                            {activeSessionDiff.diff.diffText || 'Clean worktree — no uncommitted changes.'}
+                          </pre>
+                        </div>
+                      )}
                       {pendingMcpTool && canManage && <div className="vdo-workspace-actions" role="group" aria-label="MCP approval">
                         <span>Allow {pendingMcpTool}?</span>
                         {(['allow', 'deny'] as const).map((decision) => <button key={decision} type="button" className="cc-btn cc-btn-sm"
@@ -3157,13 +3565,29 @@ export function MissionControlView({
                               .catch((error: unknown) => onToast(String(error))).finally(() => setBusy(false));
                           }}>{decision === 'allow' ? 'Allow once' : 'Deny'}</button>)}
                       </div>}
-                      <div className="ag-terminal-body">
-                        {activeSession.terminalBuffer.map((line, i) => (
-                          <div key={i} className={`cc-herdr-line-${line.stream}`}>
-                            {line.text}
-                          </div>
-                        ))}
-                      </div>
+                      {herdrRenderMode === 'xterm' ? (
+                        <HerdrXtermSurface
+                          session={activeSession}
+                          interactive={canManage && activeSession.state !== 'stopped'}
+                          onSendKey={(key) => void handleSendHerdrKey(activeSession.id, key)}
+                          onSendPrompt={(promptText) => {
+                            setBusy(true);
+                            void api
+                              .sendHerdrSessionPrompt(activeSession.id, promptText)
+                              .then(() => loadData())
+                              .catch((err: unknown) => onToast(err instanceof Error ? err.message : String(err)))
+                              .finally(() => setBusy(false));
+                          }}
+                        />
+                      ) : (
+                        <div className="ag-terminal-body">
+                          {activeSession.terminalBuffer.map((line, i) => (
+                            <div key={i} className={`cc-herdr-line-${line.stream}`}>
+                              {line.text}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       {canManage && activeSession.state !== 'stopped' && (
                         <form className="ag-terminal-input-row" onSubmit={handleSendTerminalPrompt}>
                           <input
@@ -3232,6 +3656,7 @@ export function MissionControlView({
             context={adaptiveContext}
             verticals={verticals}
             herdrCatalog={herdrCatalog}
+            herdrMachines={herdrMachines}
             verticalCliBindings={verticalCliBindings}
             herdrRuntime={herdrRuntime}
             latestCapabilities={latestCapabilities}
@@ -3399,6 +3824,8 @@ export function MissionControlView({
         verticalCliBindings={verticalCliBindings}
         skills={governorSkills}
         capabilities={governorCapabilities}
+        mcpServers={storeMcpServers}
+        plugins={storePlugins}
         herdrCatalog={herdrCatalog}
         canGovern={canGovern}
         onClose={() => setAgentStudioOpen(false)}
@@ -3407,17 +3834,21 @@ export function MissionControlView({
           if (verticalId) setSelectedVerticalId(verticalId);
           setRightTab('herdr');
           if (launchNow) {
-            const cliId = (verticalId ? verticalCliBindings[verticalId] : null) || 'claude-code';
+            const cliId = agent.preferredCliId || (verticalId ? verticalCliBindings[verticalId] : null) || 'claude-code';
             try {
               const res = await api.spawnHerdrSession({
                 cliId,
+                agentId: agent.id,
+                streamSessionId: activeStreamSessionId || undefined,
                 projectId: agent.assignedProjectId || effectiveFocusedProjectId || projects[0]?.id,
                 repositoryId: dockRepoId || undefined,
                 verticalId,
+                budgetLimitUsd: agent.maxCostPerRunUsd,
                 title: `${agent.name} · Live Pane`,
                 initialPrompt: `Initialize agent "${agent.name}" (${agent.model}) and report workspace readiness.`,
               });
               setSelectedSessionId(res.session.id);
+              setTerminalTab('herdr');
               setTerminalOpen(true);
             } catch {
               // Agent still registered cleanly.

@@ -1,0 +1,579 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  HerdrReconcileResult,
+  HerdrSession,
+  HerdrTerminalLine,
+} from '../../shared/commandCenter';
+import { realtimeBus } from '../realtimeBus';
+import { redactSecrets } from '../security';
+import type { CommandCenterStore } from '../store';
+import {
+  captureHerdrPaneOutput,
+  extractStructuredEvidenceFromTerminal,
+  extractTelemetryFromHerdrOutput,
+  getHerdrCliDefinition,
+  HERDR_PANE_ID_REGEX,
+  listHerdrPanesAndAgents,
+  mapNativeAgentStatus,
+  parseHerdrOsc7501Events,
+  stopHerdrPane,
+} from './herdr';
+import { dispatchOperationalAlert, emitOtelSpan } from './telemetryAndAlerts';
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+const AGENT_KIND_TO_CLI_ID: Readonly<Record<string, string>> = {
+  claude: 'claude-code',
+  codex: 'codex-cli',
+  opencode: 'opencode',
+  gemini: 'gemini-cli',
+  cursor: 'cursor-agent',
+  amp: 'amp',
+  kimi: 'kimi-code-cli',
+  qwen: 'qwen-code',
+  hermes: 'hermes-agent',
+  grok: 'grok-cli',
+  droid: 'droid',
+  kilo: 'kilo-code-cli',
+};
+
+/**
+ * Mirrors key Herdr mission milestones (spawn, blocked prompt, evidence, delivery, kill-switch)
+ * into the linked SQLite stream_turns conversation timeline so Herdr execution appears natively
+ * inside the user's thread and persists across page refreshes.
+ */
+export function mirrorHerdrEventToStreamTimeline(
+  store: CommandCenterStore,
+  session: HerdrSession,
+  input: {
+    toolName: string;
+    label: string;
+    status: 'running' | 'ok' | 'error';
+    summary: string;
+    contentMarkdown: string;
+  },
+): void {
+  const streamSessionId = session.streamSessionId || session.brainSessionId;
+  if (!streamSessionId) return;
+  const ts = nowIso();
+  const turnId = `herdr-turn-${randomUUID().slice(0, 8)}`;
+  store.sqlite.saveBrainTurn({
+    id: turnId,
+    sessionId: streamSessionId,
+    projectId: session.projectId,
+    role: 'assistant',
+    content: redactSecrets(input.contentMarkdown),
+    toolCalls: [
+      {
+        id: `herdr-tc-${randomUUID().slice(0, 8)}`,
+        tool: input.toolName,
+        label: input.label,
+        status: input.status,
+        summary: redactSecrets(input.summary),
+        detail: `Pane ${session.paneId}${session.machineLabel ? ` (${session.machineLabel})` : ''} · ${session.cliName}`,
+      },
+    ],
+    artifacts: [],
+    model: `herdr:${session.cliId}`,
+    verticalId: session.verticalId,
+    createdAt: ts,
+  });
+  realtimeBus.publish('brain:updated', streamSessionId, {
+    turnId,
+    herdrSessionId: session.id,
+    paneId: session.paneId,
+    state: session.state,
+  });
+}
+
+/**
+ * Reconciles live Herdr panes (`herdr pane list` + `herdr agent list`) against persisted Kepler
+ * sessions: re-attaches live panes, adopts externally-created panes, and marks missing panes stopped.
+ */
+export async function reconcileHerdrSessions(
+  store: CommandCenterStore,
+  actorEmail: string,
+  options?: { machineId?: string; machineLabel?: string; projectId?: string; verticalId?: string },
+): Promise<HerdrReconcileResult> {
+  const checkedAt = nowIso();
+  const machineLabel = options?.machineLabel;
+  const discovered = await listHerdrPanesAndAgents(machineLabel);
+  if (!discovered.ok) {
+    return {
+      checkedAt,
+      discoveredPanes: 0,
+      reattachedCount: 0,
+      adoptedCount: 0,
+      stoppedOrphanCount: 0,
+      adoptedSessionIds: [],
+      stoppedSessionIds: [],
+      detail: discovered.notInstalled
+        ? 'Herdr CLI is not installed on this host — no panes could be reconciled.'
+        : discovered.error || 'Failed to query Herdr panes.',
+    };
+  }
+
+  const state = store.getState();
+  const liveByPaneId = new Map(discovered.panes.map((p) => [p.paneId, p]));
+  let reattachedCount = 0;
+  let adoptedCount = 0;
+  let stoppedOrphanCount = 0;
+  const adoptedSessionIds: string[] = [];
+  const stoppedSessionIds: string[] = [];
+
+  for (const session of state.herdrSessions) {
+    if (machineLabel && session.machineLabel !== machineLabel) continue;
+    if (!machineLabel && session.machineLabel) continue;
+    if (session.executionMode === 'herdr_not_installed') continue;
+
+    const live = liveByPaneId.get(session.paneId);
+    if (live) {
+      const mapped = mapNativeAgentStatus(live.agentStatus);
+      if (mapped && session.state !== mapped) {
+        session.state = mapped;
+      } else if (session.state === 'disconnected' || session.state === 'stopped') {
+        session.state = mapped ?? 'idle';
+      }
+      session.updatedAt = checkedAt;
+      session.lastActivityAt = checkedAt;
+      reattachedCount += 1;
+    } else if (
+      session.state === 'running' ||
+      session.state === 'idle' ||
+      session.state === 'awaiting_input'
+    ) {
+      session.state = 'stopped';
+      session.stoppedAt = checkedAt;
+      session.updatedAt = checkedAt;
+      store.appendHerdrTerminalLines(session, [
+        {
+          timestamp: checkedAt,
+          stream: 'system',
+          text: '[Herdr Reconciler] Pane no longer exists on Herdr server — marked session stopped.',
+        },
+      ]);
+      stoppedOrphanCount += 1;
+      stoppedSessionIds.push(session.id);
+    }
+  }
+
+  const knownPaneIds = new Set(
+    state.herdrSessions
+      .filter((s) => (machineLabel ? s.machineLabel === machineLabel : !s.machineLabel))
+      .map((s) => s.paneId),
+  );
+
+  for (const pane of discovered.panes) {
+    if (knownPaneIds.has(pane.paneId)) continue;
+    const cliId = (pane.agentKind && AGENT_KIND_TO_CLI_ID[pane.agentKind.toLowerCase()]) || 'claude-code';
+    const profile = getHerdrCliDefinition(cliId);
+    const adopted: HerdrSession = {
+      id: `hsess-${randomUUID().slice(0, 8)}`,
+      paneId: pane.paneId,
+      cliId: profile?.id ?? cliId,
+      cliName: profile?.name ?? (pane.agentKind || 'Herdr External Pane'),
+      supportTier: profile?.supportTier ?? 'terminal_state_only',
+      executionMode: 'live_herdr_cli',
+      machineId: options?.machineId,
+      machineLabel,
+      projectId: options?.projectId ?? state.projects[0]?.id,
+      workingDirectory: pane.cwd || process.cwd(),
+      verticalId: options?.verticalId,
+      title: pane.title ? `Adopted: ${pane.title}` : `Adopted Herdr pane ${pane.paneId}`,
+      state: mapNativeAgentStatus(pane.agentStatus) ?? 'idle',
+      lastActivityAt: checkedAt,
+      terminalBuffer: [
+        {
+          timestamp: checkedAt,
+          stream: 'system',
+          text: `[Herdr Reconciler] Adopted live external pane ${pane.paneId} (${pane.agentKind ?? 'shell'}).`,
+        },
+      ],
+      createdBy: actorEmail,
+      createdAt: checkedAt,
+      updatedAt: checkedAt,
+    };
+    state.herdrSessions.unshift(adopted);
+    adoptedCount += 1;
+    adoptedSessionIds.push(adopted.id);
+  }
+
+  store.save();
+  realtimeBus.publish('herdr:updated', 'reconcile', {
+    discoveredPanes: discovered.panes.length,
+    reattachedCount,
+    adoptedCount,
+    stoppedOrphanCount,
+  });
+
+  return {
+    checkedAt,
+    discoveredPanes: discovered.panes.length,
+    reattachedCount,
+    adoptedCount,
+    stoppedOrphanCount,
+    adoptedSessionIds,
+    stoppedSessionIds,
+    detail: `Reconciled ${discovered.panes.length} live pane(s): ${reattachedCount} re-attached, ${adoptedCount} adopted, ${stoppedOrphanCount} orphan(s) closed.`,
+  };
+}
+
+/**
+ * Evaluates session budget cap and idle timeout kill-switch policies (pure helper for unit tests & live monitor).
+ */
+export function evaluateHerdrKillSwitch(
+  session: HerdrSession,
+  nowMs = Date.now(),
+): { shouldStop: boolean; reason?: string } {
+  if (
+    typeof session.budgetLimitUsd === 'number' &&
+    session.budgetLimitUsd > 0 &&
+    typeof session.costUsd === 'number' &&
+    session.costUsd >= session.budgetLimitUsd
+  ) {
+    return {
+      shouldStop: true,
+      reason: `Budget cap exceeded ($${session.costUsd.toFixed(4)} >= $${session.budgetLimitUsd.toFixed(2)})`,
+    };
+  }
+  if (
+    typeof session.idleTimeoutMinutes === 'number' &&
+    session.idleTimeoutMinutes > 0 &&
+    (session.state === 'idle' || session.state === 'awaiting_input')
+  ) {
+    const lastTs = Date.parse(session.lastActivityAt || session.updatedAt);
+    if (Number.isFinite(lastTs)) {
+      const elapsedMinutes = (nowMs - lastTs) / 60_000;
+      if (elapsedMinutes >= session.idleTimeoutMinutes) {
+        return {
+          shouldStop: true,
+          reason: `Idle timeout reached (${Math.round(elapsedMinutes)}m >= ${session.idleTimeoutMinutes}m)`,
+        };
+      }
+    }
+  }
+  return { shouldStop: false };
+}
+
+/**
+ * Lightweight asynchronous background monitor that streams Herdr terminal deltas,
+ * detects native `working` / `blocked` / `done` transitions over SSE (`realtimeBus`),
+ * updates real token/cost telemetry, and enforces budget/idle kill-switches.
+ */
+export class HerdrLiveMonitor {
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private ticking = false;
+  private readonly lastTailBySession = new Map<string, string>();
+  private readonly intervalMs: number;
+
+  constructor(private readonly store: CommandCenterStore, intervalMs = 4500) {
+    this.intervalMs = Math.max(2000, intervalMs);
+  }
+
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      void this.tick();
+    }, this.intervalMs);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    if (!this.timer) return;
+    clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  async tick(): Promise<void> {
+    if (this.ticking) return;
+    const activeSessions = this.store
+      .getState()
+      .herdrSessions.filter(
+        (s) =>
+          s.executionMode !== 'herdr_not_installed' &&
+          HERDR_PANE_ID_REGEX.test(s.paneId) &&
+          (s.state === 'running' || s.state === 'awaiting_input' || s.state === 'idle'),
+      );
+    if (activeSessions.length === 0) return;
+
+    this.ticking = true;
+    try {
+      await Promise.all(activeSessions.slice(0, 8).map((session) => this.pollSession(session)));
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async pollSession(session: HerdrSession): Promise<void> {
+    const capture = await captureHerdrPaneOutput(session.paneId, session.machineLabel);
+    if (!capture.ok) {
+      if (capture.notInstalled) return;
+      return;
+    }
+
+    const ts = nowIso();
+    let changed = false;
+
+    // 1. Compute incremental terminal deltas
+    const prevTail = this.lastTailBySession.get(session.id) ?? '';
+    const nextTail = capture.lines.slice(-5).join('\n');
+    let deltaLines: HerdrTerminalLine[] = [];
+    if (capture.lines.length > 0 && nextTail !== prevTail) {
+      this.lastTailBySession.set(session.id, nextTail);
+      const existingRecent = new Set(session.terminalBuffer.slice(-30).map((l) => l.text));
+      const newTextLines = capture.lines.filter((line) => !existingRecent.has(redactSecrets(line)));
+      if (newTextLines.length > 0) {
+        deltaLines = newTextLines.slice(-60).map((text) => ({
+          timestamp: ts,
+          stream: 'stdout',
+          text,
+        }));
+        this.store.appendHerdrTerminalLines(session, deltaLines);
+        session.lastActivityAt = ts;
+        session.updatedAt = ts;
+        changed = true;
+
+        realtimeBus.publish('herdr:pty', session.id, {
+          sessionId: session.id,
+          paneId: session.paneId,
+          lines: deltaLines,
+          state: capture.stateHint ?? session.state,
+        });
+      }
+    }
+
+    // 2. Track real token/cost telemetry
+    const telemetry = extractTelemetryFromHerdrOutput(capture.lines);
+    if (telemetry) {
+      const prevCost = session.costUsd ?? 0;
+      const costDelta = Math.max(0, telemetry.estimatedCostUsd - prevCost);
+      session.usage = telemetry;
+      session.costUsd = Math.max(prevCost, telemetry.estimatedCostUsd);
+      if (costDelta > 0 && session.agentId) {
+        const agent = this.store.getState().agents.find((a) => a.id === session.agentId);
+        if (agent) {
+          agent.totalCostUsd = Number((agent.totalCostUsd + costDelta).toFixed(4));
+          agent.usage.totalTokens = Math.max(agent.usage.totalTokens, telemetry.totalTokens);
+          agent.usage.totalInputTokens = Math.max(agent.usage.totalInputTokens, telemetry.inputTokens);
+          agent.usage.totalOutputTokens = Math.max(agent.usage.totalOutputTokens, telemetry.outputTokens);
+          agent.lastActivityAt = ts;
+          agent.updatedAt = ts;
+        }
+      }
+      changed = true;
+    }
+
+    // 3. Detect native Herdr state transitions (including OSC 7501 escape sequences)
+    const oscEvents = parseHerdrOsc7501Events(capture.lines.join('\n'));
+    const latestOscState = oscEvents.length > 0 ? oscEvents[oscEvents.length - 1].mappedState : undefined;
+    const effectiveStateHint = latestOscState ?? capture.stateHint;
+
+    const prevState = session.state;
+    if (effectiveStateHint && effectiveStateHint !== prevState) {
+      session.state = effectiveStateHint;
+      session.updatedAt = ts;
+      changed = true;
+
+      realtimeBus.publish('herdr:updated', session.id, {
+        sessionId: session.id,
+        paneId: session.paneId,
+        previousState: prevState,
+        state: session.state,
+      });
+
+      if (session.state === 'awaiting_input') {
+        this.store.addNotification({
+          source: 'agent',
+          severity: 'warning',
+          title: `Herdr pane blocked: ${session.title}`,
+          body: `${session.cliName} (${session.paneId}) is waiting for interactive confirmation or control keys.`,
+          projectId: session.projectId,
+          entityType: 'run',
+          entityId: session.id,
+          mentionedUserIds: [],
+        });
+        mirrorHerdrEventToStreamTimeline(this.store, session, {
+          toolName: 'herdr_pane_blocked',
+          label: `Blocked: ${session.cliName} (${session.paneId})`,
+          status: 'error',
+          summary: 'Agent paused awaiting interactive confirmation or keystrokes.',
+          contentMarkdown: `**Herdr Pane Blocked** — \`${session.cliName}\` in pane \`${session.paneId}\` is waiting for confirmation. Use the interactive keybar (\`Enter\`, \`Y\`, \`N\`, \`Esc\`, \`Ctrl+C\`) or send a follow-up prompt.`,
+        });
+        void dispatchOperationalAlert(this.store, {
+          severity: 'warning',
+          category: 'herdr_blocked',
+          title: `Herdr pane blocked: ${session.title}`,
+          message: `${session.cliName} (${session.paneId}) paused awaiting interactive confirmation.`,
+          projectId: session.projectId,
+          sessionId: session.id,
+        });
+      } else if (session.state === 'completed' || (prevState === 'running' && session.state === 'idle')) {
+        const durationMs = Math.max(1000, Date.now() - Date.parse(session.createdAt || ts));
+        void emitOtelSpan(this.store, {
+          name: `herdr.session.${session.state}`,
+          operation: 'agent_run',
+          projectId: session.projectId,
+          verticalId: session.verticalId,
+          agentId: session.agentId,
+          status: 'ok',
+          durationMs,
+          attributes: {
+            'herdr.pane_id': session.paneId,
+            'herdr.cli_id': session.cliId,
+            'herdr.cost_usd': session.costUsd ?? 0,
+            'herdr.total_tokens': session.usage?.totalTokens ?? 0,
+          },
+        });
+        mirrorHerdrEventToStreamTimeline(this.store, session, {
+          toolName: 'herdr_pane_ready',
+          label: `Completed step: ${session.cliName} (${session.paneId})`,
+          status: 'ok',
+          summary: `Pane transitioned ${prevState} -> ${session.state}${session.costUsd ? ` ($${session.costUsd.toFixed(4)})` : ''}.`,
+          contentMarkdown: `**Herdr Pane Update** — \`${session.cliName}\` (\`${session.paneId}\`) finished its turn (\`${session.state}\`).`,
+        });
+
+        // Auto-advance linked Brain DAG step & record auto-learned memory lesson
+        if (session.state === 'completed') {
+          this.advanceLinkedPlanStepAndAutoLearn(session, ts);
+        }
+      }
+    }
+
+    // 4. Enforce budget cap & idle timeout kill-switch
+    const killCheck = evaluateHerdrKillSwitch(session);
+    if (killCheck.shouldStop && killCheck.reason) {
+      await stopHerdrPane(session.paneId, session.machineLabel);
+      session.state = 'stopped';
+      session.stoppedAt = ts;
+      session.updatedAt = ts;
+      this.store.appendHerdrTerminalLines(session, [
+        {
+          timestamp: ts,
+          stream: 'system',
+          text: `[Herdr Governance Kill-Switch] Auto-stopped pane ${session.paneId}: ${killCheck.reason}`,
+        },
+      ]);
+      this.store.addNotification({
+        source: 'agent',
+        severity: 'critical',
+        title: `Herdr Kill-Switch triggered: ${session.title}`,
+        body: killCheck.reason,
+        projectId: session.projectId,
+        entityType: 'run',
+        entityId: session.id,
+        mentionedUserIds: [],
+      });
+      void dispatchOperationalAlert(this.store, {
+        severity: 'critical',
+        category: 'herdr_kill_switch',
+        title: `Herdr Kill-Switch: ${session.title}`,
+        message: killCheck.reason,
+        projectId: session.projectId,
+        sessionId: session.id,
+      });
+      void emitOtelSpan(this.store, {
+        name: 'herdr.session.kill_switch',
+        operation: 'agent_run',
+        projectId: session.projectId,
+        verticalId: session.verticalId,
+        agentId: session.agentId,
+        status: 'error',
+        durationMs: Math.max(1000, Date.now() - Date.parse(session.createdAt || ts)),
+        errorMessage: killCheck.reason,
+        attributes: {
+          'herdr.pane_id': session.paneId,
+          'herdr.cli_id': session.cliId,
+          'herdr.cost_usd': session.costUsd ?? 0,
+        },
+      });
+      mirrorHerdrEventToStreamTimeline(this.store, session, {
+        toolName: 'herdr_kill_switch',
+        label: `Kill-Switch: ${session.paneId}`,
+        status: 'error',
+        summary: killCheck.reason,
+        contentMarkdown: `**Governance Kill-Switch** stopped pane \`${session.paneId}\`: ${killCheck.reason}.`,
+      });
+      this.store.appendAudit({
+        actorUserId: 'system',
+        actorEmail: 'herdr-monitor@kepler.local',
+        actorRole: 'system',
+        action: 'herdr:kill_switch',
+        resourceType: 'herdr_session',
+        resourceId: session.id,
+        outcome: 'success',
+        details: `Auto-stopped pane ${session.paneId}: ${killCheck.reason}`,
+      });
+      realtimeBus.publish('herdr:updated', session.id, {
+        sessionId: session.id,
+        paneId: session.paneId,
+        state: 'stopped',
+        reason: killCheck.reason,
+      });
+      return;
+    }
+
+    if (changed) {
+      this.store.save();
+    }
+  }
+
+  private advanceLinkedPlanStepAndAutoLearn(session: HerdrSession, ts: string): void {
+    const state = this.store.getState();
+    const evidence = extractStructuredEvidenceFromTerminal(session.terminalBuffer);
+
+    // Auto-learning loop: record structured Brain lesson on errors or verified test completions
+    if (evidence.errorsDetected.length > 0 || evidence.testsMentioned) {
+      const hasErrors = evidence.errorsDetected.length > 0;
+      state.memoryEntries.unshift({
+        id: `mem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        scope: session.projectId ? 'project' : 'organization',
+        projectId: session.projectId,
+        verticalId: session.verticalId,
+        type: 'lesson_learned',
+        title: `${hasErrors ? 'Failure Lesson' : 'Verified Run'}: ${session.title}`.slice(0, 120),
+        content: hasErrors
+          ? `Herdr agent ${session.cliName} encountered ${evidence.errorsDetected.length} error(s): ${evidence.errorsDetected.slice(0, 2).join(' | ')}. Files touched: ${evidence.detectedFiles.slice(0, 5).join(', ') || 'none'}.`
+          : `Herdr agent ${session.cliName} completed with tests mentioned. Files touched: ${evidence.detectedFiles.slice(0, 6).join(', ') || 'none'}. ${evidence.summary}`,
+        confidence: hasErrors ? 0.88 : 0.9,
+        source: `herdr:${session.id}`,
+        author: 'herdr-monitor@kepler.local',
+        version: 1,
+        status: 'active',
+        evidenceRefs: evidence.detectedFiles.slice(0, 8),
+        createdAt: ts,
+        updatedAt: ts,
+      });
+    }
+
+    // Advance linked Brain OrchestrationPlan DAG step and mark downstream dependent steps ready
+    if (!session.planId || !session.stepId) return;
+    const plan = state.orchestrationPlans.find((p) => p.id === session.planId);
+    if (!plan) return;
+    const step = plan.steps.find((s) => s.id === session.stepId);
+    if (!step || step.status === 'completed') return;
+
+    step.status = evidence.errorsDetected.length > 0 ? 'failed' : 'completed';
+    step.completedAt = ts;
+    step.outputSummary = `Herdr ${session.cliName} (${session.paneId}) finished: ${evidence.summary}`;
+
+    if (step.status === 'completed') {
+      const completedIds = new Set(plan.steps.filter((s) => s.status === 'completed').map((s) => s.id));
+      for (const candidate of plan.steps) {
+        if (candidate.status === 'pending' && candidate.dependsOnStepIds.every((depId) => completedIds.has(depId))) {
+          candidate.status = 'ready';
+        }
+      }
+      if (plan.steps.every((s) => s.status === 'completed')) {
+        plan.stage = 'review';
+      }
+    }
+    plan.updatedAt = ts;
+    realtimeBus.publish('brain:updated', plan.sessionId, {
+      planId: plan.id,
+      completedStepId: step.id,
+      stepStatus: step.status,
+    });
+  }
+}

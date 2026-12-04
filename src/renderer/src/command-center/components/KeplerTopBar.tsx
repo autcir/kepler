@@ -1,10 +1,12 @@
 import type { ReactElement } from 'react';
 import {
   ArrowLeft,
+  Code2,
   Globe2,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Server,
   Terminal,
 } from 'lucide-react';
 
@@ -13,6 +15,7 @@ export interface KeplerTopBarProps {
   rightOpen: boolean;
   terminalOpen: boolean;
   browserOpen: boolean;
+  diagnosticsOpen?: boolean;
   activeView: string;
   centerMode: string;
   title?: string;
@@ -23,6 +26,7 @@ export interface KeplerTopBarProps {
   onToggleRight: () => void;
   onToggleTerminal: () => void;
   onToggleBrowser: () => void;
+  onToggleDiagnostics?: () => void;
   onOpenPalette: () => void;
   onSetCenterMode: (mode: 'agent_thread' | 'editor' | 'workflows' | 'marketplace') => void;
   onNavigateView: (view: string) => void;
@@ -34,6 +38,7 @@ export function KeplerTopBar({
   rightOpen,
   terminalOpen,
   browserOpen,
+  diagnosticsOpen = false,
   centerMode,
   title,
   subtitle,
@@ -42,6 +47,7 @@ export function KeplerTopBar({
   onToggleRight,
   onToggleTerminal,
   onToggleBrowser,
+  onToggleDiagnostics,
   onSetCenterMode,
 }: KeplerTopBarProps): ReactElement {
   const isSecondaryView = centerMode !== 'agent_thread';
@@ -80,6 +86,30 @@ export function KeplerTopBar({
       </div>
 
       <div className="kp-topbar-right">
+        <button
+          type="button"
+          className={`ag-icon-btn ${centerMode === 'editor' ? 'active' : ''}`}
+          onClick={() => onSetCenterMode(centerMode === 'editor' ? 'agent_thread' : 'editor')}
+          aria-label="Toggle workspace code editor"
+          aria-pressed={centerMode === 'editor'}
+          title="Workspace Code Editor & IDE Plugins"
+        >
+          <Code2 size={15} />
+        </button>
+
+        {onToggleDiagnostics && (
+          <button
+            type="button"
+            className={`ag-icon-btn ${diagnosticsOpen ? 'active' : ''}`}
+            onClick={onToggleDiagnostics}
+            aria-label="Toggle Herdr diagnostics and SSH runners"
+            aria-pressed={diagnosticsOpen}
+            title="Herdr Runtime Diagnostics, SSH Runners & Reconciler"
+          >
+            <Server size={15} />
+          </button>
+        )}
+
         <button
           type="button"
           className={`ag-icon-btn ${terminalOpen ? 'active' : ''}`}

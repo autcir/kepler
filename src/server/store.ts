@@ -23,7 +23,9 @@ import type {
   ExecutionWorkspace,
   GovernanceDecision,
   GovernancePolicy,
+  HerdrMachine,
   HerdrSession,
+  HerdrTerminalLine,
   Incident,
   IntegrationId,
   IntegrationPublic,
@@ -44,10 +46,16 @@ import type {
   SchedulerConfig,
   Task,
   Team,
+  TeamInvite,
   TeamNotification,
   TelemetrySpan,
   UserPublic,
 } from '../shared/commandCenter';
+import type {
+  InstalledMcpServer,
+  InstalledPlugin,
+  RepoStudyReportRecord,
+} from '../shared/storeCatalog';
 import { createDefaultVerticals } from './brain/verticals';
 import { DEFAULT_SCHEDULER_CONFIG } from './execution/scheduler';
 import { createDefaultModelRoleRoutes } from './governor/benchmarkHarness';
@@ -56,6 +64,10 @@ import { computeAuditHash, hashPassword, redactSecrets, sealSecret, unsealSecret
 
 export interface StoredUser extends UserPublic {
   passwordHash: string;
+}
+
+export interface StoredTeamInvite extends TeamInvite {
+  tokenHash: string;
 }
 
 export interface StoredIntegration {
@@ -119,12 +131,18 @@ export interface PersistedState {
   closedLoopWorkflows: ClosedLoopWorkflow[];
   daemonState: DaemonRuntimeState;
   herdrSessions: HerdrSession[];
+  herdrMachines: HerdrMachine[];
   verticalCliBindings: Record<string, string>;
   sealedModelSecrets: Record<string, string>;
+  sealedMcpSecrets: Record<string, string>;
   otlpConfig: {
     endpointUrl?: string;
     sealedAuthHeader?: string;
   };
+  installedMcpServers: InstalledMcpServer[];
+  installedPlugins: InstalledPlugin[];
+  repoStudyReports: RepoStudyReportRecord[];
+  teamInvites: StoredTeamInvite[];
 }
 
 function nowIso(): string {
@@ -309,6 +327,7 @@ function createEmptyState(): PersistedState {
       processedIdempotencyKeys: [],
     },
     herdrSessions: [],
+    herdrMachines: [],
     verticalCliBindings: {
       'v01-architecture': 'gemini-cli',
       'v02-backend': 'claude-code',
@@ -324,7 +343,72 @@ function createEmptyState(): PersistedState {
       'v12-release': 'github-copilot-cli',
     },
     sealedModelSecrets: {},
+    sealedMcpSecrets: {},
     otlpConfig: {},
+    installedMcpServers: [
+      {
+        id: 'mcp-filesystem-workspace',
+        slug: 'filesystem-workspace',
+        name: 'Workspace Filesystem MCP',
+        description: 'Sandboxed file tree traversal, multi-file AST grep, and atomic patch application inside attached repositories.',
+        transport: 'stdio',
+        command: 'npx -y @modelcontextprotocol/server-filesystem .',
+        category: 'code',
+        tools: ['read_file', 'write_file', 'search_files', 'directory_tree'],
+        enabled: true,
+        status: 'connected',
+        source: 'curated',
+        installedAt: ts,
+        updatedAt: ts,
+      },
+      {
+        id: 'mcp-memory-knowledge-graph',
+        slug: 'memory-knowledge-graph',
+        name: 'Persistent Memory Graph',
+        description: 'Entity-relation memory store for cross-session architectural invariants, team conventions, and lessons.',
+        transport: 'stdio',
+        command: 'npx -y @modelcontextprotocol/server-memory',
+        category: 'memory',
+        tools: ['create_entities', 'create_relations', 'search_nodes', 'open_nodes'],
+        enabled: true,
+        status: 'connected',
+        source: 'curated',
+        installedAt: ts,
+        updatedAt: ts,
+      },
+    ],
+    installedPlugins: [
+      {
+        id: 'plg-typescript-strict-lsp',
+        slug: 'typescript-strict-lsp',
+        name: 'TypeScript Strict LSP',
+        publisher: 'kepler.dev',
+        version: '2.4.0',
+        description: 'Real-time type diagnostics, jump-to-definition, unused symbol hints, and strict-null verification for agents.',
+        category: 'language',
+        capabilities: ['typecheck', 'symbol_hover', 'refactor_imports'],
+        enabled: true,
+        source: 'curated',
+        installedAt: ts,
+        updatedAt: ts,
+      },
+      {
+        id: 'plg-security-sast-scanner',
+        slug: 'security-sast-scanner',
+        name: 'OWASP & Secret SAST Guard',
+        publisher: 'kepler.security',
+        version: '2.1.0',
+        description: 'Detects hardcoded secrets, SSRF sinks, path traversal, and unsafe HTML injection in generated diffs.',
+        category: 'security',
+        capabilities: ['secret_scan', 'ssrf_check', 'xss_audit'],
+        enabled: true,
+        source: 'curated',
+        installedAt: ts,
+        updatedAt: ts,
+      },
+    ],
+    repoStudyReports: [],
+    teamInvites: [],
   };
 }
 
@@ -456,6 +540,9 @@ export class CommandCenterStore {
               }
             : base.daemonState,
           herdrSessions: Array.isArray(parsed.herdrSessions) ? parsed.herdrSessions : [],
+          herdrMachines: Array.isArray(parsed.herdrMachines)
+            ? parsed.herdrMachines
+            : this.sqlite.listHerdrMachinesWal<HerdrMachine>(),
           verticalCliBindings:
             parsed.verticalCliBindings && typeof parsed.verticalCliBindings === 'object'
               ? { ...base.verticalCliBindings, ...parsed.verticalCliBindings }
@@ -464,8 +551,24 @@ export class CommandCenterStore {
             parsed.sealedModelSecrets && typeof parsed.sealedModelSecrets === 'object'
               ? parsed.sealedModelSecrets
               : {},
+          sealedMcpSecrets:
+            parsed.sealedMcpSecrets && typeof parsed.sealedMcpSecrets === 'object'
+              ? parsed.sealedMcpSecrets
+              : {},
           otlpConfig:
             parsed.otlpConfig && typeof parsed.otlpConfig === 'object' ? parsed.otlpConfig : {},
+          installedMcpServers: Array.isArray(parsed.installedMcpServers)
+            ? parsed.installedMcpServers
+            : base.installedMcpServers,
+          installedPlugins: Array.isArray(parsed.installedPlugins)
+            ? parsed.installedPlugins
+            : base.installedPlugins,
+          repoStudyReports: (() => {
+            const fromWal = this.sqlite.listRepoStudyReportsWal<RepoStudyReportRecord>(30);
+            if (fromWal.length > 0) return fromWal;
+            return Array.isArray(parsed.repoStudyReports) ? parsed.repoStudyReports : [];
+          })(),
+          teamInvites: Array.isArray(parsed.teamInvites) ? parsed.teamInvites : [],
         };
       }
     } catch (error) {
@@ -491,9 +594,24 @@ export class CommandCenterStore {
       if (this.readSnapshot() !== this.diskSnapshot) {
         throw new WorkspaceWriteConflict('The workspace changed on disk. Reopen Kepler before saving again.');
       }
-      const snapshot = JSON.stringify(next, null, 2);
-      writeFileSync(tmp, snapshot, { mode: 0o600, flag: 'wx' });
-      renameSync(tmp, this.filePath);
+      // Keep JSON state snapshots lean when SQLite WAL is active by trimming oversized terminal buffers
+      const leanNext: PersistedState = this.sqlite.active
+        ? {
+            ...next,
+            herdrSessions: next.herdrSessions.map((s) =>
+              Array.isArray(s.terminalBuffer) && s.terminalBuffer.length > 60
+                ? { ...s, terminalBuffer: s.terminalBuffer.slice(-60) }
+                : s,
+            ),
+            repoStudyReports: next.repoStudyReports.slice(0, 10),
+          }
+        : next;
+      const snapshot = JSON.stringify(leanNext, null, 2);
+      const sqliteOnly = process.env.KEPLER_SQLITE_ONLY === 'true' && this.sqlite.active;
+      if (!sqliteOnly) {
+        writeFileSync(tmp, snapshot, { mode: 0o600, flag: 'wx' });
+        renameSync(tmp, this.filePath);
+      }
       this.diskSnapshot = snapshot;
       this.sqlite.writeStateSnapshot(snapshot);
     } finally {
@@ -506,6 +624,37 @@ export class CommandCenterStore {
   save(): void {
     this.persist(this.state);
     realtimeBus.publish('workspace:updated', 'state');
+  }
+
+  exportBackupSnapshot(): {
+    timestamp: string;
+    exportedAt: string;
+    schemaVersion: number;
+    redactedSecrets: true;
+    engine: 'sqlite-wal' | 'json-fallback';
+    bytes: number;
+    snapshot: Record<string, unknown>;
+  } {
+    const exportedAt = nowIso();
+    const redacted: Record<string, unknown> = {
+      ...this.state,
+      // Never include raw password hashes or sealed secrets in downloadable operator backups
+      users: this.state.users.map((u) => this.toPublicUser(u)),
+      sealedModelSecrets: {},
+      sealedMcpSecrets: {},
+      otlpConfig: { endpointUrl: this.state.otlpConfig.endpointUrl },
+      teamInvites: this.state.teamInvites.map(({ tokenHash: _th, ...pub }) => pub),
+    };
+    const serialized = JSON.stringify(redacted, null, 2);
+    return {
+      timestamp: exportedAt,
+      exportedAt,
+      schemaVersion: this.state.schemaVersion,
+      redactedSecrets: true,
+      engine: this.sqlite.active ? 'sqlite-wal' : 'json-fallback',
+      bytes: Buffer.byteLength(serialized, 'utf8'),
+      snapshot: redacted,
+    };
   }
 
   getStorageStats(): { engine: 'sqlite-wal' | 'json-fallback'; dbPath: string; auditRows: number; streamTurns: number } {
@@ -591,6 +740,94 @@ export class CommandCenterStore {
       delete this.state.sealedModelSecrets[routeId];
     }
     this.save();
+  }
+
+  // Encrypted Secret Vault for IDE Store MCP Servers
+  getMcpServerSecret(serverId: string): string | null {
+    const sealed = this.state.sealedMcpSecrets[serverId];
+    if (!sealed) return null;
+    return unsealSecret(sealed, `mcp_server:${serverId}`);
+  }
+
+  hasMcpServerSecret(serverId: string): boolean {
+    const sealed = this.state.sealedMcpSecrets[serverId];
+    return Boolean(sealed && unsealSecret(sealed, `mcp_server:${serverId}`));
+  }
+
+  setMcpServerSecret(serverId: string, secret: string | null): void {
+    if (secret && secret.trim()) {
+      this.state.sealedMcpSecrets[serverId] = sealSecret(secret.trim(), `mcp_server:${serverId}`);
+    } else {
+      delete this.state.sealedMcpSecrets[serverId];
+    }
+    const srv = this.state.installedMcpServers.find((s) => s.id === serverId);
+    if (srv) {
+      srv.hasSecret = this.hasMcpServerSecret(serverId);
+      srv.updatedAt = nowIso();
+    }
+    this.save();
+  }
+
+  appendHerdrTerminalLines(session: HerdrSession, lines: HerdrTerminalLine[]): void {
+    if (lines.length === 0) return;
+    const redacted = lines.map((line) => ({
+      ...line,
+      text: redactSecrets(line.text),
+    }));
+    session.terminalBuffer.push(...redacted);
+    if (session.terminalBuffer.length > 200) {
+      session.terminalBuffer = session.terminalBuffer.slice(-200);
+    }
+    this.sqlite.appendHerdrTerminalLines(session.id, redacted);
+  }
+
+  getHerdrTerminalLines(session: HerdrSession, limit = 400): HerdrTerminalLine[] {
+    if (this.sqlite.active) {
+      const walLines = this.sqlite.listHerdrTerminalLines(session.id, limit);
+      if (walLines.length > 0) return walLines;
+    }
+    return session.terminalBuffer.slice(-limit);
+  }
+
+  upsertRepoStudyReport(report: RepoStudyReportRecord): void {
+    const existingIdx = this.state.repoStudyReports.findIndex((r) => r.id === report.id);
+    if (existingIdx >= 0) {
+      this.state.repoStudyReports[existingIdx] = report;
+    } else {
+      this.state.repoStudyReports.unshift(report);
+      if (this.state.repoStudyReports.length > 30) {
+        this.state.repoStudyReports = this.state.repoStudyReports.slice(0, 30);
+      }
+    }
+    this.sqlite.saveRepoStudyReportWal(report.id, report, report.createdAt);
+  }
+
+  deleteRepoStudyReport(reportId: string): boolean {
+    const idx = this.state.repoStudyReports.findIndex((r) => r.id === reportId);
+    if (idx === -1) return false;
+    this.state.repoStudyReports.splice(idx, 1);
+    this.sqlite.deleteRepoStudyReportWal(reportId);
+    this.save();
+    return true;
+  }
+
+  upsertHerdrMachine(machine: HerdrMachine): void {
+    const idx = this.state.herdrMachines.findIndex((m) => m.id === machine.id);
+    if (idx >= 0) {
+      this.state.herdrMachines[idx] = machine;
+    } else {
+      this.state.herdrMachines.unshift(machine);
+    }
+    this.sqlite.saveHerdrMachineWal(machine.id, machine, machine.updatedAt);
+  }
+
+  deleteHerdrMachine(machineId: string): boolean {
+    const idx = this.state.herdrMachines.findIndex((m) => m.id === machineId);
+    if (idx === -1) return false;
+    this.state.herdrMachines.splice(idx, 1);
+    this.sqlite.deleteHerdrMachineWal(machineId);
+    this.save();
+    return true;
   }
 
   getOtlpEndpoint(): string | null {

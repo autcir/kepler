@@ -7,15 +7,18 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Cpu,
   FileCode2,
   FileDiff,
   GitBranch,
   History,
   Layers,
+  Lightbulb,
   Loader2,
   MessageSquarePlus,
   Paperclip,
   Play,
+  RefreshCw,
   RotateCcw,
   Send,
   Sparkles,
@@ -23,6 +26,8 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import type { Agent, EngineeringVertical, ModelRoute } from '../../../../shared/commandCenter';
+import { BUILTIN_DYNAMIC_MODELS } from '../../../../shared/storeCatalog';
 import {
   api,
   type ClientBrainArtifact,
@@ -43,6 +48,13 @@ export interface AntigravityThreadViewProps {
   liveArtifacts: ClientBrainArtifact[];
   streamError: string | null;
   projectId?: string;
+  agents?: Agent[];
+  verticals?: EngineeringVertical[];
+  modelRoutes?: ModelRoute[];
+  onRepromptTurn?: (
+    promptText: string,
+    opts: { modelId?: string; routeId?: string; agentId?: string; verticalId?: string },
+  ) => void;
   onDispatchStepToHerdr?: (stepTitle: string, verticalCode?: string, cliId?: string) => void;
   onSteerWithComment?: (steerPrompt: string) => void;
   onRewindCheckpoint?: (checkpointId: string, truncateThread: boolean) => Promise<void>;
@@ -619,6 +631,244 @@ function ArtifactCard({
   );
 }
 
+function AssistantTurnActions({
+  turn,
+  previousUserPrompt,
+  projectId,
+  agents = [],
+  verticals = [],
+  modelRoutes = [],
+  onRepromptTurn,
+  onToast,
+}: {
+  turn: ClientRichBrainTurn;
+  previousUserPrompt: string;
+  projectId?: string;
+  agents?: Agent[];
+  verticals?: EngineeringVertical[];
+  modelRoutes?: ModelRoute[];
+  onRepromptTurn?: (
+    promptText: string,
+    opts: { modelId?: string; routeId?: string; agentId?: string; verticalId?: string },
+  ) => void;
+  onToast: (msg: string) => void;
+}): ReactElement {
+  const [repromptOpen, setRepromptOpen] = useState(false);
+  const [lessonOpen, setLessonOpen] = useState(false);
+  const [lessonType, setLessonType] = useState<'best_practice' | 'lesson_learned'>('best_practice');
+  const [lessonTitle, setLessonTitle] = useState('');
+  const [lessonBody, setLessonBody] = useState('');
+  const [savingLesson, setSavingLesson] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const openLessonDrawer = () => {
+    const firstSentence = turn.content
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/[#*_`]/g, '')
+      .trim()
+      .split(/\n+/)[0]
+      ?.slice(0, 96) || 'Captured engineering takeaway';
+    setLessonTitle(firstSentence);
+    setLessonBody(turn.content.replace(/```[\s\S]*?```/g, '').trim().slice(0, 800));
+    setLessonOpen((v) => !v);
+    setRepromptOpen(false);
+  };
+
+  const handleSaveLesson = async () => {
+    if (lessonTitle.trim().length < 3 || lessonBody.trim().length < 5) return;
+    setSavingLesson(true);
+    try {
+      await api.createMemoryEntry({
+        title: lessonTitle.trim(),
+        content: lessonBody.trim(),
+        type: lessonType,
+        scope: projectId ? 'project' : 'organization',
+        projectId,
+        source: `agent_turn:${turn.model || 'brain'}`,
+      });
+      setLessonOpen(false);
+      onToast(`Saved ${lessonType === 'lesson_learned' ? 'Lesson Learned' : 'Best Practice'} to Central Brain`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save to Central Brain');
+    } finally {
+      setSavingLesson(false);
+    }
+  };
+
+  return (
+    <div className="kp-ag-turn-actions">
+      <div className="kp-ag-turn-action-row">
+        {onRepromptTurn && previousUserPrompt && (
+          <button
+            type="button"
+            className={`kp-ag-subtle-btn ${repromptOpen ? 'active' : ''}`}
+            onClick={() => {
+              setRepromptOpen((v) => !v);
+              setLessonOpen(false);
+            }}
+          >
+            <RefreshCw size={11} />
+            <span>Reprompt with…</span>
+          </button>
+        )}
+        <button
+          type="button"
+          className={`kp-ag-subtle-btn ${lessonOpen ? 'active' : ''}`}
+          onClick={openLessonDrawer}
+        >
+          <Lightbulb size={11} />
+          <span>Save Lesson / Best Practice</span>
+        </button>
+        <button
+          type="button"
+          className="kp-ag-subtle-btn"
+          onClick={() => {
+            void navigator.clipboard?.writeText(turn.content);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1400);
+          }}
+        >
+          {copied ? <Check size={11} /> : <Copy size={11} />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+
+      {repromptOpen && onRepromptTurn && previousUserPrompt && (
+        <div className="kp-ag-reprompt-panel" role="region" aria-label="Reprompt with another model or specialist">
+          <div className="kp-ag-reprompt-group">
+            <span className="kp-ag-reprompt-label">Models</span>
+            <div className="kp-ag-reprompt-list">
+              {BUILTIN_DYNAMIC_MODELS.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className="kp-ag-cli-chip"
+                  onClick={() => {
+                    setRepromptOpen(false);
+                    onRepromptTurn(previousUserPrompt, { modelId: m.id });
+                  }}
+                >
+                  <Cpu size={11} style={{ color: 'var(--cc-accent)' }} />
+                  <span>{m.label}</span>
+                </button>
+              ))}
+              {modelRoutes
+                .filter((r) => r.enabled)
+                .slice(0, 4)
+                .map((route) => (
+                  <button
+                    key={route.id}
+                    type="button"
+                    className="kp-ag-cli-chip"
+                    onClick={() => {
+                      setRepromptOpen(false);
+                      onRepromptTurn(previousUserPrompt, { modelId: route.modelId, routeId: route.id });
+                    }}
+                  >
+                    <Cpu size={11} />
+                    <span>{route.name}</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+
+          {agents.length > 0 && (
+            <div className="kp-ag-reprompt-group">
+              <span className="kp-ag-reprompt-label">Custom Agents</span>
+              <div className="kp-ag-reprompt-list">
+                {agents.slice(0, 5).map((ag) => (
+                  <button
+                    key={ag.id}
+                    type="button"
+                    className="kp-ag-cli-chip"
+                    onClick={() => {
+                      setRepromptOpen(false);
+                      onRepromptTurn(previousUserPrompt, {
+                        agentId: ag.id,
+                        verticalId: ag.assignedVerticalIds[0],
+                        modelId: ag.model && ag.model !== 'unspecified' ? ag.model : undefined,
+                      });
+                    }}
+                  >
+                    <Bot size={11} style={{ color: 'var(--cc-accent)' }} />
+                    <span>{ag.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {verticals.length > 0 && (
+            <div className="kp-ag-reprompt-group">
+              <span className="kp-ag-reprompt-label">Verticals</span>
+              <div className="kp-ag-reprompt-list">
+                {verticals.slice(0, 6).map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    className="kp-ag-cli-chip"
+                    onClick={() => {
+                      setRepromptOpen(false);
+                      onRepromptTurn(previousUserPrompt, { verticalId: v.id });
+                    }}
+                  >
+                    <Layers size={11} />
+                    <span>{v.code} · {v.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {lessonOpen && (
+        <div className="kp-ag-reprompt-panel" role="region" aria-label="Save lesson or best practice to Brain">
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <input
+              className="cc-input"
+              style={{ flex: 1, minWidth: 200, height: 28, fontSize: 12 }}
+              value={lessonTitle}
+              onChange={(e) => setLessonTitle(e.target.value)}
+              placeholder="Best practice or lesson title"
+            />
+            <select
+              aria-label="Brain memory category"
+              className="ag-inline-select"
+              value={lessonType}
+              onChange={(e) => setLessonType(e.target.value as 'best_practice' | 'lesson_learned')}
+            >
+              <option value="best_practice">Best Practice</option>
+              <option value="lesson_learned">Lesson Learned</option>
+            </select>
+          </div>
+          <textarea
+            className="cc-textarea"
+            rows={2}
+            style={{ fontSize: 12 }}
+            value={lessonBody}
+            onChange={(e) => setLessonBody(e.target.value)}
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+            <button type="button" className="cc-btn cc-btn-sm" onClick={() => setLessonOpen(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="cc-btn cc-btn-primary cc-btn-sm"
+              disabled={savingLesson || lessonTitle.trim().length < 3}
+              onClick={() => void handleSaveLesson()}
+            >
+              <Brain size={11} />
+              {savingLesson ? 'Saving…' : 'Save to Central Brain'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AntigravityThreadView({
   turns,
   checkpoints = [],
@@ -630,6 +880,10 @@ export function AntigravityThreadView({
   liveArtifacts,
   streamError,
   projectId,
+  agents = [],
+  verticals = [],
+  modelRoutes = [],
+  onRepromptTurn,
   onDispatchStepToHerdr,
   onSteerWithComment,
   onRewindCheckpoint,
@@ -745,6 +999,25 @@ export function AntigravityThreadView({
                     onToast={onToast}
                   />
                 ))}
+
+                {/* Mammouth.ai-style Reprompt with another Model/Agent + Save as Lesson Learned */}
+                {!streaming && (
+                  <AssistantTurnActions
+                    turn={turn}
+                    previousUserPrompt={
+                      turns
+                        .slice(0, turns.findIndex((t) => t.id === turn.id))
+                        .reverse()
+                        .find((t) => t.role === 'user')?.content || ''
+                    }
+                    projectId={projectId}
+                    agents={agents}
+                    verticals={verticals}
+                    modelRoutes={modelRoutes}
+                    onRepromptTurn={onRepromptTurn}
+                    onToast={onToast}
+                  />
+                )}
               </div>
             )}
           </article>

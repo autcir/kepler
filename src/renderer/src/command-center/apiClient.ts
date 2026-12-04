@@ -1,6 +1,13 @@
 import type { N8nDraft, WorkflowSummary, WorkflowGraph, WorkflowNodeSpec, WorkflowRun } from "../../../shared/workflows";
 import type { DockerContainer, GitHubWorkspace, McpRegistryEntry, OpenVsxExtension, WorkspaceUpdateInfo } from '../../../shared/workspaceTools';
 import type {
+  CuratedMcpCatalogItem,
+  CuratedPluginCatalogItem,
+  InstalledMcpServer,
+  InstalledPlugin,
+  RepoStudyReportRecord,
+} from '../../../shared/storeCatalog';
+import type {
   Agent,
   AgentRun,
   AgentSkill,
@@ -29,6 +36,10 @@ import type {
   GovernanceDecision,
   GovernancePolicy,
   HerdrCliProfile,
+  HerdrControlKey,
+  HerdrDiffSummary,
+  HerdrMachine,
+  HerdrReconcileResult,
   HerdrRoutingRecommendation,
   HerdrRuntimeStatus,
   HerdrSession,
@@ -47,6 +58,7 @@ import type {
   ModelRole,
   ModelRoute,
   ModelRouteResolution,
+  OidcProviderPublic,
   OrchestrationMode,
   OrchestrationPlan,
   Organization,
@@ -65,6 +77,7 @@ import type {
   Task,
   TaskPriority,
   Team,
+  TeamInvite,
   TeamNotification,
   TelemetrySpan,
   UserPublic,
@@ -91,6 +104,7 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
+  headers.set('X-Kepler-Client', '1');
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -109,7 +123,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       body: init.body ?? undefined,
     }));
   } else {
-    const response = await fetch(`/api/v1${path}`, { ...init, headers });
+    const response = await fetch(`/api/v1${path}`, { ...init, headers, credentials: 'same-origin' });
     status = response.status;
     text = await response.text();
   }
@@ -188,9 +202,6 @@ export const api = {
   runWorkflow: (id: string, body: { revision: number; mode: 'test' | 'published'; input: string; runId: string; missionSessionId?: string }) =>
     request<{ run: WorkflowRun }>(`/workflows/${id}/runs`, { method: 'POST', body: JSON.stringify(body) }),
   openDesktopWorkspace: () => request<{ token: string; user: UserPublic }>('/desktop/session', { method: 'POST' }),
-  closeHerdrWorktree: (id: string) => request<{ session: HerdrSession }>(
-    `/autonomous/herdr/sessions/${encodeURIComponent(id)}/close-worktree`, { method: 'POST' },
-  ),
   searchMcpRegistry: (search: string) => request<{ entries: McpRegistryEntry[] }>(
     `/desktop/tools/mcp-registry?search=${encodeURIComponent(search)}`,
   ),
@@ -214,6 +225,27 @@ export const api = {
     }),
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
   getMe: () => request<{ user: UserPublic; organization: Organization; teams: Team[] }>('/auth/me'),
+  getOidcProviders: () => request<{ providers: OidcProviderPublic[] }>('/auth/oidc/providers'),
+  startOidcLogin: (provider: 'github' | 'google' | 'okta') =>
+    request<{ ok: boolean; provider: string; authorizeUrl: string; state: string }>(`/auth/oidc/start/${provider}`),
+  listTeamInvites: () => request<{ invites: TeamInvite[] }>('/auth/invites'),
+  createTeamInvite: (body: { email: string; role: Role; ttlHours?: number }) =>
+    request<{ invite: TeamInvite; inviteToken: string }>('/auth/invites', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revokeTeamInvite: (id: string) =>
+    request<{ ok: boolean }>(`/auth/invites/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  acceptTeamInvite: (body: { token: string; name: string; password: string }) =>
+    request<{ token: string; expiresAt: number; user: UserPublic }>('/auth/accept-invite', {
+      method: 'POST',
+      body: JSON.stringify({ inviteToken: body.token, name: body.name, password: body.password }),
+    }),
+  exportGovernanceBackup: () =>
+    request<{ exportedAt: string; schemaVersion: number; redactedSecrets: true; snapshot: Record<string, unknown> }>(
+      '/governance/backup',
+      { method: 'POST' },
+    ),
 
   getOverview: () => request<OverviewSummary>('/overview'),
 
@@ -778,6 +810,7 @@ export const api = {
       runtime: HerdrRuntimeStatus;
       catalog: HerdrCliProfile[];
       sessions: HerdrSession[];
+      machines: HerdrMachine[];
       registeredAgents: Agent[];
       verticalCliBindings: Record<string, string>;
       architecture: {
@@ -786,6 +819,24 @@ export const api = {
         executionFabric: Array<{ id: string; name: string; role: string; replaceable: boolean }>;
       };
     }>('/autonomous/herdr/status'),
+  reconcileHerdrSessions: (body?: { machineId?: string; projectId?: string }) =>
+    request<{ result: HerdrReconcileResult; sessions: HerdrSession[] }>('/autonomous/herdr/reconcile', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  getHerdrMachines: () => request<{ machines: HerdrMachine[] }>('/autonomous/herdr/machines'),
+  addHerdrMachine: (body: { label: string; sshHost: string; sshUser?: string; port?: number; registerWithCli?: boolean }) =>
+    request<{ machine: HerdrMachine; cliRegistration?: { ok: boolean; detail: string } }>('/autonomous/herdr/machines', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  probeHerdrMachine: (id: string) =>
+    request<{ machine: HerdrMachine; ok: boolean; detail: string; activePanes: number }>(
+      `/autonomous/herdr/machines/${encodeURIComponent(id)}/probe`,
+      { method: 'POST' },
+    ),
+  deleteHerdrMachine: (id: string) =>
+    request<{ ok: boolean }>(`/autonomous/herdr/machines/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   bindVerticalToHerdrCli: (verticalId: string, cliId: string) =>
     request<{ verticalId: string; cliId: string; verticalCliBindings: Record<string, string> }>(
       '/autonomous/herdr/vertical-binding',
@@ -802,7 +853,10 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ planId, spawnSessions, repositoryId }) },
     ),
   spawnHerdrSession: (body: {
-    cliId: string;
+    cliId?: string;
+    agentId?: string;
+    machineId?: string;
+    streamSessionId?: string;
     projectId?: string;
     repositoryId?: string;
     verticalId?: string;
@@ -810,6 +864,12 @@ export const api = {
     stepId?: string;
     title?: string;
     initialPrompt?: string;
+    remoteCwd?: string;
+    activeSkillSlugs?: string[];
+    activeMcpIds?: string[];
+    activePluginIds?: string[];
+    budgetLimitUsd?: number;
+    idleTimeoutMinutes?: number;
     mcp?: { endpoint: string; tools: string[]; bearerTokenEnv?: string };
   }) =>
     request<{ session: HerdrSession }>('/autonomous/herdr/sessions', {
@@ -820,6 +880,16 @@ export const api = {
     request<{ session: HerdrSession; dispatch: { ok: boolean; notInstalled?: boolean; detail: string } }>(
       `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/send`,
       { method: 'POST', body: JSON.stringify(typeof input === 'string' ? { prompt: input } : input) },
+    ),
+  sendHerdrKeys: (sessionId: string, key: HerdrControlKey) =>
+    request<{ session: HerdrSession; ok: boolean; detail: string }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/keys`,
+      { method: 'POST', body: JSON.stringify({ key }) },
+    ),
+  splitHerdrPane: (sessionId: string, direction: 'right' | 'down' = 'right') =>
+    request<{ session: HerdrSession; ok: boolean; splitPaneId?: string; detail: string }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/split`,
+      { method: 'POST', body: JSON.stringify({ direction }) },
     ),
   respondToMissionMcp: (sessionId: string, tool: string, decision: 'allow' | 'deny') =>
     request<{ ok: boolean }>(`/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/mcp-approval`, {
@@ -835,6 +905,30 @@ export const api = {
       `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/collect-evidence`,
       { method: 'POST', body: JSON.stringify({ planId }) },
     ),
+  getHerdrSessionDiff: (sessionId: string) =>
+    request<{ sessionId: string; branchName?: string; diff: HerdrDiffSummary }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/diff`,
+    ),
+  commitHerdrSession: (sessionId: string, message: string) =>
+    request<{ ok: boolean; commitSha?: string; message?: string; session: HerdrSession }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/commit`,
+      { method: 'POST', body: JSON.stringify({ message }) },
+    ),
+  applyHerdrSession: (sessionId: string) =>
+    request<{ ok: boolean; mergedBranch?: string; targetBranch?: string; session: HerdrSession }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/apply`,
+      { method: 'POST' },
+    ),
+  openHerdrSessionPr: (sessionId: string, body?: { title?: string; body?: string }) =>
+    request<{ ok: boolean; prUrl: string; prNumber: number; session: HerdrSession }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/open-pr`,
+      { method: 'POST', body: JSON.stringify(body ?? {}) },
+    ),
+  closeHerdrWorktree: (sessionId: string) =>
+    request<{ ok: boolean; session: HerdrSession }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/close-worktree`,
+      { method: 'POST' },
+    ),
   stopHerdrSession: (sessionId: string) =>
     request<{ session: HerdrSession }>(`/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/stop`, {
       method: 'POST',
@@ -846,8 +940,31 @@ export const api = {
       storage: { engine: 'sqlite-wal' | 'json-fallback'; dbPath: string; auditRows: number; streamTurns: number };
       realtime: { connectedClients: number };
       llm: { geminiConfigured: boolean; configuredModelRoutes: number };
+      vaultKeyMode?: 'persistent' | 'ephemeral';
+      mcpStdioPool?: { activeConnections: number; maxConnections: number; entries: Array<{ serverId: string; command: string; toolCount: number; lastUsedAt: string }> };
       hostWorkspaceEnabled: boolean;
     }>('/storage/stats'),
+  getMcpStdioPoolStats: () =>
+    request<{ activeConnections: number; maxConnections: number; entries: Array<{ serverId: string; command: string; toolCount: number; lastUsedAt: string }> }>(
+      '/store/mcp/pool',
+    ),
+  queryWorkspaceCodeIntel: (body: {
+    filePath?: string;
+    line?: number;
+    column?: number;
+    symbol?: string;
+    content?: string;
+    projectId?: string;
+  }) =>
+    request<{
+      symbol: string;
+      definitions: Array<{ path: string; line: number; column: number; kind: string; signature: string }>;
+      hover: { symbol: string; signature: string; documentation?: string; definedIn: string; line: number } | null;
+      suggestions: string[];
+    }>('/workspace/code-intel', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   listStreamTurns: (sessionId: string) =>
     request<{ turns: ClientRichBrainTurn[]; checkpoints?: ClientBrainCheckpoint[] }>(
@@ -1016,6 +1133,113 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ command, projectId }),
     }),
+
+  // Phase 13 — Unified IDE Store (MCP Servers & Plugins) + Codebase Repo Study -> Central Brain
+  getStoreMcpServers: () =>
+    request<{ servers: InstalledMcpServer[]; curatedCatalog: CuratedMcpCatalogItem[] }>('/store/mcp'),
+  installStoreMcpServer: (body: {
+    curatedSlug?: string;
+    name?: string;
+    slug?: string;
+    description?: string;
+    transport?: 'http' | 'stdio';
+    endpointUrl?: string;
+    command?: string;
+    category?: InstalledMcpServer['category'];
+    tools?: string[];
+    source?: 'curated' | 'registry' | 'custom';
+  }) =>
+    request<{ server: InstalledMcpServer; alreadyInstalled?: boolean }>('/store/mcp', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateStoreMcpServer: (
+    id: string,
+    body: { enabled?: boolean; endpointUrl?: string; command?: string; tools?: string[] },
+  ) =>
+    request<{ server: InstalledMcpServer }>(`/store/mcp/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  probeStoreMcpServer: (id: string) =>
+    request<{ ok: boolean; server: InstalledMcpServer; latencyMs?: number }>(
+      `/store/mcp/${encodeURIComponent(id)}/probe`,
+      { method: 'POST' },
+    ),
+  setStoreMcpSecret: (id: string, secret: string, secretEnvVar?: string) =>
+    request<{ ok: boolean; server: InstalledMcpServer }>(`/store/mcp/${encodeURIComponent(id)}/secret`, {
+      method: 'PUT',
+      body: JSON.stringify({ secret, secretEnvVar }),
+    }),
+  clearStoreMcpSecret: (id: string) =>
+    request<{ ok: boolean; server: InstalledMcpServer }>(`/store/mcp/${encodeURIComponent(id)}/secret`, {
+      method: 'DELETE',
+    }),
+  deleteStoreMcpServer: (id: string) =>
+    request<{ ok: boolean }>(`/store/mcp/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  runWorkspacePluginAction: (body: {
+    action: 'typecheck_workspace' | 'run_file_tests' | 'lint_file' | 'git_blame_file' | 'security_scan_file';
+    filePath?: string;
+    projectId?: string;
+    repositoryId?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      action: string;
+      pluginName: string;
+      filePath?: string;
+      findings: Array<{ line: number; severity: 'high' | 'medium' | 'info'; rule: string; message: string }>;
+      output: string;
+      durationMs: number;
+    }>('/workspace/plugin-action', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getStorePlugins: () =>
+    request<{ plugins: InstalledPlugin[]; curatedCatalog: CuratedPluginCatalogItem[] }>('/store/plugins'),
+  installStorePlugin: (body: {
+    curatedSlug?: string;
+    name?: string;
+    slug?: string;
+    publisher?: string;
+    version?: string;
+    description?: string;
+    category?: InstalledPlugin['category'];
+    capabilities?: string[];
+    source?: 'curated' | 'open_vsx' | 'custom';
+  }) =>
+    request<{ plugin: InstalledPlugin; alreadyInstalled?: boolean }>('/store/plugins', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateStorePlugin: (id: string, body: { enabled?: boolean }) =>
+    request<{ plugin: InstalledPlugin }>(`/store/plugins/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteStorePlugin: (id: string) =>
+    request<{ ok: boolean }>(`/store/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getRepoStudyReports: () => request<{ reports: RepoStudyReportRecord[] }>('/brain/repo-study'),
+  runRepoStudy: (body: {
+    projectId?: string;
+    repositoryId?: string;
+    githubUrl?: string;
+    autoIngestToBrain?: boolean;
+    deepAiAnalysis?: boolean;
+  }) =>
+    request<{ report: RepoStudyReportRecord; ingestedMemories: MemoryEntry[] }>('/brain/repo-study', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  ingestRepoStudyInsights: (reportId: string, insightIds?: string[]) =>
+    request<{ report: RepoStudyReportRecord; ingestedMemories: MemoryEntry[] }>(
+      `/brain/repo-study/${encodeURIComponent(reportId)}/ingest`,
+      { method: 'POST', body: JSON.stringify({ insightIds }) },
+    ),
+  deleteRepoStudyReport: (reportId: string) =>
+    request<{ ok: boolean }>(`/brain/repo-study/${encodeURIComponent(reportId)}`, { method: 'DELETE' }),
 };
 
 export interface ClientBrainToolTrace {
@@ -1162,18 +1386,28 @@ export async function streamBrainTurn(
     verticalId?: string;
     agentId?: string;
     cliId?: string;
+    modelId?: string;
+    routeId?: string;
+    activeSkillSlugs?: string[];
+    activeMcpIds?: string[];
+    activePluginIds?: string[];
+    includeBestPractices?: boolean;
     mode?: 'plan' | 'execute';
     attachments?: ClientBrainAttachment[];
   },
   handlers: StreamBrainHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Kepler-Client': '1',
+  };
   if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
 
   const response = await fetch('/api/v1/brain/stream', {
     method: 'POST',
     headers,
+    credentials: 'same-origin',
     body: JSON.stringify(body),
     signal,
   });
@@ -1226,11 +1460,12 @@ export function connectRealtimeStream(
   const connect = async () => {
     if (disposed) return;
     controller = new AbortController();
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { 'X-Kepler-Client': '1' };
     if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
     try {
       const res = await fetch('/api/v1/events/stream', {
         headers,
+        credentials: 'same-origin',
         signal: controller.signal,
       });
       if (!res.ok) throw new Error(`SSE HTTP ${res.status}`);
@@ -1270,13 +1505,14 @@ export function connectWebPtyStream(
   },
 ): () => void {
   const controller = new AbortController();
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { 'X-Kepler-Client': '1' };
   if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
 
   void (async () => {
     try {
       const res = await fetch(`/api/v1/workspace/pty/sessions/${encodeURIComponent(sessionId)}/stream`, {
         headers,
+        credentials: 'same-origin',
         signal: controller.signal,
       });
       if (!res.ok) {
@@ -1308,53 +1544,3 @@ export function connectWebPtyStream(
 
   return () => controller.abort();
 }
-
-export function connectWebPtyStream(
-  sessionId: string,
-  handlers: {
-    onReady?: (info: { id: string; cwdLabel: string; mode: string }) => void;
-    onData?: (chunk: string) => void;
-    onExit?: (exitCode: number) => void;
-    onError?: (err: string) => void;
-  },
-): () => void {
-  const controller = new AbortController();
-  const headers: Record<string, string> = {};
-  if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
-
-  void (async () => {
-    try {
-      const res = await fetch(`/api/v1/workspace/pty/sessions/${encodeURIComponent(sessionId)}/stream`, {
-        headers,
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        handlers.onError?.(`Terminal stream error (HTTP ${res.status})`);
-        return;
-      }
-      await readSseStream(res, (event, data) => {
-        try {
-          const parsed = JSON.parse(data) as Record<string, unknown>;
-          if (event === 'ready') {
-            handlers.onReady?.({
-              id: String(parsed.id ?? sessionId),
-              cwdLabel: String(parsed.cwdLabel ?? ''),
-              mode: String(parsed.mode ?? 'shell'),
-            });
-          } else if (event === 'data' && typeof parsed.chunk === 'string') {
-            handlers.onData?.(parsed.chunk);
-          } else if (event === 'exit') {
-            handlers.onExit?.(Number(parsed.exitCode ?? 0));
-          }
-        } catch {
-          // Ignore malformed frame
-        }
-      });
-    } catch {
-      // Closed or aborted
-    }
-  })();
-
-  return () => controller.abort();
-}
-

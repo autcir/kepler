@@ -1,607 +1,1271 @@
-import { useMemo, useState, type FormEvent, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
-  CheckCircle2,
+  Activity,
+  Check,
   Download,
-  Package,
+  KeyRound,
+  Lock,
+  Palette,
   Plug,
   Plus,
+  Power,
+  Puzzle,
+  RefreshCw,
   Search,
-  ShieldAlert,
   ShieldCheck,
-  Sliders,
   Sparkles,
-  Wrench,
+  Trash2,
 } from 'lucide-react';
 import type { AgentSkill, CapabilityRegistryEntry } from '../../../../shared/commandCenter';
+import {
+  CURATED_MCP_CATALOG,
+  CURATED_PLUGIN_CATALOG,
+  filterCatalogItems,
+  type InstalledMcpServer,
+  type InstalledPlugin,
+  type StoreCategory,
+} from '../../../../shared/storeCatalog';
 import type { McpRegistryEntry, OpenVsxExtension } from '../../../../shared/workspaceTools';
 import { api } from '../apiClient';
-import { CURATED_KEPLER_SKILLS, filterSkillCatalog, type CuratedSkillBlueprint } from '../skillCatalog';
+import { AUTCIR_THEMES, type AutCirThemeId } from '../themes';
+import { ThemeStudioView } from '../views/ThemeStudioView';
 
 export interface SkillsMarketplaceViewProps {
   skills: AgentSkill[];
   capabilities: CapabilityRegistryEntry[];
+  mcpServers: InstalledMcpServer[];
+  plugins: InstalledPlugin[];
+  activeThemeId: AutCirThemeId;
+  initialTab?: StoreCategory;
   canGovern: boolean;
+  onSelectTheme: (themeId: AutCirThemeId) => void;
   onRefreshGovernor: () => Promise<void>;
+  onRefreshStore: () => Promise<void>;
   onToast: (msg: string) => void;
 }
 
-type MarketSection = 'skills' | 'mcp' | 'policies' | 'extensions';
+interface CuratedSkillBlueprint {
+  slug: string;
+  name: string;
+  category: 'Architecture' | 'Security' | 'Testing' | 'DevOps' | 'Code Review' | 'Database';
+  description: string;
+  requiredCapabilities: string[];
+  markdownBody: string;
+}
+
+const CURATED_BLUEPRINTS: CuratedSkillBlueprint[] = [
+  {
+    slug: 'pr-diff-auditor',
+    name: 'PR Diff & Regression Auditor',
+    category: 'Code Review',
+    description: 'Inspects pull request diffs for breaking API contracts, race conditions, and missing unit test coverage.',
+    requiredCapabilities: ['github_mcp', 'git_diff'],
+    markdownBody:
+      '# PR Diff & Regression Auditor\n\n## Operating Rules\n- Compare changed public signatures against callers.\n- Flag missing error paths and boundary checks.\n- Emit concrete verification commands before sign-off.',
+  },
+  {
+    slug: 'owasp-zero-trust-scan',
+    name: 'OWASP & Secret Leak Guard',
+    category: 'Security',
+    description: 'Audits endpoints for SSRF, path traversal, auth bypass, secret leaks, and untrusted input sinks.',
+    requiredCapabilities: ['sast_scanner', 'secret_scan'],
+    markdownBody:
+      '# OWASP & Secret Leak Guard\n\n## Checks\n1. Validate all external URLs with DNS SSRF protection.\n2. Confirm path confinement via path.resolve + path.sep.\n3. Verify RBAC middleware on every mutating route.',
+  },
+  {
+    slug: 'playwright-visual-qa',
+    name: 'Playwright Visual & Console QA',
+    category: 'Testing',
+    description: 'Launches the built web preview, verifies key journeys, inspects console/network errors, and captures screenshots.',
+    requiredCapabilities: ['playwright_mcp', 'browser_qa'],
+    markdownBody:
+      '# Playwright Visual & Console QA\n\n## Protocol\n- Navigate all primary routes and exercise real interactions.\n- Assert zero uncaught console or 500 network errors.\n- Capture desktop and mobile screenshots for visual review.',
+  },
+  {
+    slug: 'postgres-migration-safety',
+    name: 'Zero-Downtime Schema & Migration Guard',
+    category: 'Database',
+    description: 'Reviews SQL migrations for table locks, destructive drops, missing indexes, and expand-contract safety.',
+    requiredCapabilities: ['sql_analyzer'],
+    markdownBody:
+      '# Zero-Downtime Migration Guard\n\n## Invariants\n- Never issue unguarded DROP COLUMN or full table rewrites.\n- Use concurrent index creation and nullable expand phases.',
+  },
+  {
+    slug: 'ci-pipeline-healer',
+    name: 'CI/CD Pipeline Auto-Healer',
+    category: 'DevOps',
+    description: 'Diagnoses failing GitHub Actions logs, reproduces locally, applies minimal fixes, and verifies green tests.',
+    requiredCapabilities: ['github_mcp', 'herdr_cli'],
+    markdownBody:
+      '# CI/CD Pipeline Auto-Healer\n\n## Loop\n1. Fetch failing job trace.\n2. Reproduce with focused vitest / typecheck command.\n3. Patch root cause and attach verification output.',
+  },
+  {
+    slug: 'architecture-adr-scribe',
+    name: 'Architecture Decision Record Scribe',
+    category: 'Architecture',
+    description: 'Synthesizes design decisions, tradeoffs, and invariants into Central Brain Memory and structured ADRs.',
+    requiredCapabilities: ['brain_memory'],
+    markdownBody:
+      '# ADR Scribe\n\n## Output Format\n- Context & Constraints\n- Decision & Alternatives Rejected\n- Verification & Rollback Strategy',
+  },
+];
 
 export function SkillsMarketplaceView({
   skills,
   capabilities,
+  mcpServers,
+  plugins,
+  activeThemeId,
+  initialTab = 'themes',
   canGovern,
+  onSelectTheme,
   onRefreshGovernor,
+  onRefreshStore,
   onToast,
-}: SkillsMarketplaceViewProps): ReactElement {
-  const [section, setSection] = useState<MarketSection>('skills');
+}: SkillsMarketplaceViewProps) {
+  const [tab, setTab] = useState<StoreCategory>(initialTab);
   const [query, setQuery] = useState('');
-  const [busySlug, setBusySlug] = useState<string | null>(null);
-  const [showAuthorForm, setShowAuthorForm] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  // Author custom SKILL.md state
-  const [slug, setSlug] = useState('');
+  // Sync external tab navigation (e.g. Cmd+Shift+T or footer Palette icon -> Themes tab)
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  // Custom skill authoring state
+  const [showSkillForm, setShowSkillForm] = useState(false);
   const [skillName, setSkillName] = useState('');
-  const [skillCategory, setSkillCategory] = useState('Engineering');
+  const [skillSlug, setSkillSlug] = useState('');
   const [skillDesc, setSkillDesc] = useState('');
-  const [skillMarkdown, setSkillMarkdown] = useState(
-    '# Custom Agent Skill\n\n## Instructions\n- Verify inputs and run automated checks before completing.\n',
-  );
+  const [skillBody, setSkillBody] = useState('# Custom Skill\n\nDescribe the operating rules and verification steps.');
 
-  // MCP & OpenVSX search state
-  const [mcpQuery, setMcpQuery] = useState('');
-  const [mcpResults, setMcpResults] = useState<McpRegistryEntry[]>([]);
-  const [mcpSearching, setMcpSearching] = useState(false);
-  const [vsxQuery, setVsxQuery] = useState('');
-  const [vsxResults, setVsxResults] = useState<OpenVsxExtension[]>([]);
-  const [vsxSearching, setVsxSearching] = useState(false);
+  // Custom MCP registration state
+  const [showMcpForm, setShowMcpForm] = useState(false);
+  const [mcpName, setMcpName] = useState('');
+  const [mcpTransport, setMcpTransport] = useState<'http' | 'stdio'>('http');
+  const [mcpEndpoint, setMcpEndpoint] = useState('');
+  const [mcpCommand, setMcpCommand] = useState('');
+  const [mcpDesc, setMcpDesc] = useState('');
+  const [mcpCategory, setMcpCategory] = useState<InstalledMcpServer['category']>('code');
+  const [vaultServerId, setVaultServerId] = useState<string | null>(null);
+  const [vaultToken, setVaultToken] = useState('');
+  const [vaultEnvVar, setVaultEnvVar] = useState('');
 
-  const installedBySlug = useMemo(() => {
-    const map = new Map<string, AgentSkill>();
-    for (const s of skills) map.set(s.slug, s);
-    return map;
-  }, [skills]);
+  // External registry live search state
+  const [mcpRegistryEntries, setMcpRegistryEntries] = useState<McpRegistryEntry[]>([]);
+  const [mcpRegistryLoading, setMcpRegistryLoading] = useState(false);
+  const [mcpRegistryNote, setMcpRegistryNote] = useState('');
 
-  const filteredInstalled = useMemo(() => filterSkillCatalog(skills, query), [skills, query]);
-  const filteredCurated = useMemo(() => filterSkillCatalog(CURATED_KEPLER_SKILLS, query), [query]);
+  const [vsxEntries, setVsxEntries] = useState<OpenVsxExtension[]>([]);
+  const [vsxLoading, setVsxLoading] = useState(false);
+  const [vsxNote, setVsxNote] = useState('');
 
-  async function handleInstallBlueprint(bp: CuratedSkillBlueprint): Promise<void> {
-    setBusySlug(bp.slug);
+  const installedSkillSlugs = useMemo(() => new Set(skills.map((s) => s.slug.toLowerCase())), [skills]);
+  const installedMcpSlugs = useMemo(() => new Set(mcpServers.map((s) => s.slug.toLowerCase())), [mcpServers]);
+  const installedPluginSlugs = useMemo(() => new Set(plugins.map((p) => p.slug.toLowerCase())), [plugins]);
+
+  const filteredInstalledSkills = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return skills;
+    return skills.filter((s) => `${s.name} ${s.slug} ${s.description}`.toLowerCase().includes(q));
+  }, [skills, query]);
+
+  const filteredBlueprints = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return CURATED_BLUEPRINTS.filter(
+      (b) => !q || `${b.name} ${b.slug} ${b.category} ${b.description}`.toLowerCase().includes(q),
+    );
+  }, [query]);
+
+  const filteredCuratedMcps = useMemo(() => filterCatalogItems(CURATED_MCP_CATALOG, query), [query]);
+  const filteredInstalledMcps = useMemo(() => filterCatalogItems(mcpServers, query), [mcpServers, query]);
+
+  const filteredCuratedPlugins = useMemo(() => filterCatalogItems(CURATED_PLUGIN_CATALOG, query), [query]);
+  const filteredInstalledPlugins = useMemo(() => filterCatalogItems(plugins, query), [plugins, query]);
+
+  const filteredCaps = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return capabilities;
+    return capabilities.filter((c) =>
+      `${c.providerName} ${c.id} ${c.protocol} ${c.tools.map((t) => t.name).join(' ')}`.toLowerCase().includes(q),
+    );
+  }, [capabilities, query]);
+
+  // --- Skill Handlers ---
+  const handleInstallBlueprint = async (bp: CuratedSkillBlueprint) => {
+    setBusy(true);
     try {
-      const res = await api.ingestAgentSkill({
+      const { skill } = await api.ingestAgentSkill({
         slug: bp.slug,
         name: bp.name,
         description: bp.description,
-        version: bp.version,
         category: bp.category,
-        sourceType: 'local_skill_md',
         markdownBody: bp.markdownBody,
-      });
-      if (canGovern && res.skill.trustStatus !== 'approved') {
-        await api.reviewAgentSkill(res.skill.id, 'approve');
-      }
-      await onRefreshGovernor();
-      onToast(`Installed & enabled skill "${bp.name}"`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Skill installation failed');
-    } finally {
-      setBusySlug(null);
-    }
-  }
-
-  async function handleAuthorSkill(e: FormEvent): Promise<void> {
-    e.preventDefault();
-    const cleanName = skillName.trim();
-    const cleanSlug = (slug.trim() || cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).slice(0, 60);
-    if (!cleanName || !cleanSlug || !skillMarkdown.trim()) {
-      onToast('Provide a skill name, slug, and SKILL.md instructions.');
-      return;
-    }
-    setBusySlug(cleanSlug);
-    try {
-      const res = await api.ingestAgentSkill({
-        slug: cleanSlug,
-        name: cleanName,
-        description: skillDesc.trim() || `${cleanName} specialist workflow skill`,
         version: '1.0.0',
-        category: skillCategory.trim() || 'Engineering',
         sourceType: 'local_skill_md',
-        markdownBody: skillMarkdown,
       });
-      if (canGovern && res.skill.trustStatus !== 'approved') {
-        await api.reviewAgentSkill(res.skill.id, 'approve');
+      if (skill.trustStatus !== 'approved') {
+        await api.reviewAgentSkill(skill.id, 'approve');
       }
-      setSlug('');
-      setSkillName('');
-      setSkillDesc('');
-      setShowAuthorForm(false);
       await onRefreshGovernor();
-      onToast(`Published skill "${cleanName}" to Kepler Market`);
+      onToast(`Installed skill "${bp.name}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to install skill');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePublishCustomSkill = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!skillName.trim()) return;
+    const slug = (skillSlug.trim() || skillName.trim())
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    setBusy(true);
+    try {
+      const { skill } = await api.ingestAgentSkill({
+        slug,
+        name: skillName.trim(),
+        description: skillDesc.trim() || 'Custom engineering skill',
+        markdownBody: skillBody.trim() || `# ${skillName.trim()}`,
+        version: '1.0.0',
+        sourceType: 'local_skill_md',
+      });
+      if (skill.trustStatus !== 'approved') {
+        await api.reviewAgentSkill(skill.id, 'approve');
+      }
+      setSkillName('');
+      setSkillSlug('');
+      setSkillDesc('');
+      setShowSkillForm(false);
+      await onRefreshGovernor();
+      onToast(`Published custom skill "${slug}"`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to publish skill');
     } finally {
-      setBusySlug(null);
+      setBusy(false);
     }
-  }
+  };
 
-  async function handleReviewSkill(skill: AgentSkill, decision: 'approve' | 'quarantine' | 'deprecate'): Promise<void> {
-    setBusySlug(skill.id);
+  const handleToggleSkillTrust = async (skill: AgentSkill) => {
+    setBusy(true);
     try {
+      const decision = skill.trustStatus === 'approved' ? 'quarantine' : 'approve';
       await api.reviewAgentSkill(skill.id, decision);
       await onRefreshGovernor();
-      onToast(`Skill "${skill.name}" marked ${decision}`);
+      onToast(`${skill.name} is now ${decision === 'approve' ? 'approved' : 'quarantined'}`);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Review failed');
+      onToast(err instanceof Error ? err.message : 'Failed to update skill status');
     } finally {
-      setBusySlug(null);
+      setBusy(false);
     }
-  }
+  };
 
-  async function handleToggleToolPolicy(
-    capId: string,
+  // --- MCP Handlers ---
+  const handleInstallCuratedMcp = async (slug: string, name: string) => {
+    setBusy(true);
+    try {
+      await api.installStoreMcpServer({ curatedSlug: slug });
+      await onRefreshStore();
+      onToast(`Installed MCP server "${name}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to install MCP server');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInstallRegistryMcp = async (entry: McpRegistryEntry) => {
+    setBusy(true);
+    try {
+      const rawUrl = entry.remote ?? entry.source;
+      const endpointUrl = rawUrl && rawUrl.startsWith('https://') ? rawUrl : undefined;
+      await api.installStoreMcpServer({
+        name: entry.name,
+        slug: entry.name,
+        description: entry.description || 'Official MCP registry server',
+        transport: endpointUrl ? 'http' : 'stdio',
+        endpointUrl,
+        command: endpointUrl ? undefined : `npx -y ${entry.name}`,
+        source: 'registry',
+      });
+      await onRefreshStore();
+      onToast(`Installed MCP "${entry.name}" from registry`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to install MCP from registry');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRegisterCustomMcp = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!mcpName.trim()) return;
+    setBusy(true);
+    try {
+      await api.installStoreMcpServer({
+        name: mcpName.trim(),
+        description: mcpDesc.trim() || 'Custom Model Context Protocol server',
+        transport: mcpTransport,
+        endpointUrl: mcpTransport === 'http' ? mcpEndpoint.trim() : undefined,
+        command: mcpTransport === 'stdio' ? mcpCommand.trim() : undefined,
+        category: mcpCategory,
+        source: 'custom',
+      });
+      setMcpName('');
+      setMcpEndpoint('');
+      setMcpCommand('');
+      setMcpDesc('');
+      setShowMcpForm(false);
+      await onRefreshStore();
+      onToast(`Registered MCP server "${mcpName.trim()}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to register custom MCP');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleMcp = async (server: InstalledMcpServer) => {
+    setBusy(true);
+    try {
+      await api.updateStoreMcpServer(server.id, { enabled: !server.enabled });
+      await onRefreshStore();
+      onToast(`${server.name} ${server.enabled ? 'disabled' : 'enabled'}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to toggle MCP server');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleProbeMcp = async (server: InstalledMcpServer) => {
+    setBusy(true);
+    try {
+      const res = await api.probeStoreMcpServer(server.id);
+      await onRefreshStore();
+      onToast(
+        res.ok
+          ? `${server.name} connected${res.latencyMs ? ` (${res.latencyMs}ms)` : ''}`
+          : `${server.name}: ${res.server.lastError || 'probe failed'}`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to probe MCP server');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUninstallMcp = async (server: InstalledMcpServer) => {
+    setBusy(true);
+    try {
+      await api.deleteStoreMcpServer(server.id);
+      await onRefreshStore();
+      onToast(`Removed MCP server "${server.name}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to remove MCP server');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveMcpSecret = async (e: FormEvent, server: InstalledMcpServer) => {
+    e.preventDefault();
+    if (!vaultToken.trim()) return;
+    setBusy(true);
+    try {
+      await api.setStoreMcpSecret(server.id, vaultToken.trim(), vaultEnvVar.trim() || undefined);
+      setVaultToken('');
+      setVaultEnvVar('');
+      setVaultServerId(null);
+      await onRefreshStore();
+      onToast(`Encrypted token stored in AES-256-GCM vault for "${server.name}".`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to store MCP secret');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearMcpSecret = async (server: InstalledMcpServer) => {
+    setBusy(true);
+    try {
+      await api.clearStoreMcpSecret(server.id);
+      setVaultServerId(null);
+      await onRefreshStore();
+      onToast(`Cleared vaulted credential for "${server.name}".`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to clear MCP secret');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSearchMcpRegistry = async () => {
+    setMcpRegistryLoading(true);
+    setMcpRegistryNote('');
+    try {
+      const res = await api.searchMcpRegistry(query.trim());
+      setMcpRegistryEntries(res.entries ?? []);
+      if ((res.entries ?? []).length === 0) setMcpRegistryNote('No matching servers in official MCP registry.');
+    } catch (err) {
+      setMcpRegistryNote(err instanceof Error ? err.message : 'Registry search unavailable');
+    } finally {
+      setMcpRegistryLoading(false);
+    }
+  };
+
+  // --- Plugin Handlers ---
+  const handleInstallCuratedPlugin = async (slug: string, name: string) => {
+    setBusy(true);
+    try {
+      await api.installStorePlugin({ curatedSlug: slug });
+      await onRefreshStore();
+      onToast(`Installed plugin "${name}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to install plugin');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInstallVsxPlugin = async (ext: OpenVsxExtension) => {
+    setBusy(true);
+    try {
+      const displayLabel = ext.title || ext.name;
+      await api.installStorePlugin({
+        name: displayLabel,
+        slug: `${ext.namespace}-${ext.name}`,
+        publisher: ext.namespace,
+        version: ext.version || '1.0.0',
+        description: ext.description || 'OpenVSX IDE Extension',
+        source: 'open_vsx',
+      });
+      await onRefreshStore();
+      onToast(`Installed extension "${displayLabel}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to install extension');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTogglePlugin = async (plugin: InstalledPlugin) => {
+    setBusy(true);
+    try {
+      await api.updateStorePlugin(plugin.id, { enabled: !plugin.enabled });
+      await onRefreshStore();
+      onToast(`${plugin.name} ${plugin.enabled ? 'disabled' : 'enabled'}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update plugin');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUninstallPlugin = async (plugin: InstalledPlugin) => {
+    setBusy(true);
+    try {
+      await api.deleteStorePlugin(plugin.id);
+      await onRefreshStore();
+      onToast(`Uninstalled plugin "${plugin.name}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to remove plugin');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSearchOpenVsx = async () => {
+    setVsxLoading(true);
+    setVsxNote('');
+    try {
+      const res = await api.searchOpenVsx(query.trim() || 'typescript');
+      setVsxEntries(res.entries ?? []);
+      if ((res.entries ?? []).length === 0) setVsxNote('No matching extensions on OpenVSX.');
+    } catch (err) {
+      setVsxNote(err instanceof Error ? err.message : 'OpenVSX lookup unavailable');
+    } finally {
+      setVsxLoading(false);
+    }
+  };
+
+  // --- Policy Handler ---
+  const handleUpdateCapabilityToolPolicy = async (
+    cap: CapabilityRegistryEntry,
     toolName: string,
-    patch: { allowedByPolicy?: boolean; requiresApproval?: boolean },
-  ): Promise<void> {
-    setBusySlug(`${capId}:${toolName}`);
+    mode: 'allow' | 'require_approval' | 'block',
+  ) => {
+    setBusy(true);
     try {
-      await api.updateCapabilityToolPolicy(capId, toolName, patch);
+      const body =
+        mode === 'block'
+          ? { allowedByPolicy: false, requiresApproval: true }
+          : mode === 'require_approval'
+            ? { allowedByPolicy: true, requiresApproval: true }
+            : { allowedByPolicy: true, requiresApproval: false };
+      await api.updateCapabilityToolPolicy(cap.id, toolName, body);
       await onRefreshGovernor();
-      onToast(`Updated policy for ${toolName}`);
+      onToast(`Updated policy for ${cap.providerName}/${toolName} → ${mode}`);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Policy update failed');
+      onToast(err instanceof Error ? err.message : 'Failed to update policy');
     } finally {
-      setBusySlug(null);
+      setBusy(false);
     }
-  }
+  };
 
-  async function handleSearchMcp(e: FormEvent): Promise<void> {
-    e.preventDefault();
-    setMcpSearching(true);
-    try {
-      const res = await api.searchMcpRegistry(mcpQuery.trim());
-      setMcpResults(res.entries || []);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'MCP registry search failed');
-    } finally {
-      setMcpSearching(false);
-    }
-  }
-
-  async function handleSearchVsx(e: FormEvent): Promise<void> {
-    e.preventDefault();
-    setVsxSearching(true);
-    try {
-      const res = await api.searchOpenVsx(vsxQuery.trim());
-      setVsxResults(res.entries || []);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'OpenVSX search failed');
-    } finally {
-      setVsxSearching(false);
-    }
-  }
-
-  const approvedCount = skills.filter((s) => s.trustStatus === 'approved').length;
+  const enabledMcpCount = mcpServers.filter((m) => m.enabled).length;
+  const enabledPluginCount = plugins.filter((p) => p.enabled).length;
+  const approvedSkillCount = skills.filter((s) => s.trustStatus === 'approved').length;
 
   return (
-    <div className="kp-market-page">
-      <div className="kp-market-inner">
-        <header className="kp-market-header">
-          <div>
-            <h1 className="kp-home-title">Kepler Skills, MCP &amp; Capabilities Market</h1>
-            <p className="kp-home-meta">
-              <span>{approvedCount} approved skills</span>
-              <span>·</span>
-              <span>{capabilities.length} capability engines</span>
-              <span>·</span>
-              <span>Governed by Central Brain Policy Authority</span>
-            </p>
-          </div>
-          <div className="kp-home-actions">
-            {canGovern && (
-              <button
-                type="button"
-                className="kp-gold-cta"
-                onClick={() => {
-                  setSection('skills');
-                  setShowAuthorForm((v) => !v);
-                }}
-              >
-                <Plus size={13} />
-                <span>{showAuthorForm ? 'Close Authoring' : 'Publish Skill (.md)'}</span>
-              </button>
-            )}
-          </div>
-        </header>
+    <div className="kp-market-wrap">
+      <div className="kp-market-header">
+        <div>
+          <h1 className="kp-market-title">IDE Store</h1>
+          <p className="kp-market-sub">
+            {AUTCIR_THEMES.length} themes · {approvedSkillCount} active skills · {enabledMcpCount} enabled MCP servers · {enabledPluginCount} active plugins
+          </p>
+        </div>
 
-        {/* Clean segmented tabs */}
-        <div className="kp-market-tabs" role="tablist" aria-label="Marketplace categories">
+        <div className="kp-market-actions">
+          {tab === 'skills' && canGovern && (
+            <button
+              type="button"
+              className="cc-btn cc-btn-primary cc-btn-sm"
+              onClick={() => setShowSkillForm((v) => !v)}
+            >
+              <Plus size={12} />
+              New SKILL.md
+            </button>
+          )}
+          {tab === 'mcp' && canGovern && (
+            <button
+              type="button"
+              className="cc-btn cc-btn-primary cc-btn-sm"
+              onClick={() => setShowMcpForm((v) => !v)}
+            >
+              <Plus size={12} />
+              Add Custom MCP
+            </button>
+          )}
+          <button
+            type="button"
+            className="cc-btn cc-btn-sm"
+            disabled={busy}
+            onClick={() => void Promise.all([onRefreshGovernor(), onRefreshStore()])}
+          >
+            <RefreshCw size={12} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* Unified Store Navigation Bar */}
+      <div className="kp-market-toolbar">
+        <div className="kp-market-tabs" role="tablist" aria-label="IDE Store categories">
           <button
             type="button"
             role="tab"
-            aria-selected={section === 'skills'}
-            className={`kp-mode-tab ${section === 'skills' ? 'active' : ''}`}
-            onClick={() => setSection('skills')}
+            aria-selected={tab === 'themes'}
+            className={`kp-market-tab ${tab === 'themes' ? 'active' : ''}`}
+            onClick={() => setTab('themes')}
+          >
+            <Palette size={13} />
+            Themes ({AUTCIR_THEMES.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'skills'}
+            className={`kp-market-tab ${tab === 'skills' ? 'active' : ''}`}
+            onClick={() => setTab('skills')}
           >
             <Sparkles size={13} />
-            <span>Agent Skills ({skills.length})</span>
+            Skills ({skills.length})
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={section === 'policies'}
-            className={`kp-mode-tab ${section === 'policies' ? 'active' : ''}`}
-            onClick={() => setSection('policies')}
-          >
-            <Sliders size={13} />
-            <span>Capability Tools ({capabilities.length})</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={section === 'mcp'}
-            className={`kp-mode-tab ${section === 'mcp' ? 'active' : ''}`}
-            onClick={() => setSection('mcp')}
+            aria-selected={tab === 'mcp'}
+            className={`kp-market-tab ${tab === 'mcp' ? 'active' : ''}`}
+            onClick={() => setTab('mcp')}
           >
             <Plug size={13} />
-            <span>MCP Registry</span>
+            MCP Servers ({mcpServers.length})
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={section === 'extensions'}
-            className={`kp-mode-tab ${section === 'extensions' ? 'active' : ''}`}
-            onClick={() => setSection('extensions')}
+            aria-selected={tab === 'plugins'}
+            className={`kp-market-tab ${tab === 'plugins' ? 'active' : ''}`}
+            onClick={() => setTab('plugins')}
           >
-            <Package size={13} />
-            <span>IDE Extensions</span>
+            <Puzzle size={13} />
+            Plugins ({plugins.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'policies'}
+            className={`kp-market-tab ${tab === 'policies' ? 'active' : ''}`}
+            onClick={() => setTab('policies')}
+          >
+            <ShieldCheck size={13} />
+            Tool Policies ({capabilities.length})
           </button>
         </div>
 
-        {/* SECTION 1: AGENT SKILLS */}
-        {section === 'skills' && (
-          <>
-            {showAuthorForm && (
-              <form className="kp-composer-surface" onSubmit={(e) => void handleAuthorSkill(e)}>
-                <div className="kp-section-kicker">
-                  <span>Author &amp; Publish Custom SKILL.md</span>
-                </div>
-                <div className="kp-form-grid-3">
-                  <label className="kp-field">
-                    <span>Skill Name</span>
-                    <input
-                      className="cc-input"
-                      required
-                      placeholder="e.g. Postgres Index Optimizer"
-                      value={skillName}
-                      onChange={(e) => setSkillName(e.target.value)}
-                    />
-                  </label>
-                  <label className="kp-field">
-                    <span>Slug</span>
-                    <input
-                      className="cc-input cc-mono"
-                      placeholder="postgres-index-optimizer"
-                      value={slug}
-                      onChange={(e) => setSlug(e.target.value)}
-                    />
-                  </label>
-                  <label className="kp-field">
-                    <span>Category</span>
-                    <input
-                      className="cc-input"
-                      value={skillCategory}
-                      onChange={(e) => setSkillCategory(e.target.value)}
-                    />
-                  </label>
-                </div>
-                <label className="kp-field">
-                  <span>Description</span>
-                  <input
-                    className="cc-input"
-                    placeholder="Concise summary of what this skill equips vertical agents to execute."
-                    value={skillDesc}
-                    onChange={(e) => setSkillDesc(e.target.value)}
-                  />
-                </label>
-                <label className="kp-field">
-                  <span>SKILL.md Specification</span>
-                  <textarea
-                    className="cc-textarea cc-mono"
-                    rows={5}
-                    required
-                    value={skillMarkdown}
-                    onChange={(e) => setSkillMarkdown(e.target.value)}
-                  />
-                </label>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                  <button type="button" className="cc-btn" onClick={() => setShowAuthorForm(false)}>
-                    Cancel
-                  </button>
-                  <button type="submit" className="kp-gold-cta" disabled={busySlug !== null}>
-                    <CheckCircle2 size={13} />
-                    <span>Ingest &amp; Approve Skill</span>
-                  </button>
-                </div>
-              </form>
-            )}
-
-            <div className="kp-market-search-row">
-              <Search size={14} style={{ color: 'var(--cc-text-3)' }} />
-              <input
-                aria-label="Filter agent skills"
-                className="kp-market-search-input"
-                placeholder="Search installed skills and curated Kepler blueprints (security, herdr, ci, adr)…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </div>
-
-            {/* Installed Registry Skills */}
-            <section className="kp-market-section">
-              <div className="kp-section-kicker">
-                <span>Workspace Installed Skills ({filteredInstalled.length})</span>
-              </div>
-              {filteredInstalled.length === 0 ? (
-                <p className="kp-empty-note">
-                  No custom skills installed yet. Install any curated Kepler skill blueprint below or publish your own SKILL.md.
-                </p>
-              ) : (
-                <div className="kp-market-grid">
-                  {filteredInstalled.map((skill) => (
-                    <article key={skill.id} className="kp-market-card">
-                      <div className="kp-agent-card-top">
-                        <strong style={{ fontSize: 13 }}>{skill.name}</strong>
-                        <span
-                          className="cc-mono"
-                          style={{
-                            fontSize: 11,
-                            color:
-                              skill.trustStatus === 'approved'
-                                ? 'var(--cc-ok)'
-                                : skill.trustStatus === 'quarantined'
-                                  ? 'var(--cc-danger)'
-                                  : 'var(--cc-accent)',
-                          }}
-                        >
-                          {skill.trustStatus}
-                        </span>
-                      </div>
-                      <p className="kp-market-desc">{skill.description}</p>
-                      <div className="kp-meta-line">
-                        <span className="cc-mono">{skill.slug}</span>
-                        <span>·</span>
-                        <span>{skill.category}</span>
-                        <span>·</span>
-                        <span className="cc-mono">v{skill.version}</span>
-                      </div>
-                      {canGovern && (
-                        <div className="kp-inline-actions" style={{ marginTop: 4 }}>
-                          {skill.trustStatus !== 'approved' && (
-                            <button
-                              type="button"
-                              className="cc-btn cc-btn-primary cc-btn-sm"
-                              disabled={busySlug === skill.id}
-                              onClick={() => void handleReviewSkill(skill, 'approve')}
-                            >
-                              <ShieldCheck size={12} />
-                              <span>Approve</span>
-                            </button>
-                          )}
-                          {skill.trustStatus !== 'quarantined' && (
-                            <button
-                              type="button"
-                              className="cc-btn cc-btn-sm"
-                              disabled={busySlug === skill.id}
-                              onClick={() => void handleReviewSkill(skill, 'quarantine')}
-                            >
-                              <ShieldAlert size={12} />
-                              <span>Quarantine</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Curated Kepler Skill Blueprints */}
-            <section className="kp-market-section">
-              <div className="kp-section-kicker">
-                <span>Curated Kepler Agent Skill Blueprints ({filteredCurated.length})</span>
-              </div>
-              <div className="kp-market-grid">
-                {filteredCurated.map((bp) => {
-                  const installed = installedBySlug.get(bp.slug);
-                  return (
-                    <article key={bp.slug} className="kp-market-card">
-                      <div className="kp-agent-card-top">
-                        <strong style={{ fontSize: 13 }}>{bp.name}</strong>
-                        <span className="cc-mono" style={{ fontSize: 11, color: 'var(--kp-blue-bright)' }}>
-                          {bp.verticalHint}
-                        </span>
-                      </div>
-                      <p className="kp-market-desc">{bp.description}</p>
-                      <div className="kp-meta-line">
-                        <span>{bp.category}</span>
-                        <span>·</span>
-                        <span className="cc-mono">{bp.tools.join(' · ')}</span>
-                      </div>
-                      <div className="kp-inline-actions" style={{ marginTop: 4 }}>
-                        {installed ? (
-                          <span style={{ fontSize: 11.5, color: 'var(--cc-ok)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                            <CheckCircle2 size={12} />
-                            Installed ({installed.trustStatus})
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="cc-btn cc-btn-primary cc-btn-sm"
-                            disabled={busySlug === bp.slug || !canGovern}
-                            onClick={() => void handleInstallBlueprint(bp)}
-                          >
-                            <Download size={12} />
-                            <span>{busySlug === bp.slug ? 'Installing…' : 'Install Skill'}</span>
-                          </button>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
-          </>
-        )}
-
-        {/* SECTION 2: CAPABILITY TOOLS & POLICY GATES */}
-        {section === 'policies' && (
-          <section className="kp-market-section">
-            <div className="kp-section-kicker">
-              <span>Governed Capability Engines &amp; Tool Gates</span>
-            </div>
-            {capabilities.length === 0 ? (
-              <p className="kp-empty-note">No capability engines registered yet.</p>
-            ) : (
-              <div className="kp-market-grid">
-                {capabilities.map((cap) => (
-                  <article key={cap.id} className="kp-market-card">
-                    <div className="kp-agent-card-top">
-                      <strong style={{ fontSize: 13 }}>{cap.providerName}</strong>
-                      <span
-                        className="cc-mono"
-                        style={{
-                          fontSize: 11,
-                          color: cap.status === 'connected' ? 'var(--cc-ok)' : 'var(--cc-text-3)',
-                        }}
-                      >
-                        {cap.status}
-                      </span>
-                    </div>
-                    <div className="kp-meta-line">
-                      <span>{cap.protocol}</span>
-                      <span>·</span>
-                      <span>{cap.tools.length} tool{cap.tools.length === 1 ? '' : 's'}</span>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-                      {cap.tools.slice(0, 6).map((tool) => (
-                        <div key={tool.name} className="kp-list-row" style={{ padding: '6px 9px' }}>
-                          <div style={{ minWidth: 0 }}>
-                            <div className="cc-mono" style={{ fontSize: 11.5 }}>{tool.name}</div>
-                            <div className="kp-meta-line">
-                              <span>{tool.riskLevel} risk</span>
-                              <span>·</span>
-                              <span>{tool.requiresApproval ? 'approval required' : 'auto-approved'}</span>
-                            </div>
-                          </div>
-                          {canGovern && (
-                            <button
-                              type="button"
-                              className="cc-btn cc-btn-sm"
-                              disabled={busySlug === `${cap.id}:${tool.name}`}
-                              onClick={() =>
-                                void handleToggleToolPolicy(cap.id, tool.name, {
-                                  allowedByPolicy: !tool.allowedByPolicy,
-                                })
-                              }
-                            >
-                              <Wrench size={11} />
-                              <span>{tool.allowedByPolicy ? 'Allowed' : 'Blocked'}</span>
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* SECTION 3: MCP REGISTRY */}
-        {section === 'mcp' && (
-          <section className="kp-market-section">
-            <form className="kp-inline-form" onSubmit={(e) => void handleSearchMcp(e)}>
-              <input
-                className="cc-input"
-                placeholder="Search official MCP Registry (github, postgres, linear, sentry, slack)…"
-                value={mcpQuery}
-                onChange={(e) => setMcpQuery(e.target.value)}
-              />
-              <button type="submit" className="kp-gold-cta" disabled={mcpSearching}>
-                <Search size={13} />
-                <span>{mcpSearching ? 'Searching…' : 'Search MCP'}</span>
-              </button>
-            </form>
-            {mcpResults.length === 0 ? (
-              <p className="kp-empty-note">
-                Search the live Model Context Protocol registry to discover remote tool servers for your agents.
-              </p>
-            ) : (
-              <div className="kp-market-grid">
-                {mcpResults.map((entry) => (
-                  <article key={`${entry.name}-${entry.version || ''}`} className="kp-market-card">
-                    <div className="kp-agent-card-top">
-                      <strong style={{ fontSize: 13 }}>{entry.name}</strong>
-                      {entry.version && <span className="cc-mono" style={{ fontSize: 11, color: 'var(--cc-accent)' }}>v{entry.version}</span>}
-                    </div>
-                    {entry.description && <p className="kp-market-desc">{entry.description}</p>}
-                    {entry.remote && (
-                      <div className="kp-meta-line">
-                        <span className="cc-mono">{entry.remote}</span>
-                      </div>
-                    )}
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* SECTION 4: IDE EXTENSIONS (OPENVSX) */}
-        {section === 'extensions' && (
-          <section className="kp-market-section">
-            <form className="kp-inline-form" onSubmit={(e) => void handleSearchVsx(e)}>
-              <input
-                className="cc-input"
-                placeholder="Search OpenVSX extensions (eslint, prettier, rust, docker, tailwind)…"
-                value={vsxQuery}
-                onChange={(e) => setVsxQuery(e.target.value)}
-              />
-              <button type="submit" className="kp-gold-cta" disabled={vsxSearching}>
-                <Search size={13} />
-                <span>{vsxSearching ? 'Searching…' : 'Search OpenVSX'}</span>
-              </button>
-            </form>
-            {vsxResults.length === 0 ? (
-              <p className="kp-empty-note">
-                Search OpenVSX for language servers, linters, and developer extensions compatible with the workspace editor.
-              </p>
-            ) : (
-              <div className="kp-market-grid">
-                {vsxResults.map((ext) => {
-                  const extId = `${ext.namespace}.${ext.name}`;
-                  return (
-                    <article key={extId} className="kp-market-card">
-                      <div className="kp-agent-card-top">
-                        <strong style={{ fontSize: 13 }}>{ext.title || ext.name}</strong>
-                        <span className="cc-mono" style={{ fontSize: 11, color: 'var(--kp-blue-bright)' }}>{ext.version}</span>
-                      </div>
-                      {ext.description && <p className="kp-market-desc">{ext.description}</p>}
-                      <div className="kp-meta-line">
-                        <span>{ext.namespace}</span>
-                        <span>·</span>
-                        <span className="cc-mono">{extId}</span>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+        {tab !== 'themes' && (
+          <div className="kp-market-search">
+            <Search size={13} />
+            <input
+              aria-label="Search IDE Store"
+              placeholder={
+                tab === 'mcp'
+                  ? 'Filter MCP servers or search official registry...'
+                  : tab === 'plugins'
+                    ? 'Filter IDE plugins or search OpenVSX...'
+                    : 'Search skills & tool policies...'
+              }
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
         )}
       </div>
+
+      {/* TAB 1: IDE THEMES */}
+      {tab === 'themes' && (
+        <ThemeStudioView
+          activeThemeId={activeThemeId}
+          onSelectTheme={onSelectTheme}
+          embedded
+        />
+      )}
+
+      {/* TAB 2: SKILLS */}
+      {tab === 'skills' && (
+        <div className="cc-stack-lg">
+          {showSkillForm && canGovern && (
+            <form className="kp-market-form" onSubmit={(e) => void handlePublishCustomSkill(e)}>
+              <div className="kp-market-form-row">
+                <input
+                  className="cc-input"
+                  placeholder="Skill name (e.g. Stripe Webhook Verifier)"
+                  value={skillName}
+                  onChange={(e) => setSkillName(e.target.value)}
+                  required
+                />
+                <input
+                  className="cc-input cc-mono"
+                  placeholder="slug (optional)"
+                  value={skillSlug}
+                  onChange={(e) => setSkillSlug(e.target.value)}
+                />
+              </div>
+              <input
+                className="cc-input"
+                placeholder="Short description of what agents gain from this SKILL.md"
+                value={skillDesc}
+                onChange={(e) => setSkillDesc(e.target.value)}
+              />
+              <textarea
+                className="cc-textarea cc-mono"
+                rows={4}
+                value={skillBody}
+                onChange={(e) => setSkillBody(e.target.value)}
+              />
+              <div className="kp-market-form-foot">
+                <button type="button" className="cc-btn cc-btn-sm" onClick={() => setShowSkillForm(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm" disabled={busy || !skillName.trim()}>
+                  Publish SKILL.md
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div>
+            <div className="kp-market-section-title">Installed Skills ({filteredInstalledSkills.length})</div>
+            <div className="kp-market-grid">
+              {filteredInstalledSkills.map((skill) => (
+                <div key={skill.id} className="kp-market-card">
+                  <div className="kp-market-card-head">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="kp-market-card-name">{skill.name}</div>
+                      <div className="kp-market-card-slug cc-mono">
+                        {skill.slug} · v{skill.version} · {skill.trustStatus}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="kp-market-card-desc">{skill.description}</p>
+                  <div className="kp-market-card-foot">
+                    <span className="cc-row-meta" style={{ marginTop: 0 }}>
+                      {skill.allowedTools.length > 0
+                        ? `Tools: ${skill.allowedTools.join(', ')}`
+                        : `Source: ${skill.sourceType}`}
+                    </span>
+                    {canGovern && (
+                      <button
+                        type="button"
+                        className="cc-btn cc-btn-sm"
+                        disabled={busy}
+                        onClick={() => void handleToggleSkillTrust(skill)}
+                      >
+                        {skill.trustStatus === 'approved' ? 'Pause' : 'Approve'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="kp-market-section-title">Curated Engineering Blueprints</div>
+            <div className="kp-market-grid">
+              {filteredBlueprints.map((bp) => {
+                const isInstalled = installedSkillSlugs.has(bp.slug.toLowerCase());
+                return (
+                  <div key={bp.slug} className="kp-market-card">
+                    <div className="kp-market-card-head">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="kp-market-card-name">{bp.name}</div>
+                        <div className="kp-market-card-slug cc-mono">
+                          {bp.slug} · {bp.category}
+                        </div>
+                      </div>
+                    </div>
+                    <p className="kp-market-card-desc">{bp.description}</p>
+                    <div className="kp-market-card-foot">
+                      <span className="cc-row-meta" style={{ marginTop: 0 }}>
+                        {bp.requiredCapabilities.join(', ')}
+                      </span>
+                      <button
+                        type="button"
+                        className={isInstalled ? 'cc-btn cc-btn-sm' : 'cc-btn cc-btn-primary cc-btn-sm'}
+                        disabled={busy || isInstalled || !canGovern}
+                        onClick={() => void handleInstallBlueprint(bp)}
+                      >
+                        {isInstalled ? <Check size={12} /> : <Download size={12} />}
+                        {isInstalled ? 'Installed' : 'Install'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: MCP SERVERS */}
+      {tab === 'mcp' && (
+        <div className="cc-stack-lg">
+          {showMcpForm && canGovern && (
+            <form className="kp-market-form" onSubmit={(e) => void handleRegisterCustomMcp(e)}>
+              <div className="kp-market-form-row">
+                <input
+                  className="cc-input"
+                  placeholder="MCP server name (e.g. Internal Docs MCP)"
+                  value={mcpName}
+                  onChange={(e) => setMcpName(e.target.value)}
+                  required
+                />
+                <select
+                  aria-label="MCP transport"
+                  className="cc-select"
+                  value={mcpTransport}
+                  onChange={(e) => setMcpTransport(e.target.value as 'http' | 'stdio')}
+                >
+                  <option value="http">Streamable HTTP (HTTPS)</option>
+                  <option value="stdio">Local stdio command</option>
+                </select>
+                <select
+                  aria-label="MCP category"
+                  className="cc-select"
+                  value={mcpCategory}
+                  onChange={(e) => setMcpCategory(e.target.value as InstalledMcpServer['category'])}
+                >
+                  <option value="code">Code</option>
+                  <option value="docs">Docs</option>
+                  <option value="data">Data</option>
+                  <option value="browser">Browser</option>
+                  <option value="ops">Ops</option>
+                  <option value="memory">Memory</option>
+                </select>
+              </div>
+              {mcpTransport === 'http' ? (
+                <input
+                  className="cc-input cc-mono"
+                  placeholder="https://mcp.example.com/mcp"
+                  value={mcpEndpoint}
+                  onChange={(e) => setMcpEndpoint(e.target.value)}
+                  required
+                />
+              ) : (
+                <input
+                  className="cc-input cc-mono"
+                  placeholder="npx -y @modelcontextprotocol/server-..."
+                  value={mcpCommand}
+                  onChange={(e) => setMcpCommand(e.target.value)}
+                  required
+                />
+              )}
+              <input
+                className="cc-input"
+                placeholder="What capabilities does this MCP expose to agents?"
+                value={mcpDesc}
+                onChange={(e) => setMcpDesc(e.target.value)}
+              />
+              <div className="kp-market-form-foot">
+                <button type="button" className="cc-btn cc-btn-sm" onClick={() => setShowMcpForm(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm" disabled={busy || !mcpName.trim()}>
+                  Install MCP Server
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div>
+            <div className="kp-market-section-title">
+              Installed MCP Servers ({filteredInstalledMcps.length} · {enabledMcpCount} active in agent context)
+            </div>
+            <div className="kp-market-grid">
+              {filteredInstalledMcps.map((srv) => (
+                <div key={srv.id} className="kp-market-card">
+                  <div className="kp-market-card-head">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="kp-market-card-name" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span>{srv.name}</span>
+                        {srv.hasSecret && (
+                          <span
+                            className="cc-mono"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 3,
+                              fontSize: 10,
+                              padding: '1px 5px',
+                              borderRadius: 4,
+                              background: 'color-mix(in srgb, var(--cc-ok) 15%, transparent)',
+                              color: 'var(--cc-ok)',
+                            }}
+                          >
+                            <Lock size={9} />
+                            Vault Token Saved
+                          </span>
+                        )}
+                      </div>
+                      <div className="kp-market-card-slug cc-mono">
+                        {srv.transport === 'stdio' ? 'Stdio Bridge' : 'HTTP JSON-RPC'} · {srv.category} · {srv.enabled ? 'active' : 'paused'} · {srv.tools.length} tools
+                        {srv.secretEnvVar ? ` · ${srv.secretEnvVar}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="kp-market-card-desc">{srv.description}</p>
+                  <div className="cc-row-meta cc-mono" style={{ marginTop: 0 }}>
+                    {srv.endpointUrl || srv.command || srv.slug}
+                  </div>
+                  {srv.lastError && (
+                    <div style={{ fontSize: 11, color: 'var(--cc-danger)' }}>{srv.lastError}</div>
+                  )}
+                  {vaultServerId === srv.id && canGovern && (
+                    <form
+                      onSubmit={(e) => void handleSaveMcpSecret(e, srv)}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        padding: 8,
+                        marginTop: 4,
+                        borderRadius: 6,
+                        border: '1px solid var(--cc-border)',
+                        background: 'var(--cc-bg)',
+                      }}
+                    >
+                      <input
+                        aria-label={`Encrypted secret token for ${srv.name}`}
+                        type="password"
+                        autoComplete="new-password"
+                        className="cc-input cc-mono"
+                        placeholder="Bearer token / API key (AES-256-GCM encrypted)"
+                        value={vaultToken}
+                        onChange={(e) => setVaultToken(e.target.value)}
+                        required
+                      />
+                      <input
+                        aria-label={`Secret environment variable for ${srv.name}`}
+                        className="cc-input cc-mono"
+                        placeholder={srv.transport === 'stdio' ? 'Env var name (e.g. GITHUB_TOKEN)' : 'Optional env var alias'}
+                        value={vaultEnvVar}
+                        onChange={(e) => setVaultEnvVar(e.target.value)}
+                      />
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 5 }}>
+                        {srv.hasSecret && (
+                          <button
+                            type="button"
+                            className="cc-btn cc-btn-sm"
+                            style={{ marginRight: 'auto', color: 'var(--cc-danger)' }}
+                            disabled={busy}
+                            onClick={() => void handleClearMcpSecret(srv)}
+                          >
+                            Clear Vault
+                          </button>
+                        )}
+                        <button type="button" className="cc-btn cc-btn-sm" onClick={() => setVaultServerId(null)}>
+                          Cancel
+                        </button>
+                        <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm" disabled={busy || !vaultToken.trim()}>
+                          Save to Vault
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                  <div className="kp-market-card-foot">
+                    <span className="cc-row-meta" style={{ marginTop: 0 }}>
+                      {srv.tools.slice(0, 3).join(', ')}
+                    </span>
+                    {canGovern && (
+                      <div style={{ display: 'flex', gap: 5 }}>
+                        <button
+                          type="button"
+                          className="cc-btn cc-btn-sm"
+                          disabled={busy}
+                          onClick={() => {
+                            setVaultServerId(vaultServerId === srv.id ? null : srv.id);
+                            setVaultToken('');
+                            setVaultEnvVar(srv.secretEnvVar || '');
+                          }}
+                          title="Manage encrypted secret credential"
+                        >
+                          <KeyRound size={11} />
+                          Vault
+                        </button>
+                        <button
+                          type="button"
+                          className="cc-btn cc-btn-sm"
+                          disabled={busy}
+                          onClick={() => void handleProbeMcp(srv)}
+                          title="Probe connection"
+                        >
+                          <Activity size={11} />
+                          Test
+                        </button>
+                        <button
+                          type="button"
+                          className={srv.enabled ? 'cc-btn cc-btn-sm' : 'cc-btn cc-btn-primary cc-btn-sm'}
+                          disabled={busy}
+                          onClick={() => void handleToggleMcp(srv)}
+                        >
+                          <Power size={11} />
+                          {srv.enabled ? 'Disable' : 'Enable'}
+                        </button>
+                        <button
+                          type="button"
+                          className="cc-btn cc-btn-sm"
+                          disabled={busy}
+                          aria-label={`Remove ${srv.name}`}
+                          onClick={() => void handleUninstallMcp(srv)}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="kp-market-section-title">Curated Developer MCP Catalog</div>
+            <div className="kp-market-grid">
+              {filteredCuratedMcps.map((item) => {
+                const isInstalled = installedMcpSlugs.has(item.slug.toLowerCase());
+                return (
+                  <div key={item.slug} className="kp-market-card">
+                    <div className="kp-market-card-head">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="kp-market-card-name">{item.name}</div>
+                        <div className="kp-market-card-slug cc-mono">
+                          {item.transport} · {item.category} · {item.tools.length} tools
+                        </div>
+                      </div>
+                    </div>
+                    <p className="kp-market-card-desc">{item.description}</p>
+                    <div className="kp-market-card-foot">
+                      <span className="cc-row-meta cc-mono" style={{ marginTop: 0 }}>
+                        {item.tools.slice(0, 3).join(', ')}
+                      </span>
+                      <button
+                        type="button"
+                        className={isInstalled ? 'cc-btn cc-btn-sm' : 'cc-btn cc-btn-primary cc-btn-sm'}
+                        disabled={busy || isInstalled || !canGovern}
+                        onClick={() => void handleInstallCuratedMcp(item.slug, item.name)}
+                      >
+                        {isInstalled ? <Check size={12} /> : <Download size={12} />}
+                        {isInstalled ? 'Installed' : 'Install'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="kp-market-inline-bar">
+              <span className="kp-market-section-title" style={{ margin: 0 }}>
+                Live Official MCP Registry Search
+              </span>
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm"
+                disabled={mcpRegistryLoading}
+                onClick={() => void handleSearchMcpRegistry()}
+              >
+                <Search size={12} />
+                {mcpRegistryLoading ? 'Searching…' : 'Search Official Registry'}
+              </button>
+            </div>
+            {mcpRegistryNote && <div className="cc-row-meta">{mcpRegistryNote}</div>}
+            {mcpRegistryEntries.length > 0 && (
+              <div className="kp-market-grid" style={{ marginTop: 10 }}>
+                {mcpRegistryEntries.map((entry) => (
+                  <div key={entry.name} className="kp-market-card">
+                    <div className="kp-market-card-head">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="kp-market-card-name">{entry.name}</div>
+                        <div className="kp-market-card-slug cc-mono">
+                          {entry.name} {entry.version ? `· v${entry.version}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <p className="kp-market-card-desc">{entry.description || 'Model Context Protocol server'}</p>
+                    <div className="kp-market-card-foot">
+                      <span className="cc-row-meta" style={{ marginTop: 0 }}>
+                        {entry.remote || entry.source || 'stdio package'}
+                      </span>
+                      <button
+                        type="button"
+                        className="cc-btn cc-btn-primary cc-btn-sm"
+                        disabled={busy || !canGovern}
+                        onClick={() => void handleInstallRegistryMcp(entry)}
+                      >
+                        <Download size={12} />
+                        Install
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: PLUGINS & IDE EXTENSIONS */}
+      {tab === 'plugins' && (
+        <div className="cc-stack-lg">
+          <div>
+            <div className="kp-market-section-title">
+              Installed IDE Plugins ({filteredInstalledPlugins.length} · {enabledPluginCount} enabled)
+            </div>
+            <div className="kp-market-grid">
+              {filteredInstalledPlugins.map((plg) => (
+                <div key={plg.id} className="kp-market-card">
+                  <div className="kp-market-card-head">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="kp-market-card-name">{plg.name}</div>
+                      <div className="kp-market-card-slug cc-mono">
+                        {plg.publisher} · v{plg.version} · {plg.category} · {plg.enabled ? 'active' : 'paused'}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="kp-market-card-desc">{plg.description}</p>
+                  <div className="kp-market-card-foot">
+                    <span className="cc-row-meta cc-mono" style={{ marginTop: 0 }}>
+                      {plg.capabilities.slice(0, 3).join(', ')}
+                    </span>
+                    {canGovern && (
+                      <div style={{ display: 'flex', gap: 5 }}>
+                        <button
+                          type="button"
+                          className={plg.enabled ? 'cc-btn cc-btn-sm' : 'cc-btn cc-btn-primary cc-btn-sm'}
+                          disabled={busy}
+                          onClick={() => void handleTogglePlugin(plg)}
+                        >
+                          <Power size={11} />
+                          {plg.enabled ? 'Disable' : 'Enable'}
+                        </button>
+                        <button
+                          type="button"
+                          className="cc-btn cc-btn-sm"
+                          disabled={busy}
+                          aria-label={`Uninstall ${plg.name}`}
+                          onClick={() => void handleUninstallPlugin(plg)}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="kp-market-section-title">Curated Developer Plugins</div>
+            <div className="kp-market-grid">
+              {filteredCuratedPlugins.map((item) => {
+                const isInstalled = installedPluginSlugs.has(item.slug.toLowerCase());
+                return (
+                  <div key={item.slug} className="kp-market-card">
+                    <div className="kp-market-card-head">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="kp-market-card-name">{item.name}</div>
+                        <div className="kp-market-card-slug cc-mono">
+                          {item.publisher} · v{item.version} · {item.category}
+                        </div>
+                      </div>
+                    </div>
+                    <p className="kp-market-card-desc">{item.description}</p>
+                    <div className="kp-market-card-foot">
+                      <span className="cc-row-meta cc-mono" style={{ marginTop: 0 }}>
+                        {item.capabilities.slice(0, 3).join(', ')}
+                      </span>
+                      <button
+                        type="button"
+                        className={isInstalled ? 'cc-btn cc-btn-sm' : 'cc-btn cc-btn-primary cc-btn-sm'}
+                        disabled={busy || isInstalled || !canGovern}
+                        onClick={() => void handleInstallCuratedPlugin(item.slug, item.name)}
+                      >
+                        {isInstalled ? <Check size={12} /> : <Download size={12} />}
+                        {isInstalled ? 'Installed' : 'Install'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="kp-market-inline-bar">
+              <span className="kp-market-section-title" style={{ margin: 0 }}>
+                OpenVSX Live Extension Registry
+              </span>
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm"
+                disabled={vsxLoading}
+                onClick={() => void handleSearchOpenVsx()}
+              >
+                <Search size={12} />
+                {vsxLoading ? 'Searching…' : 'Search OpenVSX'}
+              </button>
+            </div>
+            {vsxNote && <div className="cc-row-meta">{vsxNote}</div>}
+            {vsxEntries.length > 0 && (
+              <div className="kp-market-grid" style={{ marginTop: 10 }}>
+                {vsxEntries.map((ext) => (
+                  <div key={`${ext.namespace}.${ext.name}`} className="kp-market-card">
+                    <div className="kp-market-card-head">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="kp-market-card-name">{ext.title || ext.name}</div>
+                        <div className="kp-market-card-slug cc-mono">
+                          {ext.namespace}.{ext.name} {ext.version ? `· v${ext.version}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <p className="kp-market-card-desc">{ext.description || 'OpenVSX IDE Extension'}</p>
+                    <div className="kp-market-card-foot">
+                      <span className="cc-row-meta" style={{ marginTop: 0 }}>
+                        OpenVSX community
+                      </span>
+                      <button
+                        type="button"
+                        className="cc-btn cc-btn-primary cc-btn-sm"
+                        disabled={busy || !canGovern}
+                        onClick={() => void handleInstallVsxPlugin(ext)}
+                      >
+                        <Download size={12} />
+                        Install
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: GOVERNED TOOL POLICIES */}
+      {tab === 'policies' && (
+        <div className="kp-market-grid">
+          {filteredCaps.map((cap) => (
+            <div key={cap.id} className="kp-market-card">
+              <div className="kp-market-card-head">
+                <div style={{ minWidth: 0 }}>
+                  <div className="kp-market-card-name">{cap.providerName}</div>
+                  <div className="kp-market-card-slug cc-mono">
+                    {cap.protocol} · {cap.status} · {cap.tools.length} tools
+                  </div>
+                </div>
+              </div>
+              <div className="cc-stack-sm" style={{ marginTop: 4 }}>
+                {cap.tools.map((tool) => {
+                  const mode: 'allow' | 'require_approval' | 'block' = !tool.allowedByPolicy
+                    ? 'block'
+                    : tool.requiresApproval
+                      ? 'require_approval'
+                      : 'allow';
+                  return (
+                    <div key={tool.name} className="kp-market-card-foot" style={{ paddingTop: 6 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="cc-mono" style={{ fontSize: 12, color: 'var(--cc-text)' }}>
+                          {tool.name}
+                        </div>
+                        <div className="cc-row-meta" style={{ marginTop: 1 }}>
+                          {tool.scope} · {tool.sideEffects} · {tool.riskLevel} risk
+                        </div>
+                      </div>
+                      {canGovern && (
+                        <select
+                          aria-label={`Policy for ${cap.providerName} ${tool.name}`}
+                          className="ag-inline-select"
+                          value={mode}
+                          disabled={busy}
+                          onChange={(e) =>
+                            void handleUpdateCapabilityToolPolicy(
+                              cap,
+                              tool.name,
+                              e.target.value as 'allow' | 'require_approval' | 'block',
+                            )
+                          }
+                        >
+                          <option value="allow">Allow</option>
+                          <option value="require_approval">Approval Gate</option>
+                          <option value="block">Block</option>
+                        </select>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

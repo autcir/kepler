@@ -284,13 +284,25 @@ export function getThemeById(themeId: AutCirThemeId): AutCirThemeDefinition {
   return THEME_BY_ID.get(themeId) ?? AUTCIR_THEMES[0];
 }
 
-export function toggleLightDarkTheme(currentId: AutCirThemeId): AutCirThemeId {
-  const current = getThemeById(currentId);
-  if (currentId === 'catppuccin-mocha') return 'catppuccin-latte';
-  if (currentId === 'catppuccin-latte') return 'catppuccin-mocha';
-  if (currentId === 'antigravity-dark') return 'antigravity-light';
-  if (currentId === 'antigravity-light') return DEFAULT_WORKSPACE_THEME;
-  return current.mode === 'dark' ? 'antigravity-light' : DEFAULT_WORKSPACE_THEME;
+export type ThemeCollectionFilter = 'all' | 'kepler' | 'omarchy' | 'editorial';
+
+export function filterThemesByCollection(
+  collection: ThemeCollectionFilter,
+  query = '',
+): AutCirThemeDefinition[] {
+  const q = query.trim().toLowerCase();
+  return AUTCIR_THEMES.filter((t) => {
+    if (collection === 'kepler' && t.family !== 'Kepler' && t.family !== 'Antigravity') return false;
+    if (collection === 'omarchy' && t.family !== 'Omarchy') return false;
+    if (collection === 'editorial' && t.family !== 'Design.md') return false;
+    if (!q) return true;
+    return (
+      t.name.toLowerCase().includes(q) ||
+      t.family.toLowerCase().includes(q) ||
+      t.tagline.toLowerCase().includes(q) ||
+      t.inspiration.toLowerCase().includes(q)
+    );
+  });
 }
 
 export function filterThemes(
@@ -309,3 +321,4 @@ export function filterThemes(
     );
   });
 }
+

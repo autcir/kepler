@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import {
   Activity,
+  BookOpen,
   Bot,
   Brain,
   Check,
@@ -18,7 +19,6 @@ import {
   LayoutDashboard,
   LayoutGrid,
   LogOut,
-  Moon,
   Palette,
   PanelLeftClose,
   Pencil,
@@ -31,7 +31,6 @@ import {
   ShieldCheck,
   Sliders,
   Store,
-  Sun,
   Terminal,
   Trash2,
   Workflow,
@@ -111,7 +110,8 @@ export interface KeplerLeftSidebarProps {
       | 'editor'
       | 'workflows'
       | 'workspace_tools'
-      | 'marketplace',
+      | 'marketplace'
+      | 'repo_study',
   ) => void;
   onStartNewMission: (projectId?: string, repositoryId?: string) => void;
   onOpenMission: (kind: 'workflow' | 'plan' | 'chat', id: string) => void;
@@ -129,7 +129,6 @@ export interface KeplerLeftSidebarProps {
   onPinConversation?: (sessionId: string, pinned: boolean) => Promise<void>;
   onForkConversation?: (sessionId: string, title: string) => Promise<void>;
   onDeleteConversation?: (sessionId: string) => Promise<void>;
-  onToggleTheme: () => void;
   onLogout?: () => void;
 }
 
@@ -196,7 +195,6 @@ export function KeplerLeftSidebar({
   onPinConversation,
   onForkConversation,
   onDeleteConversation,
-  onToggleTheme,
   onLogout,
 }: KeplerLeftSidebarProps): ReactElement {
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Record<string, boolean>>({});
@@ -232,6 +230,7 @@ export function KeplerLeftSidebar({
     if (id === 'editor') return centerMode === 'editor';
     if (id === 'workflows') return centerMode === 'workflows';
     if (id === 'marketplace') return centerMode === 'marketplace';
+    if (id === 'repo_study') return centerMode === 'repo_study';
     if (id === 'workspace_tools') return centerMode === 'workspace_tools';
     if (id === 'inbox_center') return centerMode === 'inbox';
     if (id === 'parallel_grid') return centerMode === 'parallel_grid';
@@ -863,23 +862,34 @@ export function KeplerLeftSidebar({
       <div className="kp-ag-bottom-stack" hidden={centerMode === 'editor' || centerMode === 'workflows'}>
         <button
           type="button"
-          className={`kp-ag-row ${isNavActive('brain') ? 'active' : ''}`}
-          onClick={() => onNavigateView('brain')}
+          className={`kp-ag-row ${isNavActive('repo_study') ? 'active' : ''}`}
+          onClick={() => onSetCenterMode('repo_study')}
         >
           <span className="kp-ag-row-left">
-            <Brain size={14} />
-            <span>Knowledge</span>
+            <BookOpen size={14} />
+            <span>Repo Study &amp; Lessons</span>
           </span>
         </button>
 
         <button
           type="button"
-          className={`kp-ag-row ${isNavActive('marketplace') ? 'active' : ''}`}
+          className={`kp-ag-row ${isNavActive('brain') ? 'active' : ''}`}
+          onClick={() => onNavigateView('brain')}
+        >
+          <span className="kp-ag-row-left">
+            <Brain size={14} />
+            <span>Brain</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`kp-ag-row ${isNavActive('marketplace') || isNavActive('themes') ? 'active' : ''}`}
           onClick={() => onSetCenterMode('marketplace')}
         >
           <span className="kp-ag-row-left">
             <Store size={14} />
-            <span>Store</span>
+            <span>IDE Store</span>
           </span>
           {skillsCount > 0 && <span className="kp-ag-conv-meta">{skillsCount}</span>}
         </button>

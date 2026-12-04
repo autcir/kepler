@@ -22,6 +22,11 @@ import type {
   Task,
 } from '../../shared/commandCenter';
 import { dispatchOpenHandsRun } from '../integrations/openhands';
+import { buildHerdrPlanRouting, getHerdrCliDefinition, spawnHerdrPane } from '../integrations/herdr';
+import { materializeMissionContext } from '../integrations/missionContextMaterializer';
+import { createMissionWorktree } from '../integrations/missionWorktree';
+import { emitOtelSpan } from '../integrations/telemetryAndAlerts';
+import { realtimeBus } from '../realtimeBus';
 import { hasPermission, redactSecrets, sanitizeHttpUrl } from '../security';
 import type { CommandCenterStore, StoredUser } from '../store';
 import {
@@ -56,7 +61,12 @@ const VALID_MEMORY_TYPES: readonly MemoryType[] = [
   'project',
   'repository',
   'architecture',
+  'architecture_decision',
   'engineering_decision',
+  'best_practice',
+  'lesson_learned',
+  'coding_convention',
+  'security_guardrail',
   'technical_debt',
   'agent',
   'run_history',
@@ -853,33 +863,189 @@ export function createBrainRouter(store: CommandCenterStore, helpers: BrainRoute
     plan.stage = 'execution';
     plan.updatedAt = ts;
 
-    // Select the first eligible step (respecting dependencies) and attempt REAL dispatch if OpenHands is connected
+    // Select eligible DAG steps whose dependencies are satisfied (or explicit stepId)
     const targetStepId = str(req.body?.stepId, 64);
-    const step = targetStepId
-      ? plan.steps.find((s) => s.id === targetStepId)
-      : plan.steps.find((s) => s.status !== 'completed') ?? plan.steps[0];
+    const machineLabel = str(req.body?.machineLabel, 48) || undefined;
+    const completedIds = new Set(plan.steps.filter((s) => s.status === 'completed').map((s) => s.id));
+    const eligibleSteps = targetStepId
+      ? plan.steps.filter((s) => s.id === targetStepId)
+      : plan.steps.filter(
+          (s) =>
+            s.status !== 'completed' &&
+            s.status !== 'running' &&
+            s.dependsOnStepIds.every((depId) => completedIds.has(depId)),
+        );
+    const stepsToDispatch = eligibleSteps.length > 0 ? eligibleSteps.slice(0, 4) : plan.steps.slice(0, 1);
+    const primaryStep = stepsToDispatch[0];
 
     const dispatchedRuns: AgentRun[] = [];
-    let runtimeNotice = 'Authorized for engineering execution. No external OpenHands runtime is currently connected; record verifiable evidence after completing the step.';
+    const dispatchedHerdrSessions: import('../../shared/commandCenter').HerdrSession[] = [];
+    const repo = state.repositories.find((r) => r.projectId === plan.projectId);
+    const routingRecs = buildHerdrPlanRouting(plan);
+    let runtimeNotice = 'Authorized for engineering execution. No live Herdr or OpenHands runtime is currently active; record verifiable evidence after completing the step.';
 
-    if (step) {
-      // Unblock steps once approval passed
-      for (const s of plan.steps) {
-        if (s.status === 'awaiting_approval' || s.status === 'blocked') {
-          s.status = s.id === step.id ? 'ready' : 'pending';
+    for (const s of plan.steps) {
+      if (s.status === 'awaiting_approval' || s.status === 'blocked') {
+        s.status = stepsToDispatch.some((d) => d.id === s.id) ? 'ready' : 'pending';
+      }
+    }
+
+    for (const step of stepsToDispatch) {
+      const agent =
+        (step.assignedAgentId
+          ? state.agents.find((a) => a.id === step.assignedAgentId)
+          : selectBestAgentForVertical(step.verticalId, state.agents, plan.projectId)) ?? undefined;
+
+      // Priority 1: Native Herdr Verticalized Execution Fabric (default for local checkouts & custom/verticalized agents)
+      const preferOpenHands = agent?.provider === 'openhands' && Boolean(agent.endpointUrl || state.integrations.find((i) => i.id === 'openhands')?.endpointUrl);
+      if (!preferOpenHands && repo?.localPath) {
+        const rec = routingRecs.find((r) => r.stepId === step.id);
+        const cliId =
+          agent?.preferredCliId ||
+          state.verticalCliBindings[step.verticalId] ||
+          rec?.recommendedCliId ||
+          'claude-code';
+        const profile = getHerdrCliDefinition(cliId);
+        const stepStarted = Date.now();
+        const sessionId = `hsess-${randomUUID().slice(0, 8)}`;
+
+        let workingDirectory = repo.localPath;
+        let branchName: string | undefined;
+        let baseCommitSha: string | undefined;
+        let baseBranch: string | undefined;
+
+        try {
+          const wt = createMissionWorktree(repo.localPath, step.title);
+          workingDirectory = wt.workingDirectory;
+          branchName = wt.branchName;
+          baseCommitSha = wt.baseCommitSha;
+          baseBranch = wt.branch;
+        } catch {
+          // Fall back to repo.localPath when not a git repository
         }
+
+        const vertical = state.verticals.find((v) => v.id === step.verticalId);
+        const approvedSkills = state.agentSkills.filter(
+          (sk) => sk.trustStatus === 'approved' && (!agent?.assignedSkillSlugs?.length || agent.assignedSkillSlugs.includes(sk.slug)),
+        );
+        const enabledMcps = state.installedMcpServers.filter(
+          (m) => m.enabled && (!agent?.assignedMcpServerIds?.length || agent.assignedMcpServerIds.includes(m.id)),
+        );
+        const enabledPlugins = state.installedPlugins.filter(
+          (p) => p.enabled && (!agent?.assignedPluginIds?.length || agent.assignedPluginIds.includes(p.id)),
+        );
+        const brainMemories = retrieveScopedMemory(state.memoryEntries, {
+          projectId: plan.projectId,
+          verticalIds: [step.verticalId],
+          query: `${plan.objective} ${step.title}`,
+          canAccessProjectId: () => true,
+          limit: 12,
+        });
+
+        let briefPath: string | undefined;
+        let promptText = `Execute DAG Step: ${step.title}\nPlan Objective: ${plan.objective}`;
+        try {
+          const materialized = materializeMissionContext({
+            worktreeDir: workingDirectory,
+            missionTitle: step.title,
+            objective: `${plan.objective}\n\nDAG Step: ${step.title}`,
+            vertical,
+            agent,
+            skills: approvedSkills,
+            mcps: enabledMcps,
+            plugins: enabledPlugins,
+            brainMemories,
+          });
+          briefPath = materialized.briefPath;
+          promptText = materialized.compactInitialPrompt;
+        } catch {
+          // Proceed with direct prompt if directory is read-only
+        }
+
+        const requestedPaneId = `kepler-${sessionId.slice(-6)}`;
+        const launch = await spawnHerdrPane({
+          paneId: requestedPaneId,
+          cliBinary: profile?.binary ?? cliId,
+          workingDirectory,
+          initialPrompt: promptText,
+          machineLabel,
+        });
+        const resolvedPaneId = launch.nativePaneId || requestedPaneId;
+
+        const herdrSession: import('../../shared/commandCenter').HerdrSession = {
+          id: sessionId,
+          paneId: resolvedPaneId,
+          cliId: profile?.id ?? cliId,
+          cliName: profile?.name ?? cliId,
+          supportTier: profile?.supportTier ?? 'terminal_state_only',
+          executionMode: launch.executionMode,
+          machineLabel,
+          projectId: plan.projectId,
+          repositoryId: repo.id,
+          workingDirectory,
+          branchName,
+          baseCommitSha,
+          baseBranch,
+          briefPath,
+          planId: plan.id,
+          stepId: step.id,
+          verticalId: step.verticalId,
+          agentId: agent?.id,
+          title: `[DAG] ${step.title}`.slice(0, 120),
+          state: launch.ok ? 'running' : 'failed',
+          lastActivityAt: ts,
+          budgetLimitUsd: agent?.maxCostPerRunUsd,
+          terminalBuffer: [
+            {
+              timestamp: ts,
+              stream: 'system',
+              text: launch.ok
+                ? `Auto-dispatched Brain DAG step "${step.title}" onto Herdr pane ${resolvedPaneId} (${profile?.name ?? cliId}).`
+                : `Herdr dispatch unavailable (${launch.executionMode}): ${launch.output}`,
+            },
+          ],
+          createdBy: user.email,
+          createdAt: ts,
+          updatedAt: ts,
+        };
+
+        state.herdrSessions.unshift(herdrSession);
+        dispatchedHerdrSessions.push(herdrSession);
+        step.startedAt = ts;
+        if (launch.ok) {
+          step.status = 'running';
+          step.outputSummary = `Live Herdr pane ${resolvedPaneId} (${profile?.name ?? cliId}) running in ${branchName ? `worktree ${branchName}` : workingDirectory}.`;
+        } else {
+          step.status = 'review_required';
+          step.outputSummary = `Plan step authorized & context materialized. ${launch.output}`;
+        }
+        runtimeNotice = step.outputSummary;
+
+        void emitOtelSpan(store, {
+          name: 'brain.dag.herdr_dispatch',
+          operation: 'herdr_session',
+          projectId: plan.projectId,
+          verticalId: step.verticalId,
+          agentId: agent?.id,
+          status: launch.ok ? 'ok' : 'error',
+          durationMs: Date.now() - stepStarted,
+          errorMessage: launch.ok ? undefined : launch.output,
+          attributes: {
+            'brain.plan_id': plan.id,
+            'brain.step_id': step.id,
+            'herdr.cli_id': cliId,
+            'herdr.pane_id': resolvedPaneId,
+          },
+        });
+        continue;
       }
 
-      const agent = step.assignedAgentId
-        ? state.agents.find((a) => a.id === step.assignedAgentId)
-        : selectBestAgentForVertical(step.verticalId, state.agents, plan.projectId);
-
+      // Priority 2: External OpenHands Agent Server when explicitly configured
       if (agent && agent.provider === 'openhands') {
         const ohInt = state.integrations.find((i) => i.id === 'openhands');
         const endpoint = agent.endpointUrl || ohInt?.endpointUrl;
         if (endpoint) {
           const ohKey = store.getIntegrationSecret('openhands');
-          const repo = state.repositories.find((r) => r.projectId === plan.projectId);
           const dispatch = await dispatchOpenHandsRun(endpoint, ohKey, {
             prompt: `${step.title}\n\nPlan objective: ${plan.objective}`,
             repository: repo?.fullName,
@@ -927,17 +1093,25 @@ export function createBrainRouter(store: CommandCenterStore, helpers: BrainRoute
         } else {
           step.status = 'review_required';
           step.startedAt = ts;
-          step.outputSummary = 'Authorized — OpenHands Agent Server is NOT CONNECTED (configure in Governance -> Integrations) or execute manually and attach evidence.';
+          step.outputSummary = 'Authorized — OpenHands Agent Server is NOT CONNECTED (configure in Governance -> Integrations) or attach a local repository to run on Herdr.';
           runtimeNotice = step.outputSummary;
         }
       } else {
         step.status = 'review_required';
         step.startedAt = ts;
         step.outputSummary = agent
-          ? `Authorized for ${agent.name} (${agent.provider}, adapter=${agent.adapterStatus}). Attach verifiable evidence to complete.`
-          : 'Authorized for manual/external execution (no connected agent assigned). Attach verifiable evidence to complete.';
+          ? `Authorized for ${agent.name} (${agent.provider}, adapter=${agent.adapterStatus}). Attach a local repository to auto-dispatch on Herdr or record verifiable evidence.`
+          : 'Authorized for execution. Attach a local repository to auto-dispatch on Herdr or record verifiable evidence.';
         runtimeNotice = step.outputSummary;
       }
+    }
+
+    if (dispatchedHerdrSessions.length > 0) {
+      realtimeBus.publish('herdr:updated', dispatchedHerdrSessions[0].id, {
+        event: 'dag_auto_dispatch',
+        planId: plan.id,
+        count: dispatchedHerdrSessions.length,
+      });
     }
 
     // Track model route usage count if a configured route was selected
@@ -957,8 +1131,8 @@ export function createBrainRouter(store: CommandCenterStore, helpers: BrainRoute
       status: dispatchedRuns.some((r) => r.status === 'failed') ? 'error' : 'active',
       title: '8. Authorized execution triggered',
       detail: runtimeNotice,
-      verticalId: step?.verticalId,
-      agentId: step?.assignedAgentId,
+      verticalId: primaryStep?.verticalId,
+      agentId: primaryStep?.assignedAgentId,
     };
     emitBrainEvent(plan.sessionId, execEvent);
 
@@ -970,10 +1144,10 @@ export function createBrainRouter(store: CommandCenterStore, helpers: BrainRoute
       resourceType: 'orchestration_plan',
       resourceId: plan.id,
       outcome: 'success',
-      details: `Triggered execution for plan ${plan.id}: ${runtimeNotice}`,
+      details: `Triggered execution for plan ${plan.id} (herdr=${dispatchedHerdrSessions.length}, openhands=${dispatchedRuns.length}): ${runtimeNotice}`,
     });
 
-    res.json({ plan, dispatchedRuns, runtimeNotice });
+    res.json({ plan, dispatchedRuns, dispatchedHerdrSessions, runtimeNotice });
   });
 
   // Attach verifiable evidence to a plan or step

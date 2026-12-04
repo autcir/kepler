@@ -1,10 +1,13 @@
 import { useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
 import {
   ArrowRight,
+  BookOpen,
+  Bot,
   FolderGit2,
   Layers,
   Plus,
   Sparkles,
+  Store,
   Terminal,
 } from 'lucide-react';
 import type {
@@ -41,6 +44,9 @@ export interface ActiveWorkspaceCanvasProps {
   busy: boolean;
   canManage: boolean;
   skillsCount: number;
+  activeMcpCount?: number;
+  activePluginCount?: number;
+  bestPracticesCount?: number;
   composerElement: ReactNode;
   mcpOptionsElement?: ReactNode;
   onChangeDockProject: (projectId: string) => void;
@@ -53,6 +59,7 @@ export interface ActiveWorkspaceCanvasProps {
   onSpawnSquad: () => void;
   onOpenAgentStudio: (mode: AgentStudioMode) => void;
   onOpenMarket: () => void;
+  onOpenRepoStudy?: () => void;
   onOpenParallelGrid: () => void;
   onProjectCreated: (project: Project) => void;
   onRefreshAll: () => Promise<void>;
@@ -68,6 +75,10 @@ export function ActiveWorkspaceCanvas({
   starters,
   dockProjectId,
   dockRepoId,
+  skillsCount,
+  activeMcpCount = 0,
+  activePluginCount = 0,
+  bestPracticesCount = 0,
   composerElement,
   mcpOptionsElement,
   onChangeDockProject,
@@ -75,6 +86,9 @@ export function ActiveWorkspaceCanvas({
   onSelectStarter,
   onOpenMission,
   onFocusSession,
+  onOpenAgentStudio,
+  onOpenMarket,
+  onOpenRepoStudy,
   onProjectCreated,
   onRefreshAll,
   onToast,
@@ -189,6 +203,27 @@ export function ActiveWorkspaceCanvas({
         <section className="kp-ag-composer-wrap" aria-label="Agent chat composer">
           {composerElement}
           {mcpOptionsElement}
+          <div className="kp-ag-quick-strip" aria-label="Workspace dynamic tools">
+            <span className="kp-ag-stack-meta">
+              {skillsCount} skills · {activeMcpCount} MCP · {activePluginCount} plugins · {bestPracticesCount} Brain lessons
+            </span>
+            <div className="kp-ag-quick-links">
+              {onOpenRepoStudy && (
+                <button type="button" className="kp-ag-subtle-btn" onClick={onOpenRepoStudy}>
+                  <BookOpen size={11} />
+                  <span>Study Codebase &amp; Lessons</span>
+                </button>
+              )}
+              <button type="button" className="kp-ag-subtle-btn" onClick={onOpenMarket}>
+                <Store size={11} />
+                <span>IDE Store</span>
+              </button>
+              <button type="button" className="kp-ag-subtle-btn" onClick={() => onOpenAgentStudio('agent')}>
+                <Bot size={11} />
+                <span>Custom Agents</span>
+              </button>
+            </div>
+          </div>
         </section>
 
         {/* Quiet 3-Item Starter Suggestions */}

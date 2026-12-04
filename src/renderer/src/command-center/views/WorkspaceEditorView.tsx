@@ -2,22 +2,25 @@ import { previewUrl } from '../../../../shared/workspaceBrowser';
 import { WorkspaceTerminal } from './WorkspaceTerminal';
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Code, File, Folder, FolderGit2, RefreshCw, Terminal } from 'lucide-react';
+import { CheckCircle2, Code, File, Folder, FolderGit2, GitCommit, Play, Puzzle, RefreshCw, ShieldAlert, Terminal, Wrench } from 'lucide-react';
 import { basicSetup, EditorView } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
 import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
 import { json } from '@codemirror/lang-json';
 import { api } from '../apiClient';
+import type { InstalledPlugin } from '../../../../shared/storeCatalog';
 import type { WorkspaceCommand, WorkspaceDefinition, WorkspaceEntry, WorkspaceGitState, WorkspaceJob, WorkspaceLanguageResult, WorkspaceMatch, WorkspaceText } from '../../../../shared/workspaceEditor';
 
-function CodeSurface({ file, onEdit, jump, onDefinition }: {
-  file: WorkspaceText; onEdit: (text: string) => void; jump?: { path: string; line: number };
+function CodeSurface({ file, projectId, onEdit, jump, onDefinition }: {
+  file: WorkspaceText; projectId?: string; onEdit: (text: string) => void; jump?: { path: string; line: number };
   onDefinition: (location: WorkspaceDefinition) => void;
 }) {
   const languageBridge = window.yoji?.workspaceEditor;
   const [languageResult, setLanguageResult] = useState<(WorkspaceLanguageResult & { source: string; from: number; to: number })>();
   const [definitions, setDefinitions] = useState<WorkspaceDefinition[]>();
+  const [webHover, setWebHover] = useState<{ symbol: string; signature: string; documentation?: string; definedIn: string; line: number } | null>(null);
+  const [symbolQuery, setSymbolQuery] = useState('');
   const [languageBusy, setLanguageBusy] = useState(false);
   const [languageError, setLanguageError] = useState('');
   const parent = useRef<HTMLDivElement>(null);
@@ -64,9 +67,10 @@ function CodeSurface({ file, onEdit, jump, onDefinition }: {
     view.dispatch({ selection: { anchor: view.state.doc.line(Math.min(jump.line, view.state.doc.lines)).from }, scrollIntoView: true });
     view.focus();
   }, [file.path, jump]);
+
   async function getSuggestions() {
     const view = editor.current;
-    if (!view || !languageBridge) return;
+    if (!view) return;
     const source = view.state.doc.toString();
     const to = view.state.selection.main.head;
     const currentLine = view.state.doc.lineAt(to);
@@ -74,74 +78,177 @@ function CodeSurface({ file, onEdit, jump, onDefinition }: {
     setLanguageBusy(true);
     setLanguageError('');
     setLanguageResult(undefined);
+    setWebHover(null);
     try {
-      const result = await languageBridge.suggest(file.path, source, currentLine.number - 1, to - currentLine.from);
-      setLanguageResult({ ...result, source, from: to - prefix.length, to });
+      if (languageBridge) {
+        const result = await languageBridge.suggest(file.path, source, currentLine.number - 1, to - currentLine.from);
+        setLanguageResult({ ...result, source, from: to - prefix.length, to });
+      } else {
+        const intel = await api.queryWorkspaceCodeIntel({
+          filePath: file.path,
+          line: currentLine.number - 1,
+          column: to - currentLine.from,
+          symbol: symbolQuery.trim() || undefined,
+          content: source,
+          projectId,
+        });
+        setWebHover(intel.hover);
+        setLanguageResult({ suggestions: intel.suggestions, diagnostics: [], source, from: to - prefix.length, to });
+      }
     } catch (error) {
-      setLanguageError(error instanceof Error ? error.message : 'The language server did not respond.');
+      setLanguageError(error instanceof Error ? error.message : 'Code intelligence did not respond.');
     } finally {
       setLanguageBusy(false);
     }
   }
 
-  async function findDefinition() {
+  async function findDefinition(explicitSymbol?: string) {
     const view = editor.current;
-    if (!view || !languageBridge) return;
+    if (!view) return;
     const cursor = view.state.selection.main.head;
     const line = view.state.doc.lineAt(cursor);
     setLanguageBusy(true);
     setLanguageError('');
     setDefinitions(undefined);
+    setWebHover(null);
     try {
-      const locations = await languageBridge.definition(file.path, view.state.doc.toString(), line.number - 1, cursor - line.from);
-      if (locations.length === 1) onDefinition(locations[0]);
-      else setDefinitions(locations);
+      if (languageBridge && !explicitSymbol) {
+        const locations = await languageBridge.definition(file.path, view.state.doc.toString(), line.number - 1, cursor - line.from);
+        if (locations.length === 1) onDefinition(locations[0]);
+        else setDefinitions(locations);
+      } else {
+        const intel = await api.queryWorkspaceCodeIntel({
+          filePath: file.path,
+          line: line.number - 1,
+          column: cursor - line.from,
+          symbol: (explicitSymbol ?? symbolQuery).trim() || undefined,
+          content: view.state.doc.toString(),
+          projectId,
+        });
+        setWebHover(intel.hover);
+        const mapped: WorkspaceDefinition[] = intel.definitions.map((d) => ({
+          path: d.path,
+          line: d.line,
+          column: d.column,
+        }));
+        setDefinitions(mapped);
+        if (intel.symbol && !symbolQuery) setSymbolQuery(intel.symbol);
+      }
     } catch (error) {
-      setLanguageError(error instanceof Error ? error.message : 'The language server did not respond.');
+      setLanguageError(error instanceof Error ? error.message : 'Code intelligence did not respond.');
     } finally { setLanguageBusy(false); }
   }
 
-  return <>
-    <div className="vdo-code-surface" ref={parent} />
-    {languageBridge && /\.(?:[cm]?[jt]sx?|rs)$/i.test(file.path) && <div className="vdo-code-suggestions">
-      <button type="button" className="cc-btn cc-btn-sm" title="Request code suggestions at the cursor"
-        disabled={languageBusy} onClick={() => void getSuggestions()}>{languageBusy ? 'Getting suggestions…' : 'Code suggestions'}</button>
-      <button type="button" className="cc-btn cc-btn-sm" disabled={languageBusy} onClick={() => void findDefinition()}>Go to definition</button>
-      {definitions && (definitions.length ? <ul>
-        {definitions.map((location) => <li key={JSON.stringify(location)}>
-          <button type="button" className="cc-btn cc-btn-sm" onClick={() => onDefinition(location)}>{location.path}:{location.line}</button>
-        </li>)}
-      </ul> : <p>No definition found in this project.</p>)}
-      {languageError && <p role="status">{languageError}</p>}
-      {languageResult && <>
-        {languageResult.suggestions.length > 0 ? <div className="vdo-workspace-actions" aria-label="Code suggestions">
-          {languageResult.suggestions.slice(0, 24).map((suggestion) => <button key={suggestion} type="button" className="cc-btn cc-btn-sm"
-            onClick={() => {
-              const view = editor.current;
-              if (!view) return;
-              if (view.state.doc.toString() !== languageResult.source) {
-                setLanguageError('The file changed. Request suggestions again.');
-                setLanguageResult(undefined);
-                return;
-              }
-              view.dispatch({ changes: { from: languageResult.from, to: languageResult.to, insert: suggestion },
-                selection: { anchor: languageResult.from + suggestion.length } });
-              view.focus();
-              setLanguageResult(undefined);
-            }}>{suggestion}</button>)}
-        </div> : <p>No suggestions at the cursor.</p>}
-        {languageResult.diagnostics.length > 0 && <ul aria-label="Language server diagnostics">
-          {languageResult.diagnostics.map(({ line, message }, index) => <li key={index}>Line {line} · {message}</li>)}
-        </ul>}
-      </>}
-    </div>}
-  </>;
+  const supportsCodeIntel = /\.(?:[cm]?[jt]sx?|py|rs|go)$/i.test(file.path);
+
+  return (
+    <div
+      onKeyDown={(event) => {
+        if (event.key === 'F12' && supportsCodeIntel) {
+          event.preventDefault();
+          void findDefinition();
+        }
+      }}
+    >
+      <div className="vdo-code-surface" ref={parent} />
+      {supportsCodeIntel && (
+        <div className="vdo-code-suggestions">
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+            <button type="button" className="cc-btn cc-btn-sm" title="Request symbol hover & suggestions at the cursor"
+              disabled={languageBusy} onClick={() => void getSuggestions()}>
+              {languageBusy ? 'Analyzing…' : languageBridge ? 'Code suggestions' : 'Symbol Hover'}
+            </button>
+            <button type="button" className="cc-btn cc-btn-sm" title="Go to definition (F12)"
+              disabled={languageBusy} onClick={() => void findDefinition()}>
+              Go to Definition (F12)
+            </button>
+            {!languageBridge && (
+              <form
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void findDefinition(symbolQuery);
+                }}
+              >
+                <input
+                  aria-label="Lookup workspace symbol"
+                  className="cc-input cc-mono"
+                  style={{ height: 26, fontSize: 11.5, width: 170 }}
+                  placeholder="Lookup symbol…"
+                  value={symbolQuery}
+                  onChange={(e) => setSymbolQuery(e.target.value)}
+                />
+                <button type="submit" className="cc-btn cc-btn-sm" disabled={languageBusy || !symbolQuery.trim()}>
+                  Find Symbol
+                </button>
+              </form>
+            )}
+          </div>
+
+          {webHover && (
+            <div
+              aria-label="Symbol hover details"
+              style={{
+                marginTop: 6,
+                padding: '6px 9px',
+                borderRadius: 6,
+                border: '1px solid var(--cc-border)',
+                background: 'var(--cc-bg)',
+                fontSize: 11.5,
+              }}
+            >
+              <div className="cc-mono" style={{ color: 'var(--cc-accent)', fontWeight: 600 }}>
+                {webHover.signature}
+              </div>
+              {webHover.documentation && (
+                <div style={{ color: 'var(--cc-text-2)', marginTop: 3 }}>{webHover.documentation}</div>
+              )}
+              <div className="cc-mono" style={{ color: 'var(--cc-text-3)', fontSize: 10.5, marginTop: 3 }}>
+                Defined in {webHover.definedIn}:{webHover.line}
+              </div>
+            </div>
+          )}
+
+          {definitions && (definitions.length ? <ul style={{ marginTop: 6 }}>
+            {definitions.map((location) => <li key={JSON.stringify(location)}>
+              <button type="button" className="cc-btn cc-btn-sm cc-mono" onClick={() => onDefinition(location)}>
+                {location.path}:{location.line}
+              </button>
+            </li>)}
+          </ul> : <p>No definition found in this project.</p>)}
+          {languageError && <p role="status">{languageError}</p>}
+          {languageResult && <>
+            {languageResult.suggestions.length > 0 ? <div className="vdo-workspace-actions" aria-label="Code suggestions">
+              {languageResult.suggestions.slice(0, 24).map((suggestion) => <button key={suggestion} type="button" className="cc-btn cc-btn-sm"
+                onClick={() => {
+                  const view = editor.current;
+                  if (!view) return;
+                  if (view.state.doc.toString() !== languageResult.source) {
+                    setLanguageError('The file changed. Request suggestions again.');
+                    setLanguageResult(undefined);
+                    return;
+                  }
+                  view.dispatch({ changes: { from: languageResult.from, to: languageResult.to, insert: suggestion },
+                    selection: { anchor: languageResult.from + suggestion.length } });
+                  view.focus();
+                  setLanguageResult(undefined);
+                }}>{suggestion}</button>)}
+            </div> : null}
+            {languageResult.diagnostics.length > 0 && <ul aria-label="Language server diagnostics">
+              {languageResult.diagnostics.map(({ line, message }, index) => <li key={index}>Line {line} · {message}</li>)}
+            </ul>}
+          </>}
+        </div>
+      )}
+    </div>
+  );
 }
 
 type Draft = WorkspaceText & { edited: string };
 
 interface WorkspaceEditorProps {
   projectId?: string;
+  plugins?: InstalledPlugin[];
   onWorkspaceAttached?: () => Promise<void>;
   onDirty?: (dirty: boolean) => void;
   directoryHint?: string;
@@ -178,6 +285,7 @@ function buildDirectoryEntries(allPaths: string[], currentDir: string): Workspac
 
 export function WorkspaceEditorView({
   projectId,
+  plugins = [],
   onWorkspaceAttached,
   onDirty,
   directoryHint,
@@ -196,6 +304,15 @@ export function WorkspaceEditorView({
   const [webAllPaths, setWebAllPaths] = useState<string[]>([]);
   const [webAttached, setWebAttached] = useState<boolean>(true);
   const [webShellOut, setWebShellOut] = useState<{ command: string; ok: boolean; stdout: string; stderr: string; durationMs: number } | null>(null);
+  const [pluginResult, setPluginResult] = useState<{
+    ok: boolean;
+    action: string;
+    pluginName: string;
+    filePath?: string;
+    findings: Array<{ line: number; severity: 'high' | 'medium' | 'info'; rule: string; message: string }>;
+    output: string;
+    durationMs: number;
+  } | null>(null);
   const [filter, setFilter] = useState('');
   const [newName, setNewName] = useState('');
   const [query, setQuery] = useState('');
@@ -240,10 +357,10 @@ export function WorkspaceEditorView({
     return () => window.removeEventListener('beforeunload', confirmExit);
   }, [dirty]);
 
-  const loadWebWorkspace = useCallback(async () => {
+  const loadWebWorkspace = useCallback(async (overrideProjectId?: string) => {
     if (bridge) return;
     try {
-      const res = await api.getWorkspaceFiles(projectId);
+      const res = await api.getWorkspaceFiles(overrideProjectId ?? projectId);
       setWebAttached(res.attached);
       if (res.attached) {
         const paths = res.files.map((f) => f.path);
@@ -297,6 +414,24 @@ export function WorkspaceEditorView({
     setWebShellOut(res);
   }
 
+  const enabledPlugins = useMemo(() => plugins.filter((p) => p.enabled), [plugins]);
+  const hasPlugin = useCallback(
+    (slug: string, cat: InstalledPlugin['category']) =>
+      enabledPlugins.some((p) => p.slug === slug || p.category === cat),
+    [enabledPlugins],
+  );
+
+  async function runPluginAction(
+    action: 'typecheck_workspace' | 'run_file_tests' | 'lint_file' | 'git_blame_file' | 'security_scan_file',
+  ) {
+    const res = await api.runWorkspacePluginAction({
+      action,
+      filePath: draft?.path,
+      projectId,
+    });
+    setPluginResult(res);
+  }
+
   async function run(task: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -345,12 +480,18 @@ export function WorkspaceEditorView({
       await switchFolder(() => bridge.openFolder(directoryHint));
       return;
     }
-    if (projectId) {
-      const res = await api.attachCurrentWorkspace(projectId);
-      setMessage(`Attached ${res.repository.fullName} (${res.repository.defaultBranch})`);
-      await onWorkspaceAttached?.();
+    let targetProjectId = projectId;
+    if (!targetProjectId) {
+      const created = await api.createProject({
+        name: 'Kepler Workspace',
+        description: 'Local workspace checkout',
+      });
+      targetProjectId = created.project.id;
     }
-    await loadWebWorkspace();
+    const res = await api.attachCurrentWorkspace(targetProjectId);
+    setMessage(`Attached ${res.repository.fullName} (${res.repository.defaultBranch})`);
+    await onWorkspaceAttached?.();
+    await loadWebWorkspace(targetProjectId);
   }
 
   const lastFolderRequest = useRef(0);
@@ -559,11 +700,11 @@ export function WorkspaceEditorView({
           <button type="button" className="cc-btn cc-btn-primary" disabled={busy} onClick={() => void run(openFolder)}>
             {directoryHint && root !== directoryHint ? 'Open mission folder' : 'Open folder'}
           </button>
-        ) : (
+        ) : root ? (
           <button type="button" className="cc-btn cc-btn-primary" disabled={busy} onClick={() => void run(openFolder)}>
-            {root ? <><RefreshCw size={13} /> Refresh files</> : <><FolderGit2 size={13} /> Attach Local Workspace</>}
+            <RefreshCw size={13} /> Refresh files
           </button>
-        )}
+        ) : null}
         {bridge && <button type="button" className="cc-btn" aria-expanded={showClone} disabled={busy}
           onClick={() => setShowClone((value) => !value)}>Clone GitHub repo</button>}
         {root && onAskAboutFolder && <button type="button" className="cc-btn" disabled={busy}
@@ -623,12 +764,54 @@ export function WorkspaceEditorView({
               <button type="button" className="cc-btn" disabled={busy} onClick={() => void run(reload)}>Reload</button>
               <button type="button" className="cc-btn cc-btn-primary" disabled={busy || draft.text === draft.edited}
                 onClick={() => void run(save)}>Save</button>
+              {!bridge && enabledPlugins.length > 0 && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, marginLeft: 'auto', flexWrap: 'wrap' }} role="group" aria-label="Active IDE plugin actions">
+                  <span className="cc-row-meta" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                    <Puzzle size={11} style={{ color: 'var(--cc-accent)' }} />
+                    Plugins:
+                  </span>
+                  {hasPlugin('security-sast-scanner', 'security') && (
+                    <button type="button" className="cc-btn cc-btn-sm" disabled={busy} onClick={() => void run(() => runPluginAction('security_scan_file'))}>
+                      <ShieldAlert size={11} /> Security Guard
+                    </button>
+                  )}
+                  {hasPlugin('eslint-autofix-guard', 'lint') && (
+                    <button type="button" className="cc-btn cc-btn-sm" disabled={busy} onClick={() => void run(() => runPluginAction('lint_file'))}>
+                      <Wrench size={11} /> Lint File
+                    </button>
+                  )}
+                  {hasPlugin('gitlens-diff-inspector', 'git') && (
+                    <button type="button" className="cc-btn cc-btn-sm" disabled={busy} onClick={() => void run(() => runPluginAction('git_blame_file'))}>
+                      <GitCommit size={11} /> Git History
+                    </button>
+                  )}
+                  {hasPlugin('typescript-strict-lsp', 'language') && (
+                    <button type="button" className="cc-btn cc-btn-sm" disabled={busy} onClick={() => void run(() => runPluginAction('typecheck_workspace'))}>
+                      <CheckCircle2 size={11} /> Typecheck
+                    </button>
+                  )}
+                  {hasPlugin('vitest-runner-bridge', 'testing') && /\.(test|spec)\.(ts|tsx|js|mjs)$/i.test(draft.path) && (
+                    <button type="button" className="cc-btn cc-btn-sm" disabled={busy} onClick={() => void run(() => runPluginAction('run_file_tests'))}>
+                      <Play size={11} /> Run Tests
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-            <CodeSurface onDefinition={(location) => void run(async () => {
+            <CodeSurface projectId={projectId} onDefinition={(location) => void run(async () => {
               await openEntry({ path: location.path, name: location.path, directory: false });
               setJump(location);
             })} jump={jump} key={`${draft.path}:${generation}`} file={{ ...draft, text: draft.edited }} onEdit={(edited) =>
               setDrafts((existing) => existing.map((file) => file.path === draft.path ? { ...file, edited } : file))} />
+            {pluginResult && (
+              <details open className="vdo-editor-diff" aria-label="IDE plugin diagnostics">
+                <summary>
+                  <Puzzle size={12} style={{ verticalAlign: 'middle', marginRight: 5, color: pluginResult.ok ? 'var(--cc-ok)' : 'var(--cc-danger)' }} />
+                  {pluginResult.pluginName} · {pluginResult.ok ? 'PASSED' : 'ISSUES FOUND'} · {pluginResult.findings.length} findings · {pluginResult.durationMs}ms
+                </summary>
+                <pre style={{ marginTop: 6 }}>{pluginResult.output}</pre>
+              </details>
+            )}
           </>}
           {!draft && <p><Code size={16} /> Select a file from the explorer to edit.</p>}
           {taskHost ? createPortal(projectTasks, taskHost) : projectTasks}

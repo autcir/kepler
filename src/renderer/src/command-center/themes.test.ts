@@ -2,15 +2,15 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   AUTCIR_THEMES,
-  filterThemes,
+  filterThemesByCollection,
   getThemeById,
   resolveThemeId,
-  toggleLightDarkTheme,
 } from './themes';
 
-test('theme registry includes Antigravity, Claude Design.md, and Omarchy palettes', () => {
-  assert.ok(AUTCIR_THEMES.length >= 9);
+test('theme registry includes Kepler, Antigravity, Design.md, and Omarchy IDE palettes', () => {
+  assert.ok(AUTCIR_THEMES.length >= 10);
   const ids = new Set(AUTCIR_THEMES.map((t) => t.id));
+  assert.ok(ids.has('vdo-studio'));
   assert.ok(ids.has('antigravity-dark'));
   assert.ok(ids.has('claude-parchment'));
   assert.ok(ids.has('catppuccin-mocha'));
@@ -21,27 +21,22 @@ test('theme registry includes Antigravity, Claude Design.md, and Omarchy palette
   assert.ok(ids.has('rose-pine'));
 });
 
-test('resolveThemeId maps legacy dark/light values and falls back safely', () => {
-  assert.equal(resolveThemeId('dark'), 'antigravity-dark');
-  assert.equal(resolveThemeId('light'), 'antigravity-light');
+test('resolveThemeId resolves explicit IDE themes and falls back safely', () => {
   assert.equal(resolveThemeId('catppuccin-mocha'), 'catppuccin-mocha');
-  assert.equal(resolveThemeId('unknown-theme'), 'antigravity-dark');
-  assert.equal(resolveThemeId(null), 'antigravity-dark');
-});
-
-test('toggleLightDarkTheme pairs Catppuccin and Antigravity cleanly', () => {
-  assert.equal(toggleLightDarkTheme('catppuccin-mocha'), 'catppuccin-latte');
-  assert.equal(toggleLightDarkTheme('catppuccin-latte'), 'catppuccin-mocha');
-  assert.equal(toggleLightDarkTheme('antigravity-dark'), 'antigravity-light');
-  assert.equal(toggleLightDarkTheme('tokyo-night'), 'claude-parchment');
+  assert.equal(resolveThemeId('tokyo-night'), 'tokyo-night');
+  assert.equal(resolveThemeId('unknown-theme'), 'vdo-studio');
+  assert.equal(resolveThemeId(null), 'vdo-studio');
   assert.equal(getThemeById('claude-parchment').palette.accent, '#c96442');
 });
 
-test('filterThemes narrows by mode and search query', () => {
-  const lightThemes = filterThemes('light');
-  assert.ok(lightThemes.every((t) => t.mode === 'light'));
-  assert.ok(lightThemes.some((t) => t.id === 'claude-parchment'));
+test('filterThemesByCollection narrows by IDE theme collection and search query', () => {
+  const omarchyThemes = filterThemesByCollection('omarchy');
+  assert.ok(omarchyThemes.length >= 6);
+  assert.ok(omarchyThemes.every((t) => t.family === 'Omarchy'));
 
-  const omarchyCat = filterThemes('all', 'catppuccin');
-  assert.equal(omarchyCat.length, 2);
+  const editorialThemes = filterThemesByCollection('editorial');
+  assert.ok(editorialThemes.some((t) => t.id === 'claude-parchment'));
+
+  const catppuccin = filterThemesByCollection('all', 'catppuccin');
+  assert.equal(catppuccin.length, 2);
 });

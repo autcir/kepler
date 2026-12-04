@@ -243,6 +243,10 @@ export interface Agent {
   assignedVerticalIds: string[];
   assignedSkillSlugs?: string[];
   assignedMcpServerIds?: string[];
+  assignedPluginIds?: string[];
+  preferredCliId?: string;
+  maxConcurrentRuns?: number;
+  maxCostPerRunUsd?: number;
   systemPrompt?: string;
   projectPermissions: string[];
   repositoryPermissions: string[];
@@ -465,12 +469,33 @@ export interface IntegrationPublic {
   rateLimitRemaining?: number;
 }
 
+export interface TeamInvite {
+  id: string;
+  email: string;
+  role: Role;
+  invitedByUserId: string;
+  invitedByEmail: string;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  expiresAt: string;
+  acceptedAt?: string;
+  createdAt: string;
+}
+
+export interface OidcProviderPublic {
+  id: 'github' | 'google' | 'okta';
+  label: string;
+  configured: boolean;
+  issuerUrl?: string;
+  clientId?: string;
+}
+
 export interface AuthStatus {
   claimed: boolean;
   passcodeEnabled: boolean;
   organizationName: string;
   erosConfigured: boolean;
   ephemeralEncryptionKey: boolean;
+  oidcProviders?: OidcProviderPublic[];
 }
 
 export interface OverviewSummary {
@@ -527,6 +552,7 @@ export interface EngineeringVertical {
   authorizedTools: string[];
   assignedSkillSlugs?: string[];
   assignedMcpServerIds?: string[];
+  assignedPluginIds?: string[];
   accessibleRepositoryIds: string[];
   configuredModelRouteIds: string[];
   operationalLimits: VerticalOperationalLimits;
@@ -542,7 +568,12 @@ export type MemoryType =
   | 'project'
   | 'repository'
   | 'architecture'
+  | 'architecture_decision'
   | 'engineering_decision'
+  | 'best_practice'
+  | 'lesson_learned'
+  | 'coding_convention'
+  | 'security_guardrail'
   | 'technical_debt'
   | 'agent'
   | 'run_history'
@@ -1279,6 +1310,7 @@ export interface TelemetrySpan {
   attributes: Record<string, string | number | boolean>;
   startedAt: string;
   endedAt: string;
+  exportedToOtlp?: boolean;
 }
 
 export interface SbomComponent {
@@ -1655,6 +1687,58 @@ export interface HerdrStructuredEvidence {
   attachedEvidenceId?: string;
 }
 
+export type HerdrControlKey = 'enter' | 'esc' | 'ctrl+c' | 'y' | 'n' | 'tab' | 'up' | 'down' | 'space';
+
+export interface HerdrMachine {
+  id: string;
+  label: string;
+  sshHost: string;
+  sshUser?: string;
+  port?: number;
+  status: 'connected' | 'unreachable' | 'unverified';
+  lastCheckedAt?: string;
+  lastError?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HerdrUsageTelemetry {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  lastParsedAt: string;
+}
+
+export interface HerdrReconcileResult {
+  checkedAt: string;
+  discoveredPanes: number;
+  reattachedCount: number;
+  adoptedCount: number;
+  stoppedOrphanCount: number;
+  adoptedSessionIds: string[];
+  stoppedSessionIds: string[];
+  detail: string;
+}
+
+export interface HerdrDiffFileSummary {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface HerdrDiffSummary {
+  sessionId: string;
+  branchName?: string;
+  baseCommitSha?: string;
+  currentCommitSha?: string;
+  files: HerdrDiffFileSummary[];
+  diffText: string;
+  clean: boolean;
+}
+
 export interface HerdrSession {
   id: string;
   paneId: string;
@@ -1662,23 +1746,40 @@ export interface HerdrSession {
   cliName: string;
   supportTier: HerdrCliSupportTier;
   executionMode: 'live_herdr_cli' | 'live_herdr_socket' | 'herdr_not_installed';
+  machineId?: string;
+  machineLabel?: string;
   projectId?: string;
   repositoryId?: string;
   repositoryFullName?: string;
   workingDirectory: string;
+  branchName?: string;
   baseCommitSha?: string;
   baseBranch?: string;
   worktreeClosedAt?: string;
+  briefPath?: string;
   verticalId?: string;
   brainSessionId?: string;
+  streamSessionId?: string;
   planId?: string;
   stepId?: string;
   workflowId?: string;
   agentId?: string;
   title: string;
   state: HerdrSessionState;
+  splitPaneIds?: string[];
+  activeSkillSlugs?: string[];
+  activeMcpServerIds?: string[];
+  activePluginIds?: string[];
   missionMcpTools?: string[];
+  usage?: HerdrUsageTelemetry;
+  costUsd?: number;
+  budgetLimitUsd?: number;
+  idleTimeoutMinutes?: number;
+  prUrl?: string;
+  prNumber?: number;
+  prMerged?: boolean;
   lastPrompt?: string;
+  lastActivityAt?: string;
   terminalBuffer: HerdrTerminalLine[];
   structuredEvidence?: HerdrStructuredEvidence;
   createdBy: string;
@@ -1698,6 +1799,7 @@ export interface HerdrRuntimeStatus {
   activePanesDiscovered: number;
   installedCliCount: number;
   totalCatalogClis: number;
+  machinesCount?: number;
   checkedAt: string;
   detail: string;
   remediationHint?: string;

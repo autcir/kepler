@@ -1,5 +1,5 @@
-import { useState, type FormEvent, type ReactElement } from 'react';
-import { CheckCircle2, Plus, RefreshCw, Shield, Trash2, Unplug, Save } from 'lucide-react';
+import { useEffect, useState, type FormEvent, type ReactElement } from 'react';
+import { CheckCircle2, Copy, Download, MailPlus, Plus, RefreshCw, Shield, Trash2, Unplug, Save } from 'lucide-react';
 import type {
   AuditEvent,
   AuditVerifyResult,
@@ -20,6 +20,7 @@ import type {
   Project,
   Repository,
   Role,
+  TeamInvite,
   UserPublic,
 } from '../../../../shared/commandCenter';
 import { api } from '../apiClient';
@@ -118,11 +119,15 @@ export function DocumentsGovernanceView({
   const [rtFallbackId, setRtFallbackId] = useState('');
   const [rtResolution, setRtResolution] = useState<ModelRouteResolution | null>(null);
 
-  // Add Member
+  // Add Member & Team Invites
   const [memName, setMemName] = useState('');
   const [memEmail, setMemEmail] = useState('');
   const [memPass, setMemPass] = useState('');
   const [memRole, setMemRole] = useState<Role>('developer');
+  const [invites, setInvites] = useState<TeamInvite[]>([]);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<Role>('developer');
+  const [createdInviteToken, setCreatedInviteToken] = useState<string | null>(null);
 
   // Add Budget
   const [bdgScope, setBdgScope] = useState<'organization' | 'project' | 'agent'>('organization');
@@ -130,6 +135,65 @@ export function DocumentsGovernanceView({
   const [bdgLimit, setBdgLimit] = useState('500');
   const [busy, setBusy] = useState(false);
   const [auditVerify, setAuditVerify] = useState<AuditVerifyResult | null>(null);
+
+  useEffect(() => {
+    if (mode !== 'governance' || govTab !== 'team') return;
+    void api
+      .listTeamInvites()
+      .then((res) => setInvites(res.invites))
+      .catch(() => undefined);
+  }, [mode, govTab]);
+
+  async function handleCreateInvite(e: FormEvent): Promise<void> {
+    e.preventDefault();
+    if (!inviteEmail.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api.createTeamInvite({ email: inviteEmail.trim(), role: inviteRole, ttlHours: 72 });
+      setInvites((prev) => [res.invite, ...prev]);
+      setCreatedInviteToken(res.inviteToken);
+      setInviteEmail('');
+      onToast(`Created 72h invite for ${res.invite.email} (${res.invite.role}). Copy the one-time token below.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to create team invite');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRevokeInvite(invite: TeamInvite): Promise<void> {
+    setBusy(true);
+    try {
+      await api.revokeTeamInvite(invite.id);
+      setInvites((prev) => prev.filter((item) => item.id !== invite.id));
+      onToast(`Revoked invite for ${invite.email}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to revoke invite');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleExportBackup(): Promise<void> {
+    setBusy(true);
+    try {
+      const data = await api.exportGovernanceBackup();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `kepler-backup-${data.exportedAt.slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      onToast(`Exported redacted workspace backup (schema v${data.schemaVersion}).`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to export backup');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleCreateDoc(e: FormEvent): Promise<void> {
     e.preventDefault();
@@ -886,6 +950,113 @@ export function DocumentsGovernanceView({
             </div>
             <button type="submit" className="cc-btn cc-btn-primary" disabled={busy}>Create Member</button>
           </form>
+
+          <div className="cc-panel" style={{ gridColumn: '1 / -1' }}>
+            <div className="cc-panel-head">
+              <div>
+                <h2 className="cc-panel-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <MailPlus size={14} /> Single-Use Team Invites ({invites.length})
+                </h2>
+                <span className="cc-panel-sub">
+                  SHA-256 hashed 72-hour invite tokens redeemed on the Sign-In screen. Tokens are shown once at creation.
+                </span>
+              </div>
+            </div>
+            <div className="cc-panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <form
+                onSubmit={(e) => void handleCreateInvite(e)}
+                style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}
+              >
+                <div className="cc-field" style={{ margin: 0, flex: '1 1 220px' }}>
+                  <label className="cc-label" htmlFor="cc-invite-email">Invitee Email</label>
+                  <input
+                    id="cc-invite-email"
+                    type="email"
+                    className="cc-input"
+                    placeholder="teammate@company.com"
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="cc-field" style={{ margin: 0, width: 160 }}>
+                  <label className="cc-label" htmlFor="cc-invite-role">RBAC Role</label>
+                  <select
+                    id="cc-invite-role"
+                    className="cc-select"
+                    value={inviteRole}
+                    onChange={(e) => setInviteRole(e.target.value as Role)}
+                  >
+                    {ROLES.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </div>
+                <button type="submit" className="cc-btn cc-btn-primary" disabled={busy || !inviteEmail.trim()}>
+                  <MailPlus size={13} /> Generate Invite Token
+                </button>
+              </form>
+
+              {createdInviteToken && (
+                <div className="cc-alert ok" role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <strong>One-Time Invite Token:</strong>{' '}
+                    <code className="cc-mono" style={{ wordBreak: 'break-all' }}>{createdInviteToken}</code>
+                  </div>
+                  <button
+                    type="button"
+                    className="cc-btn cc-btn-sm"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(createdInviteToken);
+                      onToast('Invite token copied to clipboard');
+                    }}
+                  >
+                    <Copy size={11} /> Copy Token
+                  </button>
+                </div>
+              )}
+
+              {invites.length > 0 && (
+                <table className="cc-table">
+                  <thead>
+                    <tr>
+                      <th>Email</th>
+                      <th>Role</th>
+                      <th>Status</th>
+                      <th>Expires</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {invites.map((inv) => (
+                      <tr key={inv.id}>
+                        <td className="cc-mono">{inv.email}</td>
+                        <td>{inv.role}</td>
+                        <td>
+                          <span className={`cc-status ${inv.status === 'pending' ? 'warn' : inv.status === 'accepted' ? 'ok' : 'danger'}`}>
+                            <span className="cc-status-dot" />
+                            {inv.status}
+                          </span>
+                        </td>
+                        <td className="cc-row-meta">{new Date(inv.expiresAt).toLocaleString()}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="cc-btn cc-btn-sm cc-btn-ghost"
+                            disabled={busy}
+                            aria-label={`Revoke invite for ${inv.email}`}
+                            onClick={() => void handleRevokeInvite(inv)}
+                          >
+                            <Trash2 size={12} /> Revoke
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -1118,9 +1289,14 @@ export function DocumentsGovernanceView({
               <h2 className="cc-panel-title">Tamper-Evident Audit Log ({auditLogs.length} events)</h2>
               <span className="cc-panel-sub">SHA-256 hash-chained append-only trail with secret redaction</span>
             </div>
-            <button type="button" className="cc-btn cc-btn-sm" onClick={() => void handleVerifyAuditChain()}>
-              <CheckCircle2 size={12} /> Verify Hash Chain
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button type="button" className="cc-btn cc-btn-sm" disabled={busy} onClick={() => void handleExportBackup()}>
+                <Download size={12} /> Export Redacted Backup
+              </button>
+              <button type="button" className="cc-btn cc-btn-sm" onClick={() => void handleVerifyAuditChain()}>
+                <CheckCircle2 size={12} /> Verify Hash Chain
+              </button>
+            </div>
           </div>
           {auditVerify && (
             <div className="cc-panel-body" style={{ paddingBottom: 0 }}>

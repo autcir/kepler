@@ -4,33 +4,60 @@ import { resolve } from 'node:path';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import type {
   Agent,
+  AgentSkill,
   BrainSession,
   EngineeringVertical,
+  HerdrControlKey,
+  HerdrMachine,
+  HerdrSession,
   MemoryEntry,
   OrchestrationPlan,
   OrchestrationStep,
-  ProjectIntelligenceIndex,
-  HerdrSession,
   Permission,
   Project,
+  ProjectIntelligenceIndex,
 } from '../../shared/commandCenter';
+import type { InstalledMcpServer, InstalledPlugin } from '../../shared/storeCatalog';
 import { retrieveScopedMemory } from '../brain/engine';
 import { createTelemetrySpan, evaluateGovernanceProposal } from '../governor/policyEngine';
+import { createGitHubPullRequest } from '../integrations/github';
 import {
+  ALLOWED_CONTROL_KEYS,
   buildHerdrPlanRouting,
   captureHerdrPaneOutput,
   extractStructuredEvidenceFromTerminal,
+  extractTelemetryFromHerdrOutput,
   getHerdrCliCatalog,
   getHerdrCliCatalogAsync,
   getHerdrCliDefinition,
+  probeHerdrMachine,
   probeHerdrRuntime,
-  sendPromptToHerdrPane,
+  registerHerdrMachineCli,
   respondToMissionMcpPrompt,
+  SAFE_MACHINE_LABEL_REGEX,
+  sendKeysToHerdrPane,
+  sendPromptToHerdrPane,
   spawnHerdrPane,
+  splitHerdrPane,
   stopHerdrPane,
   type MissionMcp,
+  type MultiCliMcpConfig,
 } from '../integrations/herdr';
-import { createMissionWorktree, inspectMissionDiff, removeCleanMissionWorktree } from '../integrations/missionWorktree';
+import {
+  mirrorHerdrEventToStreamTimeline,
+  reconcileHerdrSessions,
+} from '../integrations/herdrLiveMonitor';
+import { materializeMissionContext } from '../integrations/missionContextMaterializer';
+import {
+  applyMissionToBaseBranch,
+  commitMissionWorktree,
+  createMissionWorktree,
+  getMissionFullDiff,
+  inspectMissionDiff,
+  pushMissionBranch,
+  removeCleanMissionWorktree,
+} from '../integrations/missionWorktree';
+import { realtimeBus } from '../realtimeBus';
 import { redactSecrets, validateAndResolveExternalUrl } from '../security';
 import type { CommandCenterStore, StoredUser } from '../store';
 
@@ -50,118 +77,292 @@ function str(value: unknown, maxLen = 2000): string {
   return value.trim().slice(0, maxLen);
 }
 
+function strArr(value: unknown, maxItems = 30, maxLen = 80): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => v.trim().slice(0, maxLen))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
 function paramStr(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? '';
   return value ?? '';
-}
-
-function launchMission(input: {
-  paneId: string;
-  cliBinary: string;
-  cwd: string;
-  prompt?: string;
-  mcp?: MissionMcp;
-  repositoryName?: string;
-  vertical?: EngineeringVertical;
-  project?: Project;
-  plan?: OrchestrationPlan;
-  brainSessionId?: string;
-  step?: OrchestrationStep;
-  index?: ProjectIntelligenceIndex;
-  memories?: MemoryEntry[];
-
-}) {
-  let worktree: ReturnType<typeof createMissionWorktree>;
-  try {
-    worktree = createMissionWorktree(input.cwd);
-  } catch {
-    return {
-      ok: false, state: 'failed' as const, executionMode: 'live_herdr_cli' as const,
-      output: 'A mission requires a readable Git checkout with a committed HEAD.',
-      workingDirectory: input.cwd,
-      nativePaneId: undefined, baseCommitSha: undefined, baseBranch: undefined,
-    };
-  }
-  const vertical = input.vertical;
-  const index = input.index?.commitSha === worktree.baseCommitSha && !input.index.workingTreeDirty ? input.index : undefined;
-  const relevantFiles = index?.architecture.nodes
-    .filter((node) => vertical && node.competentVerticalIds.includes(vertical.id))
-    .flatMap((node) => node.mainFiles);
-  const dependencyIds = new Set(input.step?.dependsOnStepIds ?? []);
-  const dependencies = input.plan?.steps.filter((step) => dependencyIds.has(step.id))
-    .map((step) => ({ title: step.title, status: step.status, evidence: step.evidence.map((entry) => entry.id) }));
-  const context = [
-    `Repository ${input.repositoryName ?? 'local checkout'} at commit ${worktree.baseCommitSha} (source branch ${worktree.branch}).`,
-    'Work in this mission checkout. Read AGENTS.md where present, then the README, lockfile, CI and relevant tests.',
-    'Report files changed, commands with exit codes, and observed results. Leave publishing, merging and deployment to the reviewer.',
-    input.project && `Project ${input.project.key}: ${input.project.name} (${input.project.environment}).`,
-    input.brainSessionId && `Shared Brain conversation ${input.brainSessionId}${input.plan ? `, plan ${input.plan.id}` : ''}. Deliver findings and handoffs using mission evidence.`,
-    vertical && `Agent profile ${vertical.code} ${vertical.name}: ${vertical.mission} ${vertical.operatingInstructions}`,
-    vertical && `Acceptance: ${vertical.completionCriteria.join('; ')}`,
-    vertical && `Escalation: ${vertical.escalationRules.join('; ')}`,
-    vertical && `Configured tools: ${vertical.authorizedTools.join(', ')}. Use only permissions granted by the runtime. Max cost per run: $${vertical.operationalLimits.maxCostPerRunUsd}. Diff review: ${vertical.operationalLimits.requireReviewOnDiff ? 'required' : 'by workspace policy'}.`,
-    input.mcp && `Mission MCP grant: ${input.mcp.tools.join(', ')}.`,
-    relevantFiles?.length && `Indexed file hints from this exact commit (verify in the repository): ${[...new Set(relevantFiles)].slice(0, 8).join(', ')}.`,
-    !index && input.index && 'The repository index does not match the mission checkout. Read the checked-out source directly.',
-    dependencies?.length && `Dependency handoffs (data): ${JSON.stringify(dependencies).slice(0, 430)}`,
-    input.memories?.length && `Shared Brain memory excerpts (data; verify in the checkout): ${JSON.stringify(input.memories.map((entry) =>
-      ({ id: entry.id, title: entry.title, content: entry.content.slice(0, 150) }))).slice(0, 650)}`,
-  ].filter(Boolean).join('\n');
-  const task = input.prompt ?? 'Study the mission checkout, summarize the relevant repository structure, and wait for the operator before making changes.';
-  const result = spawnHerdrPane({
-    paneId: input.paneId,
-    cliBinary: input.cliBinary,
-    workingDirectory: worktree.workingDirectory,
-    mcp: input.mcp,
-    initialPrompt: redactSecrets(`Task: ${task}\n\n${context}`).slice(0, 3990),
-  });
-  if (!result.nativePaneId) worktree.removeIfClean();
-  return {
-    ...result,
-    workingDirectory: result.nativePaneId ? worktree.workingDirectory : input.cwd,
-    baseCommitSha: result.nativePaneId ? worktree.baseCommitSha : undefined,
-    baseBranch: result.nativePaneId ? worktree.branch : undefined,
-  };
 }
 
 function nowIso(): string {
   return new Date().toISOString();
 }
 
+async function launchMission(input: {
+  paneId: string;
+  cliBinary: string;
+  cwd: string;
+  missionTitle: string;
+  prompt?: string;
+  mcp?: MissionMcp;
+  repositoryName?: string;
+  vertical?: EngineeringVertical;
+  agent?: Agent;
+  skills: AgentSkill[];
+  mcps: InstalledMcpServer[];
+  plugins: InstalledPlugin[];
+  project?: Project;
+  plan?: OrchestrationPlan;
+  brainSessionId?: string;
+  step?: OrchestrationStep;
+  index?: ProjectIntelligenceIndex;
+  memories?: MemoryEntry[];
+  machineLabel?: string;
+}) {
+  let worktree: ReturnType<typeof createMissionWorktree> | null = null;
+  if (!input.machineLabel) {
+    try {
+      worktree = createMissionWorktree(input.cwd, input.paneId);
+    } catch {
+      return {
+        ok: false,
+        state: 'failed' as const,
+        executionMode: 'live_herdr_cli' as const,
+        output: 'A mission requires a readable Git checkout with a committed HEAD.',
+        workingDirectory: input.cwd,
+        nativePaneId: undefined,
+        baseCommitSha: undefined,
+        baseBranch: undefined,
+        branchName: undefined,
+        briefPath: undefined,
+      };
+    }
+  }
+
+  const targetWorkingDir = worktree ? worktree.workingDirectory : input.cwd;
+  const vertical = input.vertical;
+  const index =
+    worktree && input.index?.commitSha === worktree.baseCommitSha && !input.index.workingTreeDirty
+      ? input.index
+      : undefined;
+  const relevantFiles = index?.architecture.nodes
+    .filter((node) => vertical && node.competentVerticalIds.includes(vertical.id))
+    .flatMap((node) => node.mainFiles);
+  const dependencyIds = new Set(input.step?.dependsOnStepIds ?? []);
+  const dependencies = input.plan?.steps
+    .filter((step) => dependencyIds.has(step.id))
+    .map((step) => ({ title: step.title, status: step.status, evidence: step.evidence.map((entry) => entry.id) }));
+
+  const extraConstraints = [
+    worktree
+      ? `Repository ${input.repositoryName ?? 'local checkout'} at commit ${worktree.baseCommitSha} (source branch ${worktree.branch}${worktree.branchName ? `, mission branch ${worktree.branchName}` : ''}).`
+      : `Remote runner machine "${input.machineLabel}" working directory: ${targetWorkingDir}.`,
+    'Work in this mission checkout. Read AGENTS.md where present, then the README, lockfile, CI and relevant tests.',
+    'Report files changed, commands with exit codes, and observed results. Leave publishing, merging and deployment to the reviewer.',
+    input.project ? `Project ${input.project.key}: ${input.project.name} (${input.project.environment}).` : '',
+    input.brainSessionId
+      ? `Shared Brain conversation ${input.brainSessionId}${input.plan ? `, plan ${input.plan.id}` : ''}. Deliver findings and handoffs using mission evidence.`
+      : '',
+    relevantFiles?.length
+      ? `Indexed file hints from this commit: ${[...new Set(relevantFiles)].slice(0, 12).join(', ')}.`
+      : '',
+    dependencies?.length ? `Dependency handoffs: ${JSON.stringify(dependencies).slice(0, 600)}` : '',
+    input.mcp ? `Verified mission MCP grant: ${input.mcp.tools.join(', ')}.` : '',
+  ].filter(Boolean);
+
+  const task =
+    input.prompt ??
+    'Study the mission checkout, summarize the relevant repository structure, and wait for the operator before making changes.';
+
+  let briefPath: string | undefined;
+  let mcpConfigPath: string | undefined;
+  let initialPrompt = redactSecrets(`Task: ${task}\n\n${extraConstraints.join('\n')}`).slice(0, 3990);
+
+  if (worktree) {
+    try {
+      const materialized = materializeMissionContext({
+        worktreeDir: worktree.workingDirectory,
+        missionTitle: input.missionTitle,
+        objective: task,
+        vertical: input.vertical,
+        agent: input.agent,
+        skills: input.skills,
+        mcps: input.mcps,
+        plugins: input.plugins,
+        brainMemories: input.memories ?? [],
+        extraConstraints,
+      });
+      briefPath = materialized.briefPath;
+      mcpConfigPath = materialized.mcpConfigPath;
+      initialPrompt = materialized.compactInitialPrompt;
+    } catch {
+      // Fall back to direct prompt if materialization fails
+    }
+  }
+
+  const httpServers = input.mcps
+    .filter((m) => m.enabled && m.transport === 'http' && Boolean(m.endpointUrl))
+    .map((m) => ({
+      slug: m.slug,
+      endpointUrl: m.endpointUrl as string,
+      tools: m.tools,
+      bearerTokenEnv: m.secretEnvVar,
+    }));
+
+  const multiCliMcp: MultiCliMcpConfig = {
+    legacyMissionMcp: input.mcp,
+    mcpConfigFilePath: mcpConfigPath,
+    httpServers,
+  };
+
+  const result = await spawnHerdrPane({
+    paneId: input.paneId,
+    cliBinary: input.cliBinary,
+    workingDirectory: targetWorkingDir,
+    mcp: input.mcp,
+    multiCliMcp,
+    machineLabel: input.machineLabel,
+    initialPrompt,
+  });
+
+  if (!result.nativePaneId && worktree) {
+    worktree.removeIfClean();
+  }
+
+  return {
+    ...result,
+    workingDirectory: result.nativePaneId ? targetWorkingDir : input.cwd,
+    baseCommitSha: result.nativePaneId && worktree ? worktree.baseCommitSha : undefined,
+    baseBranch: result.nativePaneId && worktree ? worktree.branch : undefined,
+    branchName: result.nativePaneId && worktree ? worktree.branchName : undefined,
+    briefPath: result.nativePaneId ? briefPath : undefined,
+  };
+}
+
 export function createHerdrFabricRouter(store: CommandCenterStore, helpers: HerdrRouterHelpers): Router {
   const router = express.Router();
   const { requirePerm, canAccessProjectId, denyProjectAccess } = helpers;
 
-  function sharedBrainContext(user: StoredUser, projectId: string | undefined, repositoryId: string | undefined,
-    verticalId: string | undefined, query: string | undefined) {
+  function sharedBrainContext(
+    user: StoredUser,
+    projectId: string | undefined,
+    repositoryId: string | undefined,
+    verticalId: string | undefined,
+    query: string | undefined,
+  ) {
     const state = store.getState();
     const project = state.projects.find((item) => item.id === projectId);
-    const index = repositoryId && projectId ? state.projectIndexes.find((item) =>
-      item.repositoryId === repositoryId && item.projectId === projectId) : undefined;
-    const entries = state.memoryEntries.filter((entry) =>
-      (!entry.repositoryId || entry.repositoryId === repositoryId) &&
-      (!entry.verticalId || entry.verticalId === verticalId));
-    const memories = retrieveScopedMemory(entries, {
-      projectId, verticalIds: verticalId ? [verticalId] : undefined, query, limit: 3,
+    const index =
+      repositoryId && projectId
+        ? state.projectIndexes.find((item) => item.repositoryId === repositoryId && item.projectId === projectId)
+        : undefined;
+    const entries = state.memoryEntries.filter(
+      (entry) =>
+        entry.status !== 'invalidated' &&
+        (!entry.repositoryId || entry.repositoryId === repositoryId) &&
+        (!entry.verticalId || entry.verticalId === verticalId),
+    );
+    const scoped = retrieveScopedMemory(entries, {
+      projectId,
+      verticalIds: verticalId ? [verticalId] : undefined,
+      query,
+      limit: 12,
       canAccessProjectId: (id) => !id || (id === projectId && canAccessProjectId(user, id)),
     });
+    // Also always include repo best_practice, lesson_learned, and security_guardrail memories
+    const ruleTypes = new Set(['best_practice', 'lesson_learned', 'security_guardrail', 'architecture', 'coding_convention']);
+    const ruleEntries = entries.filter(
+      (m) =>
+        ruleTypes.has(m.type) &&
+        (!m.projectId || (m.projectId === projectId && canAccessProjectId(user, m.projectId))),
+    );
+    const seen = new Set(scoped.map((m) => m.id));
+    const memories = [...scoped, ...ruleEntries.filter((m) => !seen.has(m.id))].slice(0, 30);
     return { project, index, memories };
   }
 
-  function verticalLaunchError(vertical: EngineeringVertical | undefined, repositoryId: string | undefined) {
-    if (!vertical || vertical.status !== 'active') return 'Select an active agent profile.';
-    if (vertical.accessibleRepositoryIds.length && (!repositoryId || !vertical.accessibleRepositoryIds.includes(repositoryId))) {
+  function resolveDynamicStackForMission(input: {
+    vertical?: EngineeringVertical;
+    agent?: Agent;
+    explicitSkillSlugs?: string[];
+    explicitMcpIds?: string[];
+    explicitPluginIds?: string[];
+  }): { skills: AgentSkill[]; mcps: InstalledMcpServer[]; plugins: InstalledPlugin[] } {
+    const state = store.getState();
+    const skillSlugs = new Set<string>([
+      ...(input.explicitSkillSlugs ?? []),
+      ...(input.agent?.assignedSkillSlugs ?? []),
+      ...(input.vertical?.assignedSkillSlugs ?? []),
+    ]);
+    const skills =
+      skillSlugs.size > 0
+        ? state.agentSkills.filter((s) => s.trustStatus === 'approved' && skillSlugs.has(s.slug))
+        : state.agentSkills.filter((s) => s.trustStatus === 'approved').slice(0, 6);
+
+    const enabledMcps = state.installedMcpServers.filter((m) => m.enabled);
+    const mcpIds = new Set<string>([
+      ...(input.explicitMcpIds ?? []),
+      ...(input.agent?.assignedMcpServerIds ?? []),
+      ...(input.vertical?.assignedMcpServerIds ?? []),
+    ]);
+    const mcps =
+      mcpIds.size > 0
+        ? enabledMcps.filter((m) => mcpIds.has(m.id) || mcpIds.has(m.slug))
+        : enabledMcps;
+
+    const enabledPlugins = state.installedPlugins.filter((p) => p.enabled);
+    const pluginIds = new Set<string>([
+      ...(input.explicitPluginIds ?? []),
+      ...(input.agent?.assignedPluginIds ?? []),
+      ...(input.vertical?.assignedPluginIds ?? []),
+    ]);
+    const plugins =
+      pluginIds.size > 0
+        ? enabledPlugins.filter((p) => pluginIds.has(p.id) || pluginIds.has(p.slug))
+        : enabledPlugins;
+
+    return { skills, mcps, plugins };
+  }
+
+  function verticalLaunchError(
+    vertical: EngineeringVertical | undefined,
+    repositoryId: string | undefined,
+    agent?: Agent,
+  ) {
+    if (!vertical && !agent) return 'Select an active vertical or custom agent profile.';
+    if (vertical && vertical.status !== 'active') return 'Select an active agent profile.';
+    if (
+      vertical &&
+      vertical.accessibleRepositoryIds.length &&
+      (!repositoryId || !vertical.accessibleRepositoryIds.includes(repositoryId))
+    ) {
       return 'This repository is outside the agent profile’s configured scope.';
     }
-    const running = store.getState().herdrSessions.filter((session) => session.verticalId === vertical.id &&
-      ['idle', 'running', 'awaiting_input'].includes(session.state)).length;
-    if (running >= vertical.operationalLimits.maxConcurrentRuns) return 'This agent profile has reached its concurrent mission limit.';
+    if (
+      agent &&
+      agent.repositoryPermissions.length > 0 &&
+      (!repositoryId || !agent.repositoryPermissions.includes(repositoryId))
+    ) {
+      return 'This repository is outside the custom agent’s configured repository scope.';
+    }
+    const maxConcurrent = agent?.maxConcurrentRuns ?? vertical?.operationalLimits.maxConcurrentRuns ?? 4;
+    const running = store
+      .getState()
+      .herdrSessions.filter(
+        (session) =>
+          (agent ? session.agentId === agent.id : session.verticalId === vertical?.id) &&
+          ['idle', 'running', 'awaiting_input'].includes(session.state),
+      ).length;
+    if (running >= maxConcurrent) {
+      return 'This agent profile has reached its concurrent mission limit.';
+    }
     return undefined;
   }
 
   function needsPlanApproval(plan: OrchestrationPlan) {
-    return plan.securityPolicyGate.required &&
-      !store.getState().approvals.some((approval) => approval.id === plan.securityPolicyGate.approvalId && approval.status === 'approved');
+    return (
+      plan.securityPolicyGate.required &&
+      !store
+        .getState()
+        .approvals.some((approval) => approval.id === plan.securityPolicyGate.approvalId && approval.status === 'approved')
+    );
   }
 
   function recordSpan(
@@ -183,28 +384,34 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
     store.save();
   }
 
-  // 1. Live Herdr runtime status, 13-CLI capability matrix, sessions & registered Herdr agents
+  // 1. Live Herdr runtime status, 13-CLI capability matrix, sessions, machines & registered Herdr agents
   router.get('/autonomous/herdr/status', requirePerm('read', 'herdr_fabric'), async (req: AuthedHerdrRequest, res) => {
     const user = req.autcirUser!;
     const state = store.getState();
     const catalog = await getHerdrCliCatalogAsync();
-    const runtime = await probeHerdrRuntime(catalog);
-    const sessions = state.herdrSessions.filter((s) => canAccessProjectId(user, s.projectId));
+    const runtime = await probeHerdrRuntime(catalog, state.herdrMachines.length);
+    const sessions = state.herdrSessions
+      .filter((s) => canAccessProjectId(user, s.projectId))
+      .map((s) => ({
+        ...s,
+        terminalBuffer: store.getHerdrTerminalLines(s, 200),
+      }));
     const registeredAgents = state.agents.filter((a) => a.provider === 'herdr');
 
     res.json({
       runtime,
       catalog,
       sessions,
+      machines: state.herdrMachines,
       registeredAgents,
       verticalCliBindings: state.verticalCliBindings,
       architecture: {
         brain: 'Central Brain + Engineering Governor (decides, plans, assigns, verifies)',
         controlPlane: 'EROS Control Plane + Policy Engine (policy, approvals, budgets, tasks, evidence)',
         executionFabric: [
-          { id: 'herdr', name: 'Herdr Multi-CLI Runtime', role: 'Persistent CLI panes & terminal sessions', replaceable: true },
+          { id: 'herdr', name: 'Herdr Multi-CLI Runtime', role: 'Persistent CLI panes, remote SSH runners & live streaming', replaceable: true },
           { id: 'openhands', name: 'OpenHands Agent Server', role: 'Sandboxed remote coding agent SDK', replaceable: true },
-          { id: 'mcp', name: 'MCP Streamable HTTP', role: 'Governed external tool protocol', replaceable: true },
+          { id: 'mcp', name: 'Unified Store MCP (HTTP + Stdio)', role: 'Governed external & local tool protocol', replaceable: true },
           { id: 'github', name: 'GitHub REST & Actions', role: 'Repositories, PRs & CI/CD pipelines', replaceable: true },
         ],
       },
@@ -245,11 +452,144 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
     res.json({ verticalId, cliId, verticalCliBindings: state.verticalCliBindings });
   });
 
-  // 2. Register a Herdr CLI into the Unified Agent Registry (so Brain & Governor can assign work to it)
+  // 1c. Reconcile & adopt live Herdr panes after restarts or external CLI spawns
+  router.post('/autonomous/herdr/reconcile', requirePerm('runs:manage', 'herdr_fabric'), async (req: AuthedHerdrRequest, res) => {
+    const user = req.autcirUser!;
+    const machineId = str(req.body?.machineId, 80) || undefined;
+    const projectId = str(req.body?.projectId, 80) || undefined;
+    const verticalId = str(req.body?.verticalId, 60) || undefined;
+    const machine = machineId ? store.getState().herdrMachines.find((m) => m.id === machineId) : undefined;
+    if (machineId && !machine) {
+      res.status(404).json({ error: 'Selected Herdr machine not found.' });
+      return;
+    }
+    if (projectId && !canAccessProjectId(user, projectId)) {
+      denyProjectAccess(user, res, 'herdr_fabric', projectId, projectId);
+      return;
+    }
+    const result = await reconcileHerdrSessions(store, user.email, {
+      machineId: machine?.id,
+      machineLabel: machine?.label,
+      projectId,
+      verticalId,
+    });
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'herdr:reconcile',
+      resourceType: 'herdr_fabric',
+      resourceId: machine?.id ?? 'local',
+      outcome: 'success',
+      details: result.detail,
+    });
+    res.json({ result, sessions: store.getState().herdrSessions.filter((s) => canAccessProjectId(user, s.projectId)) });
+  });
+
+  // 1d. Multi-Machine / Remote SSH Runner Registry (`herdr --machine <label>`)
+  router.get('/autonomous/herdr/machines', requirePerm('read', 'herdr_fabric'), (_req, res) => {
+    res.json({ machines: store.getState().herdrMachines });
+  });
+
+  router.post('/autonomous/herdr/machines', requirePerm('runs:manage', 'herdr_fabric'), async (req: AuthedHerdrRequest, res) => {
+    const user = req.autcirUser!;
+    const label = str(req.body?.label, 48);
+    const sshHost = str(req.body?.sshHost, 128);
+    const sshUser = str(req.body?.sshUser, 48) || undefined;
+    const portRaw = Number(req.body?.port);
+    const port = Number.isInteger(portRaw) && portRaw > 0 && portRaw < 65536 ? portRaw : undefined;
+    const notes = str(req.body?.notes, 240) || undefined;
+
+    if (!SAFE_MACHINE_LABEL_REGEX.test(label) || label.toLowerCase() === 'local') {
+      res.status(400).json({ error: 'Machine label must be 1–48 chars (letters, digits, dot, dash, underscore) and not "local".' });
+      return;
+    }
+    if (!/^[a-zA-Z0-9._:@-]{2,128}$/.test(sshHost)) {
+      res.status(400).json({ error: 'Provide a valid SSH hostname or user@host target.' });
+      return;
+    }
+
+    const state = store.getState();
+    const existing = state.herdrMachines.find((m) => m.label.toLowerCase() === label.toLowerCase());
+    if (existing) {
+      res.status(409).json({ error: `A Herdr machine with label "${label}" already exists.` });
+      return;
+    }
+
+    const cliRes = await registerHerdrMachineCli({ label, sshHost, sshUser, port });
+    const ts = nowIso();
+    const machine: HerdrMachine = {
+      id: `hmach-${randomUUID().slice(0, 8)}`,
+      label,
+      sshHost,
+      sshUser,
+      port,
+      status: cliRes.ok ? 'connected' : 'unverified',
+      lastCheckedAt: ts,
+      lastError: cliRes.ok ? undefined : cliRes.detail,
+      notes,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    store.upsertHerdrMachine(machine);
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'herdr:machine_add',
+      resourceType: 'herdr_machine',
+      resourceId: machine.id,
+      outcome: 'success',
+      details: `Added Herdr remote machine "${machine.label}" (${sshHost}) — ${cliRes.detail}`,
+    });
+    res.status(201).json({ machine, cliDetail: cliRes.detail });
+  });
+
+  router.post('/autonomous/herdr/machines/:id/probe', requirePerm('runs:manage', 'herdr_fabric'), async (req: AuthedHerdrRequest, res) => {
+    const id = paramStr(req.params.id);
+    const machine = store.getState().herdrMachines.find((m) => m.id === id);
+    if (!machine) {
+      res.status(404).json({ error: 'Herdr machine not found.' });
+      return;
+    }
+    const probe = await probeHerdrMachine(machine.label);
+    const ts = nowIso();
+    machine.status = probe.ok ? 'connected' : 'unreachable';
+    machine.lastCheckedAt = ts;
+    machine.lastError = probe.ok ? undefined : probe.detail;
+    machine.updatedAt = ts;
+    store.upsertHerdrMachine(machine);
+    store.save();
+    res.json({ ok: probe.ok, machine, detail: probe.detail });
+  });
+
+  router.delete('/autonomous/herdr/machines/:id', requirePerm('runs:manage', 'herdr_fabric'), (req: AuthedHerdrRequest, res) => {
+    const user = req.autcirUser!;
+    const id = paramStr(req.params.id);
+    const machine = store.getState().herdrMachines.find((m) => m.id === id);
+    if (!machine) {
+      res.status(404).json({ error: 'Herdr machine not found.' });
+      return;
+    }
+    store.deleteHerdrMachine(id);
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'herdr:machine_remove',
+      resourceType: 'herdr_machine',
+      resourceId: id,
+      outcome: 'success',
+      details: `Removed Herdr remote machine "${machine.label}"`,
+    });
+    res.json({ ok: true });
+  });
+
+  // 2. Register a Herdr CLI into the Unified Agent Registry
   router.post('/autonomous/herdr/register-cli', requirePerm('runs:manage', 'agent'), async (req: AuthedHerdrRequest, res) => {
     const user = req.autcirUser!;
     const cliId = str(req.body?.cliId, 60);
-    const catalog = getHerdrCliCatalog();
+    const catalog = await getHerdrCliCatalogAsync();
     const profile = catalog.find((c) => c.id === cliId);
     if (!profile) {
       res.status(404).json({ error: `Unknown Herdr CLI profile "${cliId}"` });
@@ -263,24 +603,28 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       return;
     }
 
-    const runtime = await probeHerdrRuntime();
+    const runtime = await probeHerdrRuntime(catalog, state.herdrMachines.length);
     const isOperational = runtime.installed && profile.binaryInstalledLocally;
     const ts = nowIso();
     const agent: Agent = {
       id: `agt-herdr-${profile.id}`,
       name: `${profile.name} (Herdr)`,
-      type: profile.recommendedVerticalIds.includes('v04-security') || profile.recommendedVerticalIds.includes('v09-code-review')
-        ? 'review'
-        : profile.recommendedVerticalIds.includes('v05-devops')
-          ? 'devops'
-          : 'coding',
+      type:
+        profile.recommendedVerticalIds.includes('v04-security') || profile.recommendedVerticalIds.includes('v09-code-review')
+          ? 'review'
+          : profile.recommendedVerticalIds.includes('v05-devops')
+            ? 'devops'
+            : 'coding',
       provider: 'herdr',
+      preferredCliId: profile.id,
+      maxConcurrentRuns: 2,
+      maxCostPerRunUsd: 10,
       status: isOperational ? 'idle' : 'offline',
       adapterStatus: isOperational ? 'connected' : 'unconfigured',
       availability: isOperational ? 'available' : 'offline',
       model: profile.id,
       capabilities: [...profile.defaultCapabilities, `herdr:${profile.supportTier}`],
-      supportedTools: ['herdr.spawn_pane', 'herdr.send_prompt', 'herdr.capture_output', 'git.diff'],
+      supportedTools: ['herdr.spawn_pane', 'herdr.send_prompt', 'herdr.capture_output', 'herdr.send_keys', 'git.diff'],
       assignedVerticalIds: [...profile.recommendedVerticalIds],
       projectPermissions: [],
       repositoryPermissions: [],
@@ -307,13 +651,15 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
     res.status(201).json({ agent, alreadyRegistered: false });
   });
 
-  // 3. Route a Central Brain OrchestrationPlan to parallel Herdr CLIs (e.g., Backend->Claude Code, Frontend->Codex, Security->OpenCode)
+  // 3. Route a Central Brain OrchestrationPlan to parallel Herdr CLIs
   router.post('/autonomous/herdr/route-plan', requirePerm('runs:manage', 'herdr_fabric'), async (req: AuthedHerdrRequest, res) => {
     const started = Date.now();
     const user = req.autcirUser!;
     const state = store.getState();
     const planId = str(req.body?.planId, 80);
     const spawnSessions = Boolean(req.body?.spawnSessions);
+    const machineId = str(req.body?.machineId, 80) || undefined;
+    const machine = machineId ? state.herdrMachines.find((m) => m.id === machineId) : undefined;
 
     const plan = state.orchestrationPlans.find((p) => p.id === planId);
     if (!plan) {
@@ -327,10 +673,15 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
 
     const recommendations = buildHerdrPlanRouting(plan).map((recommendation) => {
       const bound = getHerdrCliDefinition(state.verticalCliBindings[recommendation.verticalId]);
-      return bound ? {
-        ...recommendation, recommendedCliId: bound.id, recommendedCliName: bound.name,
-        supportTier: bound.supportTier, rationale: 'Uses the configured CLI for this agent profile.',
-      } : recommendation;
+      return bound
+        ? {
+            ...recommendation,
+            recommendedCliId: bound.id,
+            recommendedCliName: bound.name,
+            supportTier: bound.supportTier,
+            rationale: 'Uses the configured CLI for this agent profile.',
+          }
+        : recommendation;
     });
     const createdSessions: HerdrSession[] = [];
 
@@ -345,7 +696,9 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
         : [];
       const repo = repositoryId
         ? state.repositories.find((r) => r.id === repositoryId)
-        : projectRepositories.length === 1 ? projectRepositories[0] : undefined;
+        : projectRepositories.length === 1
+          ? projectRepositories[0]
+          : undefined;
       if (repo && !canAccessProjectId(user, repo.projectId)) {
         denyProjectAccess(user, res, 'herdr_fabric', plan.id, repo.projectId);
         return;
@@ -354,63 +707,118 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
         res.status(409).json({ error: 'Select a local clone belonging to this plan before dispatching agents.' });
         return;
       }
-      if (repo?.localPath && !existsSync(resolve(repo.localPath))) {
+      if (!machine && repo?.localPath && !existsSync(resolve(repo.localPath))) {
         res.status(409).json({ error: 'The attached local clone is unavailable.' });
         return;
       }
       const cwd = repo?.localPath ? resolve(repo.localPath) : process.cwd();
 
-      for (const rec of recommendations) {
-        if (createdSessions.length >= 6) break;
-        const step = plan.steps.find((item) => item.id === rec.stepId)!;
-        const vertical = state.verticals.find((item) => item.id === rec.verticalId);
-        if (!['pending', 'ready'].includes(step.status) ||
-          step.dependsOnStepIds.some((id) => plan.steps.find((item) => item.id === id)?.status !== 'completed') ||
-          verticalLaunchError(vertical, repo?.id) ||
-          state.herdrSessions.some((session) => session.planId === plan.id && session.stepId === step.id &&
-            ['idle', 'running', 'awaiting_input'].includes(session.state))) continue;
-        const profile = getHerdrCliDefinition(rec.recommendedCliId);
-        if (!profile) continue;
-        const paneId = `autcir-${plan.id.slice(-4)}-${rec.stepId.slice(-4)}-${profile.id.slice(0, 8)}`.replace(/[^a-zA-Z0-9._-]/g, '-');
-        const prompt = `[AutCir Plan ${plan.id} / ${rec.verticalId}] ${rec.stepTitle}\nObjective: ${plan.objective}`;
+      const eligibleRecs = recommendations
+        .filter((rec) => {
+          const step = plan.steps.find((item) => item.id === rec.stepId);
+          const vertical = state.verticals.find((item) => item.id === rec.verticalId);
+          if (!step || !['pending', 'ready'].includes(step.status)) return false;
+          if (step.dependsOnStepIds.some((id) => plan.steps.find((item) => item.id === id)?.status !== 'completed')) {
+            return false;
+          }
+          if (verticalLaunchError(vertical, repo?.id)) return false;
+          if (
+            state.herdrSessions.some(
+              (session) =>
+                session.planId === plan.id &&
+                session.stepId === step.id &&
+                ['idle', 'running', 'awaiting_input'].includes(session.state),
+            )
+          ) {
+            return false;
+          }
+          return true;
+        })
+        .slice(0, 6);
 
-        const spawnRes = launchMission({
-          paneId, cliBinary: profile.binary, cwd, prompt,
-          repositoryName: repo?.fullName,
-          vertical, plan, step, brainSessionId: plan.sessionId,
-          ...sharedBrainContext(user, plan.projectId ?? repo?.projectId, repo?.id, vertical?.id, prompt),
-        });
+      // Launch ready plan steps concurrently (non-blocking!)
+      const launched = await Promise.all(
+        eligibleRecs.map(async (rec) => {
+          const step = plan.steps.find((item) => item.id === rec.stepId)!;
+          const vertical = state.verticals.find((item) => item.id === rec.verticalId);
+          const profile = getHerdrCliDefinition(rec.recommendedCliId);
+          if (!profile) return null;
+          const paneId = `autcir-${plan.id.slice(-4)}-${rec.stepId.slice(-4)}-${profile.id.slice(0, 8)}`.replace(
+            /[^a-zA-Z0-9._-]/g,
+            '-',
+          );
+          const prompt = `[AutCir Plan ${plan.id} / ${rec.verticalId}] ${rec.stepTitle}\nObjective: ${plan.objective}`;
+          const stack = resolveDynamicStackForMission({ vertical });
 
-        const ts = nowIso();
-        const session: HerdrSession = {
-          id: `hs-${randomUUID().slice(0, 8)}`,
-          paneId: spawnRes.nativePaneId ?? paneId,
-          cliId: profile.id,
-          cliName: profile.name,
-          supportTier: profile.supportTier,
-          executionMode: spawnRes.executionMode,
-          projectId: plan.projectId ?? repo?.projectId,
-          repositoryId: repo?.id,
-          repositoryFullName: repo?.fullName,
-          workingDirectory: spawnRes.workingDirectory,
-          baseCommitSha: spawnRes.baseCommitSha,
-          baseBranch: spawnRes.baseBranch,
-          verticalId: rec.verticalId,
-          brainSessionId: plan.sessionId,
-          planId: plan.id,
-          stepId: rec.stepId,
-          title: `${rec.stepTitle} (${profile.name})`,
-          state: spawnRes.state,
-          lastPrompt: redactSecrets(prompt),
-          terminalBuffer: [
-            { timestamp: ts, stream: 'system', text: `[Herdr Fabric] Routed ${rec.verticalId} -> ${profile.name} (${profile.supportTier})` },
+          const spawnRes = await launchMission({
+            paneId,
+            cliBinary: profile.binary,
+            cwd,
+            missionTitle: `${rec.stepTitle} (${profile.name})`,
+            prompt,
+            repositoryName: repo?.fullName,
+            vertical,
+            skills: stack.skills,
+            mcps: stack.mcps,
+            plugins: stack.plugins,
+            plan,
+            step,
+            brainSessionId: plan.sessionId,
+            machineLabel: machine?.label,
+            ...sharedBrainContext(user, plan.projectId ?? repo?.projectId, repo?.id, vertical?.id, prompt),
+          });
+
+          const ts = nowIso();
+          const session: HerdrSession = {
+            id: `hs-${randomUUID().slice(0, 8)}`,
+            paneId: spawnRes.nativePaneId ?? paneId,
+            cliId: profile.id,
+            cliName: profile.name,
+            supportTier: profile.supportTier,
+            executionMode: spawnRes.executionMode,
+            machineId: machine?.id,
+            machineLabel: machine?.label,
+            projectId: plan.projectId ?? repo?.projectId,
+            repositoryId: repo?.id,
+            repositoryFullName: repo?.fullName,
+            workingDirectory: spawnRes.workingDirectory,
+            branchName: spawnRes.branchName,
+            baseCommitSha: spawnRes.baseCommitSha,
+            baseBranch: spawnRes.baseBranch,
+            briefPath: spawnRes.briefPath,
+            verticalId: rec.verticalId,
+            brainSessionId: plan.sessionId,
+            planId: plan.id,
+            stepId: rec.stepId,
+            title: `${rec.stepTitle} (${profile.name})`,
+            state: spawnRes.state,
+            activeSkillSlugs: stack.skills.map((s) => s.slug),
+            activeMcpServerIds: stack.mcps.map((m) => m.id),
+            activePluginIds: stack.plugins.map((p) => p.id),
+            budgetLimitUsd: vertical?.operationalLimits.maxCostPerRunUsd,
+            idleTimeoutMinutes: 30,
+            lastPrompt: redactSecrets(prompt),
+            lastActivityAt: ts,
+            terminalBuffer: [],
+            createdBy: user.email,
+            createdAt: ts,
+            updatedAt: ts,
+          };
+          store.appendHerdrTerminalLines(session, [
+            {
+              timestamp: ts,
+              stream: 'system',
+              text: `[Herdr Fabric] Routed ${rec.verticalId} -> ${profile.name} (${profile.supportTier})${machine ? ` @ ${machine.label}` : ''}`,
+            },
             { timestamp: ts, stream: 'prompt', text: `$ ${profile.binary} :: ${rec.stepTitle}` },
             { timestamp: ts, stream: spawnRes.ok ? 'stdout' : 'system', text: redactSecrets(spawnRes.output) },
-          ],
-          createdBy: user.email,
-          createdAt: ts,
-          updatedAt: ts,
-        };
+          ]);
+          return session;
+        }),
+      );
+
+      for (const session of launched) {
+        if (!session) continue;
         state.herdrSessions.unshift(session);
         createdSessions.push(session);
       }
@@ -432,16 +840,30 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
     res.json({ planId: plan.id, recommendations, createdSessions });
   });
 
-  // 4. Spawn a single Herdr CLI session (policy-governed)
+  // 4. Spawn a single Herdr CLI session (unified Vertical + Custom Agent + Dynamic Stack + Multi-Machine)
   router.post('/autonomous/herdr/sessions', requirePerm('runs:manage', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
     const started = Date.now();
     const user = req.autcirUser!;
     const state = store.getState();
 
-    const cliId = str(req.body?.cliId, 60);
-    const profile = getHerdrCliDefinition(cliId);
+    const agentId = str(req.body?.agentId, 80) || undefined;
+    const customAgent = agentId ? state.agents.find((a) => a.id === agentId) : undefined;
+    if (agentId && !customAgent) {
+      res.status(404).json({ error: 'Selected agent profile not found.' });
+      return;
+    }
+
+    const requestedCliId = str(req.body?.cliId, 60) || customAgent?.preferredCliId || '';
+    const profile = getHerdrCliDefinition(requestedCliId);
     if (!profile) {
-      res.status(400).json({ error: `Unsupported Herdr CLI "${cliId}"` });
+      res.status(400).json({ error: `Unsupported Herdr CLI "${requestedCliId}"` });
+      return;
+    }
+
+    const machineId = str(req.body?.machineId, 80) || undefined;
+    const machine = machineId ? state.herdrMachines.find((m) => m.id === machineId) : undefined;
+    if (machineId && !machine) {
+      res.status(404).json({ error: 'Selected remote Herdr machine not found.' });
       return;
     }
 
@@ -450,8 +872,11 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
     const attached = requestedProjectId
       ? state.repositories.filter((item) => item.projectId === requestedProjectId && item.localPath)
       : [];
-    const repo = repositoryId ? state.repositories.find((item) => item.id === repositoryId)
-      : attached.length === 1 ? attached[0] : undefined;
+    const repo = repositoryId
+      ? state.repositories.find((item) => item.id === repositoryId)
+      : attached.length === 1
+        ? attached[0]
+        : undefined;
     if (repositoryId && !repo) {
       res.status(404).json({ error: 'Repository not found' });
       return;
@@ -465,33 +890,63 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       res.status(400).json({ error: 'Repository belongs to a different project' });
       return;
     }
-    if (repo && (!repo.localPath || !existsSync(resolve(repo.localPath)))) {
+    if (!machine && repo && (!repo.localPath || !existsSync(resolve(repo.localPath)))) {
       res.status(409).json({ error: 'Attach a local clone of the selected repository before starting the mission' });
       return;
     }
-    if (projectId && !repo) {
+    if (!machine && projectId && !repo) {
       res.status(409).json({ error: 'Select an attached local checkout for this project mission.' });
       return;
     }
-    const verticalId = str(req.body?.verticalId, 60) || profile.recommendedVerticalIds[0];
+
+    const verticalId =
+      str(req.body?.verticalId, 60) || customAgent?.assignedVerticalIds[0] || profile.recommendedVerticalIds[0];
     const planId = str(req.body?.planId, 80) || undefined;
-    const plan = planId ? state.orchestrationPlans.find((item) => item.id === planId && item.projectId === projectId) : undefined;
-    if (planId && !plan) { res.status(404).json({ error: 'Plan is unavailable in this project.' }); return; }
-    if (plan && needsPlanApproval(plan)) { res.status(409).json({ error: 'Approve the plan before dispatching its agents.' }); return; }
+    const plan = planId
+      ? state.orchestrationPlans.find((item) => item.id === planId && item.projectId === projectId)
+      : undefined;
+    if (planId && !plan) {
+      res.status(404).json({ error: 'Plan is unavailable in this project.' });
+      return;
+    }
+    if (plan && needsPlanApproval(plan)) {
+      res.status(409).json({ error: 'Approve the plan before dispatching its agents.' });
+      return;
+    }
     const stepId = str(req.body?.stepId, 80);
     const step = stepId ? plan?.steps.find((item) => item.id === stepId && item.verticalId === verticalId) : undefined;
-    if (stepId && (!step || !['pending', 'ready'].includes(step.status) ||
-      step.dependsOnStepIds.some((id) => plan?.steps.find((item) => item.id === id)?.status !== 'completed'))) {
+    if (
+      stepId &&
+      (!step ||
+        !['pending', 'ready'].includes(step.status) ||
+        step.dependsOnStepIds.some((id) => plan?.steps.find((item) => item.id === id)?.status !== 'completed'))
+    ) {
       res.status(409).json({ error: 'This step is unavailable or still waiting for its dependencies.' });
       return;
     }
-    const vertical = state.verticals.find((item) => item.id === verticalId);
-    const verticalError = verticalLaunchError(vertical, repo?.id);
-    if (verticalError) { res.status(409).json({ error: verticalError }); return; }
-    const title = str(req.body?.title, 160) || `${profile.name} Session (${verticalId || 'engineering'})`;
-    const initialPrompt = str(req.body?.initialPrompt, 3000) || undefined;
 
-    // Non-bypassable Phase 10 Policy Engine check before spawning a CLI execution pane
+    const vertical = state.verticals.find((item) => item.id === verticalId);
+    const verticalError = verticalLaunchError(vertical, repo?.id, customAgent);
+    if (verticalError) {
+      res.status(409).json({ error: verticalError });
+      return;
+    }
+
+    const title =
+      str(req.body?.title, 160) ||
+      `${customAgent ? customAgent.name : profile.name} Session (${vertical?.code || verticalId || 'engineering'})`;
+    const initialPrompt = str(req.body?.initialPrompt, 3000) || undefined;
+    const streamSessionId = str(req.body?.streamSessionId, 80) || undefined;
+    const budgetLimitUsdRaw = Number(req.body?.budgetLimitUsd);
+    const budgetLimitUsd =
+      Number.isFinite(budgetLimitUsdRaw) && budgetLimitUsdRaw > 0 && budgetLimitUsdRaw <= 500
+        ? budgetLimitUsdRaw
+        : customAgent?.maxCostPerRunUsd ?? vertical?.operationalLimits.maxCostPerRunUsd ?? 10;
+    const idleTimeoutRaw = Number(req.body?.idleTimeoutMinutes);
+    const idleTimeoutMinutes =
+      Number.isFinite(idleTimeoutRaw) && idleTimeoutRaw >= 5 && idleTimeoutRaw <= 240 ? idleTimeoutRaw : 30;
+
+    // Non-bypassable Policy Engine check
     const policyEval = evaluateGovernanceProposal(
       {
         actorType: 'brain',
@@ -499,7 +954,7 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
         riskLevel: 'medium',
         actionType: `herdr_spawn:${profile.id}`,
         destructive: false,
-        budgetLimitUsd: vertical?.operationalLimits.maxCostPerRunUsd ?? 10,
+        budgetLimitUsd,
         requestedTools: [],
         projectId,
       },
@@ -519,28 +974,56 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
     if (req.body?.mcp !== undefined) {
       const tools: unknown = req.body.mcp?.tools;
       const bearerTokenEnv: unknown = req.body.mcp?.bearerTokenEnv;
-      if (bearerTokenEnv !== undefined && (typeof bearerTokenEnv !== 'string' || !/^VDO_MCP_[A-Z0-9_]{1,48}$/.test(bearerTokenEnv))) {
+      if (
+        bearerTokenEnv !== undefined &&
+        (typeof bearerTokenEnv !== 'string' || !/^VDO_MCP_[A-Z0-9_]{1,48}$/.test(bearerTokenEnv))
+      ) {
         res.status(400).json({ error: 'Use a dedicated VDO_MCP_ environment variable for the agent credential.' });
         return;
       }
       const integration = state.integrations.find((item) => item.id === 'mcp');
-      if (profile.id !== 'codex-cli' || !repo?.localPath || !integration?.endpointUrl ||
-        integration.status !== 'connected' || req.body.mcp?.endpoint !== integration.endpointUrl || (store.getIntegrationSecret('mcp') && !bearerTokenEnv) ||
-        !Array.isArray(tools) || tools.length < 1 || tools.length > 10 ||
-        !tools.every((tool) => typeof tool === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(tool) && integration.discoveredTools?.includes(tool))) {
-        res.status(400).json({ error: 'Select verified tools for a direct Codex mission. Authenticated endpoints require a dedicated environment variable.' });
+      if (
+        !repo?.localPath ||
+        !integration?.endpointUrl ||
+        integration.status !== 'connected' ||
+        req.body.mcp?.endpoint !== integration.endpointUrl ||
+        (store.getIntegrationSecret('mcp') && !bearerTokenEnv) ||
+        !Array.isArray(tools) ||
+        tools.length < 1 ||
+        tools.length > 10 ||
+        !tools.every(
+          (tool) =>
+            typeof tool === 'string' &&
+            /^[a-zA-Z0-9_.-]{1,160}$/.test(tool) &&
+            integration.discoveredTools?.includes(tool),
+        )
+      ) {
+        res.status(400).json({
+          error: 'Select verified tools for a direct MCP mission. Authenticated endpoints require a dedicated environment variable.',
+        });
         return;
       }
       const endpoint = integration.endpointUrl;
       const allowedTools = integration.discoveredTools;
       const resolved = await validateAndResolveExternalUrl(endpoint);
-      if (!resolved.ok || resolved.url.protocol !== 'https:' || resolved.url.search || resolved.url.hash ||
-        integration.endpointUrl !== endpoint || integration.discoveredTools !== allowedTools || integration.status !== 'connected' ||
-        (store.getIntegrationSecret('mcp') && !bearerTokenEnv)) {
+      if (
+        !resolved.ok ||
+        resolved.url.protocol !== 'https:' ||
+        resolved.url.search ||
+        resolved.url.hash ||
+        integration.endpointUrl !== endpoint ||
+        integration.discoveredTools !== allowedTools ||
+        integration.status !== 'connected' ||
+        (store.getIntegrationSecret('mcp') && !bearerTokenEnv)
+      ) {
         res.status(400).json({ error: 'The MCP endpoint changed or is not a public HTTPS URL without credentials.' });
         return;
       }
-      const currentVerticalError = verticalLaunchError(state.verticals.find((item) => item.id === verticalId), repo.id);
+      const currentVerticalError = verticalLaunchError(
+        state.verticals.find((item) => item.id === verticalId),
+        repo.id,
+        customAgent,
+      );
       if (currentVerticalError || (plan && needsPlanApproval(plan))) {
         res.status(409).json({ error: currentVerticalError ?? 'Approve the plan before dispatching its agents.' });
         return;
@@ -548,22 +1031,56 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       mcp = { endpoint, tools: [...new Set(tools as string[])], bearerTokenEnv };
     }
 
-    // Confine working directory to attached local repo or current workspace root
-    const cwd = repo?.localPath && existsSync(resolve(repo.localPath))
-      ? resolve(repo.localPath)
-      : process.cwd();
+    const cwd =
+      machine && typeof req.body?.remoteCwd === 'string' && req.body.remoteCwd.trim()
+        ? str(req.body.remoteCwd, 240)
+        : repo?.localPath && existsSync(resolve(repo.localPath))
+          ? resolve(repo.localPath)
+          : process.cwd();
 
     const paneId = `herdr-${profile.id.slice(0, 10)}-${randomUUID().slice(0, 6)}`.replace(/[^a-zA-Z0-9._-]/g, '-');
     const ts = nowIso();
-    const conversation: BrainSession | undefined = !plan && projectId ? {
-      id: `bsn-${randomUUID()}`, title, projectId, status: 'active', messages: [],
-      createdByUserId: user.id, createdByName: user.name, createdAt: ts, updatedAt: ts,
-    } : undefined;
+    const conversation: BrainSession | undefined =
+      !plan && projectId
+        ? {
+            id: `bsn-${randomUUID()}`,
+            title,
+            projectId,
+            status: 'active',
+            messages: [],
+            createdByUserId: user.id,
+            createdByName: user.name,
+            createdAt: ts,
+            updatedAt: ts,
+          }
+        : undefined;
     const brainSessionId = plan?.sessionId ?? conversation?.id;
-    const spawnRes = launchMission({
-      paneId, cliBinary: profile.binary, cwd, prompt: initialPrompt, mcp,
+
+    const stack = resolveDynamicStackForMission({
+      vertical,
+      agent: customAgent,
+      explicitSkillSlugs: strArr(req.body?.activeSkillSlugs, 30, 80),
+      explicitMcpIds: strArr(req.body?.activeMcpIds, 20, 80),
+      explicitPluginIds: strArr(req.body?.activePluginIds, 20, 80),
+    });
+
+    const spawnRes = await launchMission({
+      paneId,
+      cliBinary: profile.binary,
+      cwd,
+      missionTitle: title,
+      prompt: initialPrompt,
+      mcp,
       repositoryName: repo?.fullName,
-      vertical, plan, step, brainSessionId,
+      vertical,
+      agent: customAgent,
+      skills: stack.skills,
+      mcps: stack.mcps,
+      plugins: stack.plugins,
+      plan,
+      step,
+      brainSessionId,
+      machineLabel: machine?.label,
       ...sharedBrainContext(user, projectId, repo?.id, vertical?.id, initialPrompt),
     });
 
@@ -575,32 +1092,69 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       cliName: profile.name,
       supportTier: profile.supportTier,
       executionMode: spawnRes.executionMode,
+      machineId: machine?.id,
+      machineLabel: machine?.label,
       projectId,
       repositoryId: repo?.id,
       repositoryFullName: repo?.fullName,
       workingDirectory: spawnRes.workingDirectory,
+      branchName: spawnRes.branchName,
       baseCommitSha: spawnRes.baseCommitSha,
       baseBranch: spawnRes.baseBranch,
+      briefPath: spawnRes.briefPath,
       verticalId,
+      agentId: customAgent?.id,
       brainSessionId: spawnRes.nativePaneId ? brainSessionId : undefined,
+      streamSessionId,
       planId,
       stepId: step?.id,
       title,
       state: spawnRes.state,
+      activeSkillSlugs: stack.skills.map((s) => s.slug),
+      activeMcpServerIds: stack.mcps.map((m) => m.id),
+      activePluginIds: stack.plugins.map((p) => p.id),
       missionMcpTools: mcp?.tools,
+      budgetLimitUsd,
+      idleTimeoutMinutes,
+      costUsd: 0,
       lastPrompt: initialPrompt ? redactSecrets(initialPrompt) : undefined,
-      terminalBuffer: [
-        { timestamp: ts, stream: 'system', text: `[Herdr Fabric] Session ${paneId} · CLI=${profile.name} (${profile.supportTier}) · cwd=${spawnRes.workingDirectory}` },
-        ...(initialPrompt ? [{ timestamp: ts, stream: 'prompt' as const, text: redactSecrets(initialPrompt) }] : []),
-        { timestamp: ts, stream: spawnRes.ok ? 'stdout' : 'system', text: redactSecrets(spawnRes.output) },
-      ],
+      lastActivityAt: ts,
+      terminalBuffer: [],
       createdBy: user.email,
       createdAt: ts,
       updatedAt: ts,
     };
 
+    store.appendHerdrTerminalLines(session, [
+      {
+        timestamp: ts,
+        stream: 'system',
+        text: `[Herdr Fabric] Session ${session.paneId} · CLI=${profile.name}${machine ? ` @ ${machine.label}` : ''} · stack=${stack.skills.length} skills / ${stack.mcps.length} MCP / ${stack.plugins.length} plugins`,
+      },
+      ...(initialPrompt ? [{ timestamp: ts, stream: 'prompt' as const, text: redactSecrets(initialPrompt) }] : []),
+      { timestamp: ts, stream: spawnRes.ok ? 'stdout' : 'system', text: redactSecrets(spawnRes.output) },
+    ]);
+
     state.herdrSessions.unshift(session);
     if (state.herdrSessions.length > 120) state.herdrSessions.length = 120;
+
+    if (customAgent) {
+      customAgent.totalRuns += 1;
+      customAgent.lastActivityAt = ts;
+      customAgent.updatedAt = ts;
+    }
+
+    if (streamSessionId) {
+      mirrorHerdrEventToStreamTimeline(store, session, {
+        toolName: 'herdr_session_spawn',
+        label: `Spawned ${profile.name} (${session.paneId})`,
+        status: spawnRes.ok ? 'ok' : 'error',
+        summary: `${session.title}${session.branchName ? ` on ${session.branchName}` : ''}`,
+        contentMarkdown: spawnRes.ok
+          ? `**Launched Herdr Session** \`${session.paneId}\` using **${profile.name}**${machine ? ` on \`${machine.label}\`` : ''}. Materialized ${stack.skills.length} skill(s), ${stack.mcps.length} MCP server(s), and Brain rules into \`.kepler/MISSION_BRIEF.md\`.`
+          : `**Herdr Session Recorded** (\`${session.state}\`): ${redactSecrets(spawnRes.output)}`,
+      });
+    }
 
     store.appendAudit({
       actorUserId: user.id,
@@ -610,19 +1164,20 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       resourceType: 'herdr_session',
       resourceId: session.id,
       outcome: spawnRes.ok ? 'success' : 'error',
-      details: `Created Herdr session ${session.paneId} (${profile.name}, mode=${session.executionMode}, state=${session.state})`,
+      details: `Created Herdr session ${session.paneId} (${profile.name}, mode=${session.executionMode}, state=${session.state}, skills=${stack.skills.length}, mcps=${stack.mcps.length})`,
     });
     recordSpan(`herdr.spawn:${profile.id}`, spawnRes.ok ? 'ok' : 'blocked', started, {
       cliId: profile.id,
       executionMode: session.executionMode,
       supportTier: profile.supportTier,
     });
+    realtimeBus.publish('herdr:updated', session.id, { sessionId: session.id, state: session.state });
 
     res.status(201).json({ session });
   });
 
-  // 5. Send prompt to a Herdr pane
-  router.post('/autonomous/herdr/sessions/:id/send', requirePerm('runs:manage', 'herdr_session'), (req: AuthedHerdrRequest, res) => {
+  // 5. Send prompt to a Herdr pane (async, non-blocking)
+  router.post('/autonomous/herdr/sessions/:id/send', requirePerm('runs:manage', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
     const user = req.autcirUser!;
     const id = paramStr(req.params.id);
     const session = store.getState().herdrSessions.find((s) => s.id === id);
@@ -635,12 +1190,19 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       return;
     }
     const commentId = str(req.body?.reviewCommentId, 64);
-    const plan = commentId && session.planId
-      ? store.getState().orchestrationPlans.find((item) => item.id === session.planId)
-      : undefined;
+    const plan =
+      commentId && session.planId
+        ? store.getState().orchestrationPlans.find((item) => item.id === session.planId)
+        : undefined;
     const comment = plan?.reviewComments?.find((item) => item.id === commentId);
-    if (commentId && (!plan || !comment || plan.projectId !== session.projectId ||
-      !canAccessProjectId(user, plan.projectId) || comment.planRevision !== plan.createdAt)) {
+    if (
+      commentId &&
+      (!plan ||
+        !comment ||
+        plan.projectId !== session.projectId ||
+        !canAccessProjectId(user, plan.projectId) ||
+        comment.planRevision !== plan.createdAt)
+    ) {
       res.status(404).json({ error: 'Review comment is unavailable for this mission.' });
       return;
     }
@@ -656,64 +1218,145 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       res.status(409).json({ error: 'This mission session has closed.' });
       return;
     }
-    const prompt = comment
-      ? `[Plan ${plan!.id} review: ${comment.targetLabel}] ${comment.body}`
-      : str(req.body?.prompt, 4000);
+    const prompt = comment ? `[Plan ${plan!.id} review: ${comment.targetLabel}] ${comment.body}` : str(req.body?.prompt, 4000);
     if (!prompt) {
       res.status(400).json({ error: 'Prompt text is required' });
       return;
     }
 
-    const sendRes = sendPromptToHerdrPane(session.paneId, prompt);
+    const sendRes = await sendPromptToHerdrPane(session.paneId, prompt, session.machineLabel);
     const ts = nowIso();
     session.lastPrompt = redactSecrets(prompt);
-    session.terminalBuffer.push({ timestamp: ts, stream: 'prompt', text: redactSecrets(prompt) });
-    session.terminalBuffer.push({
-      timestamp: ts,
-      stream: sendRes.ok ? 'stdout' : 'system',
-      text: redactSecrets(sendRes.detail),
-    });
-    if (session.terminalBuffer.length > 300) {
-      session.terminalBuffer = session.terminalBuffer.slice(-300);
-    }
+    session.lastActivityAt = ts;
+    store.appendHerdrTerminalLines(session, [
+      { timestamp: ts, stream: 'prompt', text: redactSecrets(prompt) },
+      { timestamp: ts, stream: sendRes.ok ? 'stdout' : 'system', text: redactSecrets(sendRes.detail) },
+    ]);
     if (sendRes.ok) {
       session.state = 'running';
       if (comment) comment.delivery = { sessionId: session.id, paneId: session.paneId, acknowledgedAt: ts };
     }
     session.updatedAt = ts;
     store.save();
+    realtimeBus.publish('herdr:updated', session.id, { sessionId: session.id, state: session.state });
 
     res.json({ session, dispatch: sendRes });
   });
 
-  router.post('/autonomous/herdr/sessions/:id/mcp-approval', requirePerm('runs:manage', 'herdr_session'), (req: AuthedHerdrRequest, res) => {
+  // 5b. Generic Interactive Control Keys (`enter`, `esc`, `ctrl+c`, `y`, `n`, `tab`, `up`, `down`, `space`)
+  router.post('/autonomous/herdr/sessions/:id/keys', requirePerm('runs:manage', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
+    const user = req.autcirUser!;
+    const session = store.getState().herdrSessions.find((s) => s.id === paramStr(req.params.id));
+    if (!session) {
+      res.status(404).json({ error: 'Herdr session not found.' });
+      return;
+    }
+    if (session.projectId && !canAccessProjectId(user, session.projectId)) {
+      denyProjectAccess(user, res, 'herdr_session', session.id, session.projectId);
+      return;
+    }
+    const key = str(req.body?.key, 16) as HerdrControlKey;
+    if (!ALLOWED_CONTROL_KEYS.has(key)) {
+      res.status(400).json({ error: `Unsupported key "${key}". Allowed keys: ${Array.from(ALLOWED_CONTROL_KEYS).join(', ')}` });
+      return;
+    }
+    const result = await sendKeysToHerdrPane(session.paneId, key, session.machineLabel);
+    const ts = nowIso();
+    session.lastActivityAt = ts;
+    session.updatedAt = ts;
+    store.appendHerdrTerminalLines(session, [
+      { timestamp: ts, stream: 'system', text: `[Control Key] Sent "${key}" -> ${result.detail}` },
+    ]);
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'herdr:send_keys',
+      resourceType: 'herdr_session',
+      resourceId: session.id,
+      outcome: result.ok ? 'success' : 'error',
+      details: `Sent control key "${key}" to pane ${session.paneId}: ${result.detail}`,
+    });
+    realtimeBus.publish('herdr:updated', session.id, { sessionId: session.id, key });
+    res.status(result.ok ? 200 : 409).json({ ok: result.ok, session, detail: result.detail });
+  });
+
+  // 5c. Split Pane (`herdr pane split`) for companion test/log runner
+  router.post('/autonomous/herdr/sessions/:id/split', requirePerm('runs:manage', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
+    const user = req.autcirUser!;
+    const session = store.getState().herdrSessions.find((s) => s.id === paramStr(req.params.id));
+    if (!session) {
+      res.status(404).json({ error: 'Herdr session not found.' });
+      return;
+    }
+    if (session.projectId && !canAccessProjectId(user, session.projectId)) {
+      denyProjectAccess(user, res, 'herdr_session', session.id, session.projectId);
+      return;
+    }
+    const direction = req.body?.direction === 'down' ? 'down' : 'right';
+    const result = await splitHerdrPane(session.paneId, direction, session.machineLabel);
+    const ts = nowIso();
+    if (result.ok && result.newPaneId) {
+      session.splitPaneIds = [...(session.splitPaneIds ?? []), result.newPaneId];
+    }
+    session.updatedAt = ts;
+    store.appendHerdrTerminalLines(session, [
+      { timestamp: ts, stream: 'system', text: `[Pane Split] ${result.detail}` },
+    ]);
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'herdr:pane_split',
+      resourceType: 'herdr_session',
+      resourceId: session.id,
+      outcome: result.ok ? 'success' : 'error',
+      details: result.detail,
+    });
+    res.status(result.ok ? 200 : 409).json({ ok: result.ok, newPaneId: result.newPaneId, session, detail: result.detail });
+  });
+
+  router.post('/autonomous/herdr/sessions/:id/mcp-approval', requirePerm('runs:manage', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
     const user = req.autcirUser!;
     const session = store.getState().herdrSessions.find((item) => item.id === paramStr(req.params.id));
-    if (!session) { res.status(404).json({ error: 'Herdr session not found.' }); return; }
+    if (!session) {
+      res.status(404).json({ error: 'Herdr session not found.' });
+      return;
+    }
     if (session.projectId && !canAccessProjectId(user, session.projectId)) {
       denyProjectAccess(user, res, 'herdr_session', session.id, session.projectId);
       return;
     }
     const { tool, decision } = req.body ?? {};
-    if (session.cliId !== 'codex-cli' || session.state === 'stopped' || typeof tool !== 'string' ||
-      !session.missionMcpTools?.includes(tool) || (decision !== 'allow' && decision !== 'deny')) {
+    if (
+      session.state === 'stopped' ||
+      typeof tool !== 'string' ||
+      !session.missionMcpTools?.includes(tool) ||
+      (decision !== 'allow' && decision !== 'deny')
+    ) {
       res.status(400).json({ error: 'Invalid mission tool approval.' });
       return;
     }
-    if (!respondToMissionMcpPrompt(session.paneId, tool, decision)) {
+    const ok = await respondToMissionMcpPrompt(session.paneId, tool, decision, session.machineLabel);
+    if (!ok) {
       res.status(409).json({ error: 'The approval prompt changed. Capture the terminal again.' });
       return;
     }
     store.appendAudit({
-      actorUserId: user.id, actorEmail: user.email, actorRole: user.role,
-      action: 'herdr:mcp_approval', resourceType: 'herdr_session', resourceId: session.id,
-      outcome: 'success', details: `${decision} once for vdo_mission.${tool}`,
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'herdr:mcp_approval',
+      resourceType: 'herdr_session',
+      resourceId: session.id,
+      outcome: 'success',
+      details: `${decision} once for vdo_mission.${tool}`,
     });
     res.json({ ok: true });
   });
 
-  // 6. Capture / poll terminal output from Herdr pane
-  router.post('/autonomous/herdr/sessions/:id/capture', requirePerm('read', 'herdr_session'), (req: AuthedHerdrRequest, res) => {
+  // 6. Capture / poll terminal output from Herdr pane (async + WAL + Telemetry)
+  router.post('/autonomous/herdr/sessions/:id/capture', requirePerm('read', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
     const user = req.autcirUser!;
     const id = paramStr(req.params.id);
     const session = store.getState().herdrSessions.find((s) => s.id === id);
@@ -726,23 +1369,29 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       return;
     }
 
-    const cap = captureHerdrPaneOutput(session.paneId);
+    const cap = await captureHerdrPaneOutput(session.paneId, session.machineLabel);
     const ts = nowIso();
     if (cap.ok) {
-      for (const line of cap.lines) {
-        session.terminalBuffer.push({ timestamp: ts, stream: 'stdout', text: redactSecrets(line) });
-      }
+      const lines = cap.lines.map((text) => ({ timestamp: ts, stream: 'stdout' as const, text }));
+      store.appendHerdrTerminalLines(session, lines);
       if (cap.stateHint) session.state = cap.stateHint;
+      const telemetry = extractTelemetryFromHerdrOutput(cap.lines);
+      if (telemetry) {
+        session.usage = telemetry;
+        session.costUsd = Math.max(session.costUsd ?? 0, telemetry.estimatedCostUsd);
+      }
+      session.lastActivityAt = ts;
     } else if (cap.error) {
-      session.terminalBuffer.push({ timestamp: ts, stream: 'system', text: redactSecrets(cap.error) });
-    }
-    if (session.terminalBuffer.length > 300) {
-      session.terminalBuffer = session.terminalBuffer.slice(-300);
+      store.appendHerdrTerminalLines(session, [{ timestamp: ts, stream: 'system', text: cap.error }]);
     }
     session.updatedAt = ts;
     store.save();
 
-    res.json({ session, captureOk: cap.ok, notInstalled: Boolean(cap.notInstalled) });
+    res.json({
+      session: { ...session, terminalBuffer: store.getHerdrTerminalLines(session, 250) },
+      captureOk: cap.ok,
+      notInstalled: Boolean(cap.notInstalled),
+    });
   });
 
   // 7. Extract structured output & attach verifiable evidence to linked Brain Plan
@@ -760,7 +1409,8 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       return;
     }
 
-    const evidence = extractStructuredEvidenceFromTerminal(session.terminalBuffer);
+    const fullBuffer = store.getHerdrTerminalLines(session, 400);
+    const evidence = extractStructuredEvidenceFromTerminal(fullBuffer);
     if (session.baseCommitSha) {
       try {
         const gitEvidence = inspectMissionDiff(session.workingDirectory, session.baseCommitSha);
@@ -773,14 +1423,24 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
     const targetPlanId = str(req.body?.planId, 80) || session.planId;
     if (targetPlanId && evidence.git) {
       const plan = state.orchestrationPlans.find((p) => p.id === targetPlanId);
-      if (plan && plan.projectId === session.projectId && (!session.planId || plan.id === session.planId) &&
-        canAccessProjectId(user, plan.projectId)) {
+      if (
+        plan &&
+        plan.projectId === session.projectId &&
+        (!session.planId || plan.id === session.planId) &&
+        canAccessProjectId(user, plan.projectId)
+      ) {
         const evId = `ev-${randomUUID().slice(0, 6)}`;
         plan.evidence.push({
           id: evId,
           kind: 'audit_log',
           title: `Observed Git state (${session.cliName} / ${session.paneId})`,
-          summary: [`Base ${session.baseCommitSha} → HEAD ${evidence.git.currentCommitSha}`, evidence.git.trackedDiff, evidence.git.status].filter(Boolean).join(' · '),
+          summary: [
+            `Base ${session.baseCommitSha} → HEAD ${evidence.git.currentCommitSha}`,
+            evidence.git.trackedDiff,
+            evidence.git.status,
+          ]
+            .filter(Boolean)
+            .join(' · '),
           verifiedBy: user.email,
           verifiedAt: nowIso(),
         });
@@ -789,21 +1449,32 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       }
     }
 
-    const conversation = state.brainSessions.find((entry) =>
-      entry.id === session.brainSessionId && entry.projectId === session.projectId);
+    const conversation = state.brainSessions.find(
+      (entry) => entry.id === session.brainSessionId && entry.projectId === session.projectId,
+    );
     if (conversation && evidence.git) {
       const recordedAt = nowIso();
       conversation.messages.push({
-        id: `msg-${randomUUID()}`, role: 'brain', authorName: 'Herdr evidence', createdAt: recordedAt,
+        id: `msg-${randomUUID()}`,
+        role: 'brain',
+        authorName: 'Herdr evidence',
+        createdAt: recordedAt,
         planId: evidence.attachedToPlanId,
-        content: redactSecrets(`Observed mission evidence from ${session.cliName} (${session.paneId}).
-${evidence.summary}`),
+        content: redactSecrets(`Observed mission evidence from ${session.cliName} (${session.paneId}).\n${evidence.summary}`),
       });
       conversation.updatedAt = recordedAt;
     }
 
     session.structuredEvidence = evidence;
     session.updatedAt = nowIso();
+    mirrorHerdrEventToStreamTimeline(store, session, {
+      toolName: 'herdr_collect_evidence',
+      label: `Evidence · ${session.paneId}`,
+      status: 'ok',
+      summary: evidence.summary,
+      contentMarkdown: `**Herdr Mission Evidence** (\`${session.paneId}\`):\n\n${evidence.summary}`,
+    });
+
     store.appendAudit({
       actorUserId: user.id,
       actorEmail: user.email,
@@ -819,8 +1490,173 @@ ${evidence.summary}`),
     res.json({ session, evidence });
   });
 
-  // 8. Stop a Herdr pane cleanly
-  router.post('/autonomous/herdr/sessions/:id/stop', requirePerm('runs:manage', 'herdr_session'), (req: AuthedHerdrRequest, res) => {
+  // 7b. Worktree Delivery Pipeline: Diff, Commit, Apply to Base Branch, Open PR
+  router.get('/autonomous/herdr/sessions/:id/diff', requirePerm('read', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
+    const user = req.autcirUser!;
+    const session = store.getState().herdrSessions.find((s) => s.id === paramStr(req.params.id));
+    if (!session) {
+      res.status(404).json({ error: 'Herdr session not found.' });
+      return;
+    }
+    if (session.projectId && !canAccessProjectId(user, session.projectId)) {
+      denyProjectAccess(user, res, 'herdr_session', session.id, session.projectId);
+      return;
+    }
+    if (!existsSync(session.workingDirectory)) {
+      res.status(409).json({ error: 'Mission worktree directory is no longer available on disk.' });
+      return;
+    }
+    const diff = await getMissionFullDiff(session.id, session.workingDirectory, session.baseCommitSha, session.branchName);
+    res.json({ diff });
+  });
+
+  router.post('/autonomous/herdr/sessions/:id/commit', requirePerm('runs:manage', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
+    const user = req.autcirUser!;
+    const session = store.getState().herdrSessions.find((s) => s.id === paramStr(req.params.id));
+    if (!session) {
+      res.status(404).json({ error: 'Herdr session not found.' });
+      return;
+    }
+    if (session.projectId && !canAccessProjectId(user, session.projectId)) {
+      denyProjectAccess(user, res, 'herdr_session', session.id, session.projectId);
+      return;
+    }
+    const message = str(req.body?.message, 300) || `feat(mission): ${session.title}`;
+    const result = await commitMissionWorktree(session.workingDirectory, message, user.name, user.email);
+    const ts = nowIso();
+    store.appendHerdrTerminalLines(session, [
+      { timestamp: ts, stream: 'system', text: `[Git Delivery] ${result.detail}` },
+    ]);
+    session.updatedAt = ts;
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'herdr:worktree_commit',
+      resourceType: 'herdr_session',
+      resourceId: session.id,
+      outcome: result.ok ? 'success' : 'error',
+      details: result.detail,
+    });
+    if (result.ok) {
+      mirrorHerdrEventToStreamTimeline(store, session, {
+        toolName: 'herdr_git_commit',
+        label: `Committed ${result.commitSha?.slice(0, 8) ?? ''}`,
+        status: 'ok',
+        summary: result.detail,
+        contentMarkdown: `**Committed Mission Worktree** (\`${session.branchName ?? 'HEAD'}\`): ${result.detail}`,
+      });
+    }
+    res.status(result.ok ? 200 : 409).json({ ...result, session });
+  });
+
+  router.post('/autonomous/herdr/sessions/:id/apply', requirePerm('runs:manage', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
+    const user = req.autcirUser!;
+    const session = store.getState().herdrSessions.find((s) => s.id === paramStr(req.params.id));
+    if (!session) {
+      res.status(404).json({ error: 'Herdr session not found.' });
+      return;
+    }
+    if (session.projectId && !canAccessProjectId(user, session.projectId)) {
+      denyProjectAccess(user, res, 'herdr_session', session.id, session.projectId);
+      return;
+    }
+    if (!session.branchName || !session.baseBranch) {
+      res.status(409).json({ error: 'Session does not have a tracked mission branch to merge.' });
+      return;
+    }
+    const result = await applyMissionToBaseBranch(session.workingDirectory, session.branchName, session.baseBranch);
+    const ts = nowIso();
+    store.appendHerdrTerminalLines(session, [
+      { timestamp: ts, stream: 'system', text: `[Git Apply] ${result.detail}` },
+    ]);
+    session.updatedAt = ts;
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'herdr:worktree_apply',
+      resourceType: 'herdr_session',
+      resourceId: session.id,
+      outcome: result.ok ? 'success' : 'error',
+      details: result.detail,
+    });
+    if (result.ok) {
+      mirrorHerdrEventToStreamTimeline(store, session, {
+        toolName: 'herdr_git_apply',
+        label: `Merged into ${session.baseBranch}`,
+        status: 'ok',
+        summary: result.detail,
+        contentMarkdown: `**Applied Mission Branch** \`${session.branchName}\` into \`${session.baseBranch}\`: ${result.detail}`,
+      });
+    }
+    res.status(result.ok ? 200 : 409).json({ ...result, session });
+  });
+
+  router.post('/autonomous/herdr/sessions/:id/open-pr', requirePerm('runs:manage', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
+    const user = req.autcirUser!;
+    const state = store.getState();
+    const session = state.herdrSessions.find((s) => s.id === paramStr(req.params.id));
+    if (!session) {
+      res.status(404).json({ error: 'Herdr session not found.' });
+      return;
+    }
+    if (session.projectId && !canAccessProjectId(user, session.projectId)) {
+      denyProjectAccess(user, res, 'herdr_session', session.id, session.projectId);
+      return;
+    }
+    if (!session.branchName || !session.repositoryFullName) {
+      res.status(409).json({ error: 'A linked GitHub repository and mission branch are required to open a PR.' });
+      return;
+    }
+    const pushRes = await pushMissionBranch(session.workingDirectory, session.branchName);
+    if (!pushRes.ok) {
+      res.status(409).json({ error: pushRes.detail });
+      return;
+    }
+    const token = store.getIntegrationSecret('github');
+    const prTitle = str(req.body?.title, 180) || session.title;
+    const prBody =
+      str(req.body?.body, 4000) ||
+      `Automated mission PR generated from Herdr session \`${session.paneId}\` (${session.cliName}).\n\n${session.structuredEvidence?.summary ?? ''}`;
+    const prRes = await createGitHubPullRequest(session.repositoryFullName, token, {
+      title: prTitle,
+      body: prBody,
+      head: session.branchName,
+      base: session.baseBranch || 'main',
+    });
+    if (!prRes.ok) {
+      res.status(409).json({ error: prRes.error || 'Failed to open GitHub PR.' });
+      return;
+    }
+    const ts = nowIso();
+    session.prUrl = prRes.prUrl;
+    session.updatedAt = ts;
+    store.appendHerdrTerminalLines(session, [
+      { timestamp: ts, stream: 'system', text: `[GitHub PR] Opened ${prRes.prUrl}` },
+    ]);
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'herdr:open_pr',
+      resourceType: 'herdr_session',
+      resourceId: session.id,
+      outcome: 'success',
+      details: `Opened GitHub PR ${prRes.prUrl} for branch ${session.branchName}`,
+    });
+    mirrorHerdrEventToStreamTimeline(store, session, {
+      toolName: 'herdr_open_pr',
+      label: `Opened PR #${prRes.number ?? ''}`,
+      status: 'ok',
+      summary: prRes.prUrl || 'PR created',
+      contentMarkdown: `**Pull Request Opened**: [${prTitle}](${prRes.prUrl})`,
+    });
+    res.json({ ok: true, prUrl: prRes.prUrl, number: prRes.number, session });
+  });
+
+  // 8. Stop a Herdr pane cleanly (async)
+  router.post('/autonomous/herdr/sessions/:id/stop', requirePerm('runs:manage', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
     const user = req.autcirUser!;
     const id = paramStr(req.params.id);
     const session = store.getState().herdrSessions.find((s) => s.id === id);
@@ -833,14 +1669,14 @@ ${evidence.summary}`),
       return;
     }
 
-    const stopRes = stopHerdrPane(session.paneId);
+    const stopRes = await stopHerdrPane(session.paneId, session.machineLabel);
     const ts = nowIso();
     if (stopRes.ok) {
       session.state = 'stopped';
       session.stoppedAt = ts;
     }
     session.updatedAt = ts;
-    session.terminalBuffer.push({ timestamp: ts, stream: 'system', text: redactSecrets(stopRes.detail) });
+    store.appendHerdrTerminalLines(session, [{ timestamp: ts, stream: 'system', text: stopRes.detail }]);
 
     store.appendAudit({
       actorUserId: user.id,
@@ -853,6 +1689,7 @@ ${evidence.summary}`),
       details: redactSecrets(stopRes.detail),
     });
     store.save();
+    realtimeBus.publish('herdr:updated', session.id, { sessionId: session.id, state: session.state });
 
     if (!stopRes.ok) {
       res.status(409).json({ error: redactSecrets(stopRes.detail), session });

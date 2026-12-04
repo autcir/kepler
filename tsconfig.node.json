@@ -1,37 +1,30 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2023",
     "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "lib": ["ES2022"],
+    "moduleResolution": "bundler",
+    "lib": ["ES2023"],
+    "types": ["node"],
     "strict": true,
-    "noEmit": true,
     "skipLibCheck": true,
+    "noEmit": true,
     "esModuleInterop": true,
     "resolveJsonModule": true,
-    "isolatedModules": true,
-    "types": ["node"],
-    "paths": {
-      "@private/*": ["./private/*", "./src/shared/noOverlay.ts"]
-    }
+    "isolatedModules": true
   },
   "include": [
     "server.ts",
+    "daemon.ts",
     "vite.web.config.ts",
-    "src/server/**/*.ts",
+    "src/server/**/*",
     "src/shared/commandCenter.ts",
-    "src/shared/commandCenterDesktop.ts",
+    "src/shared/storeCatalog.ts",
+    "src/shared/storeCatalog.test.ts",
     "src/shared/workflows.ts",
     "src/shared/workspaceBrowser.ts",
     "src/shared/workspaceEditor.ts",
     "src/shared/workspaceTools.ts",
-    "src/shared/visibility.ts",
-    "src/shared/theme.ts",
-    "src/shared/uploads.ts"
+    "src/shared/visibility.ts"
   ],
-  "exclude": [
-    "src/server/**/*.test.ts",
-    "node_modules",
-    "out"
-  ]
+  "exclude": ["**/*.test.ts"]
 }

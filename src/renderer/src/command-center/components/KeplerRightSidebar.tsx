@@ -41,6 +41,8 @@ import type {
   CapabilityRegistryEntry,
   EngineeringVertical,
   HerdrCliProfile,
+  HerdrControlKey,
+  HerdrMachine,
   HerdrRuntimeStatus,
   HerdrSession,
   IntegrationPublic,
@@ -67,6 +69,7 @@ export interface KeplerRightSidebarProps {
   verticalCliBindings: Record<string, string>;
   herdrRuntime: HerdrRuntimeStatus | null;
   herdrCatalog: HerdrCliProfile[];
+  herdrMachines?: HerdrMachine[];
   integrations: IntegrationPublic[];
   latestCapabilities: CapabilityActivationSnapshot | null;
   skills: AgentSkill[];
@@ -116,6 +119,7 @@ export function KeplerRightSidebar({
   verticalCliBindings,
   herdrRuntime,
   herdrCatalog,
+  herdrMachines = [],
   integrations,
   latestCapabilities,
   skills,
@@ -160,8 +164,11 @@ export function KeplerRightSidebar({
   const [spawnCliId, setSpawnCliId] = useState<string>(
     verticalCliBindings[selectedVerticalId || verticals[0]?.id || ''] || 'claude-code',
   );
+  const [spawnMachineId, setSpawnMachineId] = useState<string>('');
+  const [spawnAgentId, setSpawnAgentId] = useState<string>('');
   const [spawnPrompt, setSpawnPrompt] = useState('');
   const [spawning, setSpawning] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
   const [broadcastInput, setBroadcastInput] = useState('');
   const [broadcasting, setBroadcasting] = useState(false);
 
@@ -265,11 +272,14 @@ export function KeplerRightSidebar({
     try {
       const targetVertical = verticals.find((v) => v.id === spawnVerticalId);
       const targetCli = herdrCatalog.find((c) => c.id === spawnCliId);
+      const targetAgent = context.projectAgents.find((a) => a.id === spawnAgentId);
       const res = await api.spawnHerdrSession({
         title: spawnPrompt.trim()
           ? spawnPrompt.trim().slice(0, 72)
-          : `${targetVertical?.code || 'Agent'} · ${targetCli?.name || spawnCliId}`,
-        cliId: spawnCliId || 'claude-code',
+          : `${targetAgent?.name || targetVertical?.code || 'Agent'} · ${targetCli?.name || spawnCliId}`,
+        cliId: spawnCliId || targetAgent?.preferredCliId || 'claude-code',
+        agentId: spawnAgentId || undefined,
+        machineId: spawnMachineId || undefined,
         projectId: context.currentProject?.id,
         repositoryId: context.primaryRepo?.id,
         verticalId: spawnVerticalId || undefined,
@@ -279,11 +289,52 @@ export function KeplerRightSidebar({
       setShowSpawnForm(false);
       await onRefreshHerdrAndGovernor();
       onFocusSession(res.session);
-      onToast(`Spawned ${res.session.cliName} pane (${res.session.paneId})`);
+      onToast(
+        `Spawned ${res.session.cliName} pane (${res.session.paneId})${res.session.machineLabel ? ` on @${res.session.machineLabel}` : ''}`,
+      );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to spawn Herdr pane');
     } finally {
       setSpawning(false);
+    }
+  }
+
+  async function handleReconcilePanes(): Promise<void> {
+    setReconciling(true);
+    try {
+      const res = await api.reconcileHerdrSessions({ projectId: context.currentProject?.id });
+      await onRefreshHerdrAndGovernor();
+      onToast(res.result.detail);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to reconcile Herdr panes');
+    } finally {
+      setReconciling(false);
+    }
+  }
+
+  async function handleSendPaneKey(session: HerdrSession, key: HerdrControlKey): Promise<void> {
+    setSendingPaneId(session.id);
+    try {
+      const res = await api.sendHerdrKeys(session.id, key);
+      await onRefreshHerdrAndGovernor();
+      onToast(res.ok ? `Sent [${key}] to ${session.paneId}` : res.detail);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : `Failed to send ${key}`);
+    } finally {
+      setSendingPaneId(null);
+    }
+  }
+
+  async function handleSplitPane(session: HerdrSession): Promise<void> {
+    setSendingPaneId(session.id);
+    try {
+      const res = await api.splitHerdrPane(session.id, 'right');
+      await onRefreshHerdrAndGovernor();
+      onToast(res.ok ? `Split pane created (${res.splitPaneId || 'companion'})` : res.detail);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to split pane');
+    } finally {
+      setSendingPaneId(null);
     }
   }
 
@@ -551,6 +602,16 @@ export function KeplerRightSidebar({
                 </span>
               </div>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <button
+                  type="button"
+                  className="kp-ag-head-icon"
+                  disabled={reconciling || busy}
+                  title="Reconcile live Herdr panes"
+                  aria-label="Reconcile live Herdr panes"
+                  onClick={() => void handleReconcilePanes()}
+                >
+                  <RefreshCw size={12} />
+                </button>
                 {canManage && onSpawnSquad && (
                   <button
                     type="button"
@@ -612,6 +673,43 @@ export function KeplerRightSidebar({
                     ))}
                   </select>
                 </div>
+                {(herdrMachines.length > 0 || context.projectAgents.length > 0) && (
+                  <div className="kp-form-grid-2" style={{ gap: 6 }}>
+                    <select
+                      aria-label="Target execution machine"
+                      className="cc-select cc-mono"
+                      style={{ height: 28, fontSize: 11 }}
+                      value={spawnMachineId}
+                      onChange={(e) => setSpawnMachineId(e.target.value)}
+                    >
+                      <option value="">Local Host</option>
+                      {herdrMachines.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          @{m.label} ({m.sshHost})
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Custom agent persona"
+                      className="cc-select"
+                      style={{ height: 28, fontSize: 11 }}
+                      value={spawnAgentId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setSpawnAgentId(nextId);
+                        const ag = context.projectAgents.find((a) => a.id === nextId);
+                        if (ag?.preferredCliId) setSpawnCliId(ag.preferredCliId);
+                      }}
+                    >
+                      <option value="">Vertical Default</option>
+                      {context.projectAgents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="kp-inline-form">
                   <input
                     aria-label="Initial prompt for Herdr agent pane"
@@ -685,11 +783,28 @@ export function KeplerRightSidebar({
                       </span>
                       <div className="kp-ag-tile-body">
                         <div className="kp-ag-tile-top">
-                          <span className={`kp-status-dot ${session.state === 'running' ? 'ok kp-ag-pulse' : 'warn'}`} />
+                          <span
+                            className={`kp-status-dot ${
+                              session.state === 'running'
+                                ? 'ok kp-ag-pulse'
+                                : session.state === 'awaiting_input'
+                                  ? 'danger kp-ag-pulse'
+                                  : 'warn'
+                            }`}
+                          />
                           <strong className="kp-ag-truncate">{session.cliName}</strong>
-                          <span className="kp-ag-tile-model cc-mono">{session.paneId}</span>
+                          <span className="kp-ag-tile-model cc-mono">
+                            {session.paneId}
+                            {session.machineLabel ? ` @${session.machineLabel}` : ''}
+                          </span>
                         </div>
-                        <div className="kp-ag-tile-sub kp-ag-truncate">{session.title}</div>
+                        <div className="kp-ag-tile-sub kp-ag-truncate">
+                          {session.title}
+                          {session.branchName ? ` · ${session.branchName}` : ''}
+                          {typeof session.costUsd === 'number' && session.costUsd > 0
+                            ? ` · $${session.costUsd.toFixed(4)}`
+                            : ''}
+                        </div>
                       </div>
                       <div className="kp-ag-tile-actions" onClick={(e) => e.stopPropagation()}>
                         <button
@@ -720,24 +835,49 @@ export function KeplerRightSidebar({
                       <div className="kp-ag-tile-expand">
                         {tailLines && <pre className="kp-terminal-snippet">{tailLines}</pre>}
                         {canManage && session.state !== 'stopped' && (
-                          <form className="kp-inline-form" onSubmit={(e) => void handleQuickSendPane(e, session)}>
-                            <input
-                              aria-label={`Send follow-up to ${session.paneId}`}
-                              className="cc-input"
-                              style={{ height: 27, fontSize: 11.5 }}
-                              placeholder={`Message ${session.cliName}…`}
-                              value={paneInputs[session.id] || ''}
-                              onChange={(e) => setPaneInputs((prev) => ({ ...prev, [session.id]: e.target.value }))}
-                            />
-                            <button
-                              type="submit"
-                              className="cc-btn cc-btn-sm"
-                              disabled={sendingPaneId === session.id || !(paneInputs[session.id] || '').trim()}
-                              aria-label={`Send to ${session.paneId}`}
-                            >
-                              <Send size={11} />
-                            </button>
-                          </form>
+                          <>
+                            <form className="kp-inline-form" onSubmit={(e) => void handleQuickSendPane(e, session)}>
+                              <input
+                                aria-label={`Send follow-up to ${session.paneId}`}
+                                className="cc-input"
+                                style={{ height: 27, fontSize: 11.5 }}
+                                placeholder={`Message ${session.cliName}…`}
+                                value={paneInputs[session.id] || ''}
+                                onChange={(e) => setPaneInputs((prev) => ({ ...prev, [session.id]: e.target.value }))}
+                              />
+                              <button
+                                type="submit"
+                                className="cc-btn cc-btn-sm"
+                                disabled={sendingPaneId === session.id || !(paneInputs[session.id] || '').trim()}
+                                aria-label={`Send to ${session.paneId}`}
+                              >
+                                <Send size={11} />
+                              </button>
+                            </form>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                              {(['enter', 'y', 'n', 'esc', 'ctrl+c'] as const).map((k) => (
+                                <button
+                                  key={k}
+                                  type="button"
+                                  className="cc-btn cc-btn-sm cc-mono"
+                                  style={{ padding: '2px 6px', fontSize: 10 }}
+                                  disabled={sendingPaneId === session.id}
+                                  onClick={() => void handleSendPaneKey(session, k)}
+                                >
+                                  {k}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                className="cc-btn cc-btn-sm"
+                                style={{ padding: '2px 6px', fontSize: 10 }}
+                                disabled={sendingPaneId === session.id}
+                                onClick={() => void handleSplitPane(session)}
+                              >
+                                Split
+                              </button>
+                            </div>
+                          </>
                         )}
                         <div className="kp-inline-actions">
                           <button type="button" className="cc-btn cc-btn-sm" disabled={busy} onClick={() => onCaptureSession(session.id)}>

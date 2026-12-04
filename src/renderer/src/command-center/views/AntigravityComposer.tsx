@@ -12,14 +12,19 @@ import {
 import {
   Activity,
   ArrowUp,
+  BookOpen,
   Bot,
+  Brain,
   Check,
   ChevronDown,
+  Cpu,
   GitBranch,
   Layers,
   LayoutGrid,
   Paperclip,
+  Plug,
   Plus,
+  Puzzle,
   Slash,
   Sparkles,
   Square,
@@ -34,8 +39,14 @@ import type {
   AgentSkill,
   EngineeringVertical,
   HerdrCliProfile,
+  ModelRoute,
   Repository,
 } from '../../../../shared/commandCenter';
+import {
+  BUILTIN_DYNAMIC_MODELS,
+  type InstalledMcpServer,
+  type InstalledPlugin,
+} from '../../../../shared/storeCatalog';
 import {
   detectComposerTrigger,
   filterMentions,
@@ -45,7 +56,7 @@ import {
 } from '../agentManagerHelpers';
 
 export type ComposerMode = 'planning' | 'fast';
-type OpenPopover = null | 'quick' | 'mode' | 'cli' | 'vertical' | 'agent';
+type OpenPopover = null | 'quick' | 'mode' | 'model' | 'cli' | 'vertical' | 'agent' | 'stack';
 
 interface Props {
   compact: boolean;
@@ -54,6 +65,9 @@ interface Props {
   canManage: boolean;
   composerMode: ComposerMode;
   onChangeMode: (mode: ComposerMode) => void;
+  selectedModelId?: string;
+  onChangeModelId?: (modelId: string, routeId?: string) => void;
+  modelRoutes?: ModelRoute[];
   dockCliId: string;
   onChangeCliId: (cliId: string) => void;
   selectedVerticalId: string;
@@ -68,6 +82,17 @@ interface Props {
   verticalCliBindings: Record<string, string>;
   agents?: Agent[];
   skills?: AgentSkill[];
+  mcpServers?: InstalledMcpServer[];
+  plugins?: InstalledPlugin[];
+  activeSkillSlugs?: string[] | null;
+  onToggleSkillSlug?: (slug: string) => void;
+  activeMcpIds?: string[] | null;
+  onToggleMcpId?: (id: string) => void;
+  activePluginIds?: string[] | null;
+  onTogglePluginId?: (id: string) => void;
+  includeBestPractices?: boolean;
+  onToggleBestPractices?: () => void;
+  bestPracticesCount?: number;
   attachments?: ClientBrainAttachment[];
   onChangeAttachments?: (next: ClientBrainAttachment[]) => void;
   onSelectRepoId: (repoId: string) => void;
@@ -78,6 +103,7 @@ interface Props {
   onOpenMandateForm: () => void;
   onOpenAgentStudio?: (mode: 'agent' | 'vertical') => void;
   onOpenMarket?: () => void;
+  onOpenRepoStudy?: () => void;
 }
 
 export function AntigravityComposer({
@@ -87,6 +113,9 @@ export function AntigravityComposer({
   canManage,
   composerMode,
   onChangeMode,
+  selectedModelId = 'gemini-4-hydrogen',
+  onChangeModelId,
+  modelRoutes = [],
   dockCliId,
   onChangeCliId,
   selectedVerticalId,
@@ -101,6 +130,17 @@ export function AntigravityComposer({
   verticalCliBindings,
   agents = [],
   skills = [],
+  mcpServers = [],
+  plugins = [],
+  activeSkillSlugs = null,
+  onToggleSkillSlug,
+  activeMcpIds = null,
+  onToggleMcpId,
+  activePluginIds = null,
+  onTogglePluginId,
+  includeBestPractices = true,
+  onToggleBestPractices,
+  bestPracticesCount = 0,
   attachments = [],
   onChangeAttachments,
   onSelectRepoId,
@@ -111,6 +151,7 @@ export function AntigravityComposer({
   onOpenMandateForm,
   onOpenAgentStudio,
   onOpenMarket,
+  onOpenRepoStudy,
 }: Props): ReactElement {
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
   const [highlightIdx, setHighlightIdx] = useState(0);
@@ -171,6 +212,40 @@ export function AntigravityComposer({
     () => agents.find((a) => a.id === selectedAgentId) ?? null,
     [agents, selectedAgentId],
   );
+  const dynamicModels = useMemo(() => {
+    const builtins = BUILTIN_DYNAMIC_MODELS.map((m) => ({
+      id: m.id,
+      label: m.label,
+      provider: m.provider,
+      summary: m.summary,
+      routeId: undefined as string | undefined,
+    }));
+    const seen = new Set(builtins.map((b) => b.id));
+    const extras = modelRoutes
+      .filter((r) => r.enabled && !seen.has(r.modelId))
+      .map((r) => ({
+        id: r.modelId,
+        label: r.name,
+        provider: r.provider,
+        summary: `${r.modelId} · ${r.role}`,
+        routeId: r.id,
+      }));
+    return [...builtins, ...extras];
+  }, [modelRoutes]);
+
+  const activeModel = useMemo(
+    () => dynamicModels.find((m) => m.id === selectedModelId) ?? dynamicModels[0],
+    [dynamicModels, selectedModelId],
+  );
+
+  const approvedSkills = useMemo(() => skills.filter((s) => s.trustStatus === 'approved'), [skills]);
+  const enabledMcps = useMemo(() => mcpServers.filter((m) => m.enabled), [mcpServers]);
+  const enabledPlugins = useMemo(() => plugins.filter((p) => p.enabled), [plugins]);
+
+  const activeSkillsCount = activeSkillSlugs === null ? approvedSkills.length : activeSkillSlugs.length;
+  const activeMcpsCount = activeMcpIds === null ? enabledMcps.length : activeMcpIds.length;
+  const activePluginsCount = activePluginIds === null ? enabledPlugins.length : activePluginIds.length;
+  const totalDynamicStackCount = activeSkillsCount + activeMcpsCount + activePluginsCount + (includeBestPractices ? 1 : 0);
 
   const trigger = useMemo(() => detectComposerTrigger(dockPrompt), [dockPrompt]);
   const triggerSignature = trigger ? `${trigger.kind}:${trigger.startIndex}:${trigger.query}` : null;
@@ -555,6 +630,204 @@ export function AntigravityComposer({
         </div>
       )}
 
+      {/* Dynamic Multi-Model Picker Popover (Mammouth.ai style) */}
+      {openPopover === 'model' && (
+        <div className="ag-popover-menu ag-popover-tall" style={{ left: 46 }} role="menu" aria-label="Select AI model">
+          <div className="ag-popover-head">
+            <span>Dynamic Model Switcher ({dynamicModels.length})</span>
+            <span className="cc-mono">Mid-chat</span>
+          </div>
+          {dynamicModels.map((m) => {
+            const active = m.id === activeModel?.id;
+            return (
+              <button
+                key={`${m.id}-${m.routeId || 'builtin'}`}
+                type="button"
+                className={`ag-popover-item ${active ? 'active' : ''}`}
+                onClick={() => {
+                  onChangeModelId?.(m.id, m.routeId);
+                  setOpenPopover(null);
+                }}
+              >
+                <span className="ag-popover-item-left">
+                  <Cpu size={13} style={{ color: 'var(--cc-accent)' }} />
+                  <span>
+                    <strong>{m.label}</strong>
+                    <span className="ag-popover-sub">
+                      {m.provider} · {m.summary}
+                    </span>
+                  </span>
+                </span>
+                {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+              </button>
+            );
+          })}
+          {herdrCatalog.length > 0 && (
+            <>
+              <div className="ag-popover-head" style={{ marginTop: 6 }}>
+                <span>Herdr CLI Engine ({boundProfile?.name || dockCliId})</span>
+              </div>
+              <button
+                type="button"
+                className="ag-popover-item"
+                onClick={() => setOpenPopover('cli')}
+              >
+                <span className="ag-popover-item-left">
+                  <Terminal size={13} />
+                  <span>
+                    <strong>Switch Herdr CLI Runtime…</strong>
+                    <span className="ag-popover-sub">Active CLI: {boundProfile?.name || dockCliId}</span>
+                  </span>
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Dynamic Context Stack Popover (Skills, MCP, Plugins, Brain Best Practices) */}
+      {openPopover === 'stack' && (
+        <div className="ag-popover-menu ag-popover-tall" style={{ left: 190, minWidth: 310 }} role="menu" aria-label="Dynamic agent context stack">
+          <div className="ag-popover-head">
+            <span>Dynamic Context Stack</span>
+            <span className="cc-mono">Live per turn</span>
+          </div>
+
+          <button
+            type="button"
+            className={`ag-popover-item ${includeBestPractices ? 'active' : ''}`}
+            onClick={() => onToggleBestPractices?.()}
+          >
+            <span className="ag-popover-item-left">
+              <Brain size={13} style={{ color: 'var(--cc-accent)' }} />
+              <span>
+                <strong>Brain Best Practices &amp; Lessons ({bestPracticesCount})</strong>
+                <span className="ag-popover-sub">Inject studied repo rules &amp; lessons learned</span>
+              </span>
+            </span>
+            {includeBestPractices && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+          </button>
+
+          {enabledMcps.length > 0 && (
+            <>
+              <div className="ag-popover-head" style={{ marginTop: 6 }}>
+                <span>MCP Servers ({activeMcpsCount}/{enabledMcps.length})</span>
+              </div>
+              {enabledMcps.slice(0, 6).map((mcp) => {
+                const isOn = activeMcpIds === null || activeMcpIds.includes(mcp.id);
+                return (
+                  <button
+                    key={mcp.id}
+                    type="button"
+                    className={`ag-popover-item ${isOn ? 'active' : ''}`}
+                    onClick={() => onToggleMcpId?.(mcp.id)}
+                  >
+                    <span className="ag-popover-item-left">
+                      <Plug size={12} />
+                      <span>
+                        <strong>{mcp.name}</strong>
+                        <span className="ag-popover-sub">{mcp.transport} · {mcp.tools.length} tools</span>
+                      </span>
+                    </span>
+                    {isOn && <Check size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {enabledPlugins.length > 0 && (
+            <>
+              <div className="ag-popover-head" style={{ marginTop: 6 }}>
+                <span>IDE Plugins ({activePluginsCount}/{enabledPlugins.length})</span>
+              </div>
+              {enabledPlugins.slice(0, 6).map((plg) => {
+                const isOn = activePluginIds === null || activePluginIds.includes(plg.id);
+                return (
+                  <button
+                    key={plg.id}
+                    type="button"
+                    className={`ag-popover-item ${isOn ? 'active' : ''}`}
+                    onClick={() => onTogglePluginId?.(plg.id)}
+                  >
+                    <span className="ag-popover-item-left">
+                      <Puzzle size={12} />
+                      <span>
+                        <strong>{plg.name}</strong>
+                        <span className="ag-popover-sub">{plg.capabilities.slice(0, 3).join(', ')}</span>
+                      </span>
+                    </span>
+                    {isOn && <Check size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {approvedSkills.length > 0 && (
+            <>
+              <div className="ag-popover-head" style={{ marginTop: 6 }}>
+                <span>Active Skills ({activeSkillsCount}/{approvedSkills.length})</span>
+              </div>
+              {approvedSkills.slice(0, 6).map((sk) => {
+                const isOn = activeSkillSlugs === null || activeSkillSlugs.includes(sk.slug);
+                return (
+                  <button
+                    key={sk.id}
+                    type="button"
+                    className={`ag-popover-item ${isOn ? 'active' : ''}`}
+                    onClick={() => onToggleSkillSlug?.(sk.slug)}
+                  >
+                    <span className="ag-popover-item-left">
+                      <Sparkles size={12} />
+                      <span>
+                        <strong>{sk.name}</strong>
+                        <span className="ag-popover-sub cc-mono">{sk.slug}</span>
+                      </span>
+                    </span>
+                    {isOn && <Check size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          <div className="ag-popover-head" style={{ marginTop: 6 }}>
+            <span>Manage Store &amp; Repo Study</span>
+          </div>
+          {onOpenMarket && (
+            <button
+              type="button"
+              className="ag-popover-item"
+              onClick={() => {
+                setOpenPopover(null);
+                onOpenMarket();
+              }}
+            >
+              <span className="ag-popover-item-left">
+                <Store size={12} />
+                <span><strong>Open IDE Store</strong> <span className="ag-popover-sub">Themes · MCP · Plugins · Skills</span></span>
+              </span>
+            </button>
+          )}
+          {onOpenRepoStudy && (
+            <button
+              type="button"
+              className="ag-popover-item"
+              onClick={() => {
+                setOpenPopover(null);
+                onOpenRepoStudy();
+              }}
+            >
+              <span className="ag-popover-item-left">
+                <BookOpen size={12} />
+                <span><strong>Study Codebase &amp; Lessons</strong> <span className="ag-popover-sub">Analyze repo patterns into Central Brain</span></span>
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* 13 Herdr CLI Model Picker Popover */}
       {openPopover === 'cli' && (
         <div className="ag-popover-menu ag-popover-tall" style={{ left: 120 }} role="menu" aria-label="Select Herdr CLI engine">
@@ -746,23 +1019,13 @@ export function AntigravityComposer({
 
           <button
             type="button"
-            className={`ag-picker-btn ${openPopover === 'mode' ? 'active' : ''}`}
-            aria-label="Execution mode"
-            aria-expanded={openPopover === 'mode'}
-            onClick={() => setOpenPopover((p) => (p === 'mode' ? null : 'mode'))}
+            className={`ag-picker-btn ${openPopover === 'model' ? 'active' : ''}`}
+            aria-label="Dynamic AI model"
+            aria-expanded={openPopover === 'model'}
+            onClick={() => setOpenPopover((p) => (p === 'model' ? null : 'model'))}
           >
-            <span>{composerMode === 'planning' ? 'Planning' : 'Fast'}</span>
-            <ChevronDown size={11} />
-          </button>
-
-          <button
-            type="button"
-            className={`ag-picker-btn ${openPopover === 'cli' ? 'active' : ''}`}
-            aria-label="Model or CLI engine"
-            aria-expanded={openPopover === 'cli'}
-            onClick={() => setOpenPopover((p) => (p === 'cli' ? null : 'cli'))}
-          >
-            <span className="ag-picker-truncate">{boundProfile?.name || dockCliId}</span>
+            <Cpu size={12} />
+            <span className="ag-picker-truncate">{activeModel?.label || 'Gemini 4 Hydrogen'}</span>
             <ChevronDown size={11} />
           </button>
 
@@ -791,6 +1054,30 @@ export function AntigravityComposer({
               <ChevronDown size={11} />
             </button>
           )}
+
+          <button
+            type="button"
+            className={`ag-picker-btn ${openPopover === 'stack' ? 'active' : ''}`}
+            aria-label="Dynamic context stack (Skills, MCP, Plugins, Brain)"
+            aria-expanded={openPopover === 'stack'}
+            title="Toggle active Skills, MCP Servers, Plugins & Best Practices"
+            onClick={() => setOpenPopover((p) => (p === 'stack' ? null : 'stack'))}
+          >
+            <Plug size={11} />
+            <span className="ag-picker-truncate">Stack ({totalDynamicStackCount})</span>
+            <ChevronDown size={11} />
+          </button>
+
+          <button
+            type="button"
+            className={`ag-picker-btn kp-hide-md ${openPopover === 'mode' ? 'active' : ''}`}
+            aria-label="Execution mode"
+            aria-expanded={openPopover === 'mode'}
+            onClick={() => setOpenPopover((p) => (p === 'mode' ? null : 'mode'))}
+          >
+            <span>{composerMode === 'planning' ? 'Plan' : 'Fast'}</span>
+            <ChevronDown size={11} />
+          </button>
         </div>
 
         <div className="ag-composer-right">
