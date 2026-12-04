@@ -1,0 +1,98 @@
+# Kepler per er0s: avvio e prova del 4 dicembre 2026
+
+## Verdetto
+
+**Sì, con limiti.** Da domani Kepler può far girare un piano di passi su er0s, con un agente Claude per ogni passo, e segnare il passo finito solo dopo un commit vero. Va bene per lavori di documenti e per piccole modifiche già chiare. Non è ancora pronto per lavori lunghi di codice senza qualcuno che guarda.
+
+Limiti, in ordine di peso:
+
+1. Un passo vale «fatto» quando c'è un commit nel suo worktree. Kepler non legge l'esito dei test: un commit con test rossi passa. La revisione a freddo resta un passo del piano (vertical «code review», su Opus).
+2. I pane Claude hanno permessi stretti: modifiche ai file e solo `git status`, `git diff`, `git add`, `git commit`, `git log`. Qualunque altro comando (`cargo`, `bun`, `scripts/pesante.sh`) si ferma e chiede conferma. Per il codice Rust serve un elenco di comandi ammessi per verticale: non c'è ancora.
+3. Non c'è ancora la coda dei lavori pesanti verso soliso. Kepler non guarda carico, memoria e disco prima di lanciare un pane. Con più di 2 passi pesanti insieme sul PC vale ancora la regola scritta in `AGENTS.md` di er0s.
+4. Il blocco dei comandi pericolosi (`pkill`, `rm -rf`, `sudo`) non c'è: oggi lo fa solo l'elenco dei permessi qui sopra. Controllo 1 di `LEZIONI-IN-CONTROLLI.md`.
+5. Kepler fa i worktree dei passi in `~/.vdo/worktrees/mission-*/repo` e i rami `kepler/*` dentro il repo di er0s. Non li cancella a fine lavoro e non spinge niente. La consegna a GitHub (ramo `lavoro/<nome>`, PR, coda) resta a mano di chi coordina.
+6. Il passo successivo parte dal monitor, che legge Herdr ogni 4,5 secondi. Se Kepler si riavvia a metà, un passo in corso non si riprende da solo (serve il pulsante «Reconcile»).
+7. Fuori da Kepler: l'hook di avvio di Claude (`jcode: command not found`) scrive un errore in ogni pane. Non blocca, ma sporca il terminale.
+
+## Cosa ho provato, con i numeri
+
+Macchina: PC di Ciro, carico sotto 3 per tutta la prova, tutti i comandi con `nice -n 19 ionice -c3`, Vitest con 2 processi.
+
+| Prova | Esito |
+|---|---|
+| Installazione dal lockfile (`bun install --frozen-lockfile`) | 608 pacchetti, 195 secondi. `pnpm` non è installato sul PC: il README lo cita, ma `bun.lock` basta. |
+| `typecheck` (node e web) | 0 errori |
+| Test, prima delle modifiche | 359 file: 244 passano, 115 cadono. 2669 test passano, 183 cadono, 1 saltato. 67 secondi. |
+| Test, dopo le modifiche | 365 file: 250 passano, 115 cadono (gli stessi). 2689 test passano, 183 cadono, 1 saltato. 65 secondi. |
+| `src/server` da solo | 23 file, 92 test, tutti verdi |
+| Server web (`tsx server.ts`, porta 3917, solo 127.0.0.1) | parte in meno di 10 secondi |
+| Interfaccia nel browser senza finestra (`chrome-autcir`) | si crea l'account del titolare e si apre la console. Console: 3 errori, tutti prima dell'accesso (2 × 401 di `auth/me`, 1 × 404 di `favicon.ico`). Dopo l'accesso: 0 errori, 35 richieste, tutte 200. |
+
+I 115 file rossi sono tutti codice vecchio di Yoji e Convex: `renderer` 76, `convex` 22, `shared` 10, `scripts` 4, `main` 3. Non ne cade nessuno in `src/server`. La causa è la cartella `private/` che manca (`callName is not a function`). È il punto «pulizia legacy» della verifica.
+
+### I due difetti gravi
+
+- `closedLoop.ts`: il ciclo chiuso metteva «completed» a ogni passo pronto senza eseguirlo. Ora i passi restano come sono; solo se OpenHands accetta il lavoro passano a «running». Test: `src/server/autonomous/closedLoop.test.ts`.
+- `brain/router.ts`: senza passi eleggibili rilanciava il primo passo, anche se già finito. Ora `selectEligibleSteps` (`brain/planDispatch.ts`) non ritorna niente e il passo finito non si tocca. Test: `src/server/brain/planExecute.test.ts` (rotta vera) e `planDispatch.test.ts`.
+
+Entrambi i test sono caduti sul codice vecchio (`['completed','completed']` invece di `['ready','pending']`; `review_required` invece di `completed`) e passano sul nuovo.
+
+### Il passo successivo parte da solo
+
+Il corpo della rotta `execute` è stato spostato in `planDispatch.ts`. Il monitor Herdr lo richiama quando un passo finisce e i suoi dipendenti diventano pronti. Il passo si chiude solo se il worktree ha un commit dopo il punto di partenza (`hasCommitsSince`); le parole come «failed» nel terminale non decidono più (un hook rotto bastava a far fallire il passo). Prova vera: piano di 2 passi dipendenti.
+
+### Prova vera con er0s
+
+Repo registrato con `localPath` uguale al worktree `~/.cache/wt/prova-kepler` (creato con `scripts/lavoro.sh nuovo prova-kepler --proprietario kepler`, chiuso a fine prova). Pane Herdr con Claude.
+
+| Passo | Modello | Commit | Segnato «completed» |
+|---|---|---|---|
+| Piano a 1 passo (documenti, `docs/esiti/prova-kepler.md`, una riga) | Sonnet 5.5 | 22:45:22 | 22:45:27 (5 secondi dopo) |
+| Piano a 2 passi, passo 1 (review) | Opus 5.5 | 22:46:55 | 22:47:01 (6 secondi dopo) |
+| Piano a 2 passi, passo 2 (documentazione), partito da solo | Sonnet 5.5 | 22:47:13 | 22:47:19 (6 secondi dopo) |
+
+Il passo 2 è partito 14 millisecondi dopo la chiusura del passo 1. Nessuno ha premuto niente. Ogni commit conteneva un solo file, una riga.
+
+Due errori trovati e corretti durante la prova (nel codice, non a mano):
+
+- Il CLI scelto per il vertical «documentazione» era Gemini, non Claude: il pane andava in timeout. Ora i 12 verticali sono legati a Claude Code (`scripts/er0sSetup.mjs`).
+- Il pane di Claude si fermava su una finestra «2 nuovi server MCP trovati» (il `.mcp.json` che Kepler scriveva nel worktree). La prima correzione (approvare tutti i server del progetto) era insicura, perché l'agente poteva riscrivere il file. Ora Kepler scrive la configurazione MCP in `~/.vdo/mcp/<sessione>/mcp.json` (fuori dal worktree, solo il proprietario, impronta SHA-256 controllata prima dell'avvio) e avvia Claude con `--mcp-config <file> --strict-mcp-config`. Il `.mcp.json` nel worktree non si scrive più. Test: se nel comando compare `enableAllProjectMcpServers` il test cade.
+
+### mcpfs
+
+`~/.local/bin/mcpfs-er0s` esiste e `~/mcp/er0s` è montato. Da un pane aperto nel workspace creato da Kepler (stesso utente) `ls ~/mcp/er0s/tools` mostra 30 file e `er0s_skills_mie --help` risponde. Limite: ho provato da un pane shell nel workspace di Kepler, non dall'agente Claude. L'agente dovrebbe leggere la cartella con `ls`, che oggi non è tra i comandi ammessi (limite 2).
+
+## Come è configurato per er0s
+
+Avvio, una volta sola (ripetibile senza danni):
+
+```sh
+cd ~/Projects/kepler
+bun install --frozen-lockfile
+HOST=127.0.0.1 PORT=3917 nice -n 19 node_modules/.bin/tsx server.ts &
+node scripts/er0sSetup.mjs --repo ~/.cache/wt/<worktree di er0s> --url http://127.0.0.1:3917
+```
+
+Lo script crea l'account del titolare (password casuale in `~/.vdo/er0s-owner.pw`, solo proprietario, mai stampata), il progetto `ER0S`, collega il repo e lega i 12 verticali a Claude Code.
+
+- **Repo.** Sempre un worktree creato con `scripts/lavoro.sh nuovo <nome> --proprietario kepler`. Mai `~/Work/er0s_harness`.
+- **Modelli.** `brain/launchPolicy.ts`: Sonnet per il codice, Opus per i verticali `v09-code-review` e `v04-security`. Un nome che contiene «fable» è rifiutato, anche se lo chiede un profilo. Codex e Gemini non sono usati.
+- **Permessi del pane.** Modifica dei file nella cartella del passo e cinque comandi git. Il resto chiede conferma.
+- **MCP.** Solo i server abilitati per l'agente, da un file protetto fuori dal worktree.
+- **Coda pesante verso soliso.** Non c'è. Per ora i passi di Kepler fanno documenti e modifiche piccole; prove e compilazioni di er0s si lanciano a mano su soliso. Vedi controllo 3.
+- **Consegna.** Il commit sta nel ramo `kepler/...` del worktree del passo. Per portarlo in er0s: ramo `lavoro/<nome>`, PR e coda, come da `AGENTS.md` di er0s.
+
+## I passi rimasti, in ordine
+
+Partono dai 10 controlli di `LEZIONI-IN-CONTROLLI.md`. I passi 1 e 2 dell'«ordine dei lavori» di quel file (difetti e avanzamento) sono fatti in questa PR.
+
+1. **C-KILL** (controllo 1). Filtro dei comandi scritti nel pane in `governor/`, con le 9 righe come test. Serve prima di allargare l'elenco dei comandi ammessi.
+2. **Elenco comandi per verticale** (Rust e Postgres: `cargo fmt --check`, `clippy -D warnings`, `cargo test -p <crate>`, sempre dentro `scripts/pesante.sh`). Senza questo un passo di codice si ferma al primo `cargo`.
+3. **C-CODA-PESANTE, C-CARICO, C-DISCO** (controllo 3). Kepler legge carico, swap e disco prima di lanciare un pane e manda i lavori pesanti su soliso.
+4. **C-INDICE-PRIVATO, C-WORKTREE, C-HEAD-COMPILA** (controllo 2). I worktree dei passi in `~/.cache/wt` con `lavoro.sh`, pulizia di `~/.vdo/worktrees` e `~/.vdo/mcp` a fine passo, HEAD estratto e compilato dopo il commit.
+5. **C-GATE-SHA, C-TEST-CRATE, C-UNO-ALLA-VOLTA** (controlli 4 e 5) nel profilo Rust e Postgres: un passo non passa a «pronto» se `fmt` o i test dei crate toccati sono rossi.
+6. **C-SVEGLIA e C-VISTA-SESSIONI** (controllo 6): Herdr con il socket, `machine reconnect`, `reconcile` all'avvio, avviso se un passo non si muove.
+7. **C-CERCA, C-DECISIONI, C-MEMORIA-REPO** (controllo 7): memoria di er0s letta all'avvio del passo.
+8. **C-SEGRETI-PUSH, C-SEGRETI-STAMPA, C-STAMPA-DATI** e la chiave del vault nel demone (controllo 8).
+9. **C-POST-RILASCIO, C-MISURE, C-CONFRONTO-DOMINIO** (controllo 9) e **C-UNO-ALLA-VOLTA, C-DISCO-NODO, C-COMANDO-RILASCIO** (controllo 10).
+10. Pulizia dei 115 file di test legacy (`convex/`, `src/renderer`), poi OIDC, 2FA e provider.
