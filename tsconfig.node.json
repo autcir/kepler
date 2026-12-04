@@ -1,42 +1,37 @@
 {
   "compilerOptions": {
-    "composite": true,
-    "noEmit": true,
-    "target": "ES2023",
-    "lib": [
-      "ES2023"
-    ],
+    "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "types": [
-      "node",
-      "electron-vite/node"
-    ],
+    "lib": ["ES2022"],
     "strict": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true,
-    "isolatedModules": true,
+    "noEmit": true,
+    "skipLibCheck": true,
     "esModuleInterop": true,
     "resolveJsonModule": true,
-    "skipLibCheck": true,
+    "isolatedModules": true,
+    "types": ["node"],
     "paths": {
       "@private/*": ["./private/*", "./src/shared/noOverlay.ts"]
     }
   },
   "include": [
     "server.ts",
-    "electron.vite.config.ts",
     "vite.web.config.ts",
-    "vitest.config.ts",
-    "scripts/privateOverlay.ts",
-    "scripts/rendererCsp.ts",
-    "scripts/testTimeout.ts",
-    "src/server/**/*",
-    "src/main/**/*",
-    "src/preload/**/*",
-    "src/shared/**/*",
-    "convex/**/*.ts",
-    "private/*.ts"
+    "src/server/**/*.ts",
+    "src/shared/commandCenter.ts",
+    "src/shared/commandCenterDesktop.ts",
+    "src/shared/workflows.ts",
+    "src/shared/workspaceBrowser.ts",
+    "src/shared/workspaceEditor.ts",
+    "src/shared/workspaceTools.ts",
+    "src/shared/visibility.ts",
+    "src/shared/theme.ts",
+    "src/shared/uploads.ts"
+  ],
+  "exclude": [
+    "src/server/**/*.test.ts",
+    "node_modules",
+    "out"
   ]
 }

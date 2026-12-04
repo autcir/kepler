@@ -2,6 +2,8 @@ import type { N8nDraft, WorkflowDefinition, WorkflowRun } from '../shared/workfl
 import { randomUUID } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { KeplerSqliteAdapter } from './sqliteStore';
+import { realtimeBus } from './realtimeBus';
 import type {
   Agent,
   AgentRun,
@@ -155,7 +157,7 @@ function defaultIntegrations(): StoredIntegration[] {
       id: 'openhands',
       name: 'OpenHands Agent Server',
       tier: 'P0',
-      description: 'External coding & DevOps agent execution server. AutCir supervises and approves without running code locally.',
+      description: 'External coding & DevOps agent execution server. Kepler supervises and approves without running code locally.',
       status: ohUrl ? 'unverified' : 'unconfigured',
       endpointUrl: ohUrl,
       capabilities: ['dispatch_run', 'stop_run', 'event_stream', 'health_check'],
@@ -222,8 +224,8 @@ function createEmptyState(): PersistedState {
     workflowRuns: [],
     organization: {
       id: orgId,
-      name: 'AutCir Engineering',
-      slug: 'autcir',
+      name: 'Kepler Workspace',
+      slug: 'kepler',
       createdAt: ts,
       updatedAt: ts,
     },
@@ -345,10 +347,18 @@ export class WorkspaceWriteConflict extends Error {}
 
 export class CommandCenterStore {
   private readonly filePath: string;
+  readonly sqlite: KeplerSqliteAdapter;
   private state: PersistedState;
 
   constructor(customPath?: string) {
-    this.filePath = customPath ?? resolve(process.cwd(), 'data', 'autcir-state.json');
+    this.filePath =
+      customPath ??
+      process.env.KEPLER_STATE_PATH?.trim() ??
+      resolve(process.cwd(), 'data', 'autcir-state.json');
+    const sqlitePath = customPath
+      ? this.filePath.replace(/\.json$/i, '.sqlite')
+      : process.env.KEPLER_DB_PATH?.trim() || resolve(process.cwd(), 'data', 'kepler.sqlite');
+    this.sqlite = new KeplerSqliteAdapter(sqlitePath);
     this.state = this.load();
   }
 
@@ -364,7 +374,8 @@ export class CommandCenterStore {
   }
 
   private load(): PersistedState {
-    const snapshot = this.readSnapshot();
+    const fileSnapshot = this.readSnapshot();
+    const snapshot = fileSnapshot ?? this.sqlite.readStateSnapshot();
     if (snapshot === null) {
       const fresh = createEmptyState();
       this.persist(fresh);
@@ -484,6 +495,7 @@ export class CommandCenterStore {
       writeFileSync(tmp, snapshot, { mode: 0o600, flag: 'wx' });
       renameSync(tmp, this.filePath);
       this.diskSnapshot = snapshot;
+      this.sqlite.writeStateSnapshot(snapshot);
     } finally {
       closeSync(lock);
       rmSync(tmp, { force: true });
@@ -493,6 +505,11 @@ export class CommandCenterStore {
 
   save(): void {
     this.persist(this.state);
+    realtimeBus.publish('workspace:updated', 'state');
+  }
+
+  getStorageStats(): { engine: 'sqlite-wal' | 'json-fallback'; dbPath: string; auditRows: number; streamTurns: number } {
+    return this.sqlite.getStats();
   }
 
   saveWorkflowState(change: Partial<Pick<PersistedState, 'workflows' | 'workflowRuns'>>): void {
@@ -681,6 +698,19 @@ export class CommandCenterStore {
     const auditLogs = [event, ...this.state.auditLogs].slice(0, 2000);
     this.persist({ ...this.state, ...stateChange, auditLogs });
     Object.assign(this.state, stateChange, { auditLogs });
+    this.sqlite.appendAuditEvent({
+      id: event.id,
+      timestamp: event.timestamp,
+      actorEmail: event.actorEmail,
+      actorRole: event.actorRole,
+      action: event.action,
+      resourceType: event.resourceType,
+      resourceId: event.resourceId,
+      outcome: event.outcome,
+      details: event.details,
+      hash: event.entryHash ?? '',
+    });
+    realtimeBus.publish('workspace:updated', event.resourceType, { action: event.action, resourceId: event.resourceId });
     return event;
   }
 

@@ -53,6 +53,7 @@ import { createBrainRouter } from './brain/router';
 import { createWorkflowRouter } from './workflows/router';
 import { createGovernorRouter } from './governor/router';
 import { createPhase9Router } from './intelligence/router';
+import { createWebParityRouter } from './execution/webParityRouter';
 import { CommandCenterStore, WorkspaceWriteConflict, type StoredUser } from './store';
 
 interface AuthedRequest extends Request {
@@ -97,7 +98,7 @@ function clientIp(req: Request): string {
 
 export function createApiRouter(
   store: CommandCenterStore,
-  sessions = new SessionManager(),
+  sessions = new SessionManager(store.sqlite),
   daemon?: AutonomousGovernorDaemon,
   options: { allowHostWorkspace?: boolean } = {},
 ): Router {
@@ -1229,6 +1230,13 @@ export function createApiRouter(
       assignedVerticalIds: Array.isArray(req.body?.assignedVerticalIds)
         ? req.body.assignedVerticalIds.filter((x: unknown): x is string => typeof x === 'string').slice(0, 12)
         : [],
+      assignedSkillSlugs: Array.isArray(req.body?.assignedSkillSlugs)
+        ? req.body.assignedSkillSlugs.filter((x: unknown): x is string => typeof x === 'string').slice(0, 40)
+        : [],
+      assignedMcpServerIds: Array.isArray(req.body?.assignedMcpServerIds)
+        ? req.body.assignedMcpServerIds.filter((x: unknown): x is string => typeof x === 'string').slice(0, 20)
+        : [],
+      systemPrompt: str(req.body?.systemPrompt, 4000) || undefined,
       projectPermissions: Array.isArray(req.body?.projectPermissions)
         ? req.body.projectPermissions.filter((x: unknown): x is string => typeof x === 'string').slice(0, 20)
         : assignedProjectId
@@ -2422,6 +2430,15 @@ export function createApiRouter(
 
   // Phase 11 — Herdr Multi-CLI Execution Fabric Provider (Replaceable Adapter)
   router.use(createHerdrFabricRouter(store, brainHelpers));
+
+  // Phase 12 — Real-Time SSE, Streaming LLM Brain, Web-Electron Parity, & Full Agent/Vertical CRUD
+  router.use(
+    createWebParityRouter({
+      store,
+      requirePerm,
+      allowHostWorkspace: options.allowHostWorkspace !== false,
+    }),
+  );
 
   router.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
     if (error instanceof WorkspaceWriteConflict) {

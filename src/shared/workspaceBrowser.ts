@@ -6,8 +6,6 @@ export interface WorkspaceBrowserState {
   error: string | null;
 }
 
-export type WorkspaceBrowserAction = 'back' | 'forward' | 'reload' | 'stop';
-
 export interface BrowserReviewEvidence {
   file: string;
   capturedAt: string;
@@ -20,28 +18,40 @@ export interface BrowserReviewEvidence {
 export interface WorkspaceBrowserBridge {
   layout(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void>;
   navigate(url: string): Promise<void>;
-  action(action: WorkspaceBrowserAction): Promise<void>;
-  saveEvidence(sessionId: string, context: Pick<BrowserReviewEvidence, 'phase' | 'outcome' | 'baseCommitSha'>): Promise<string>;
-  listEvidence(sessionId: string): Promise<BrowserReviewEvidence[]>;
-  revealEvidence(sessionId: string, file: string): Promise<void>;
+  action(action: 'back' | 'forward' | 'reload' | 'stop'): Promise<void>;
+  saveEvidence(
+    id: string,
+    context: {
+      page?: string;
+      phase?: 'before' | 'after';
+      outcome?: 'pass' | 'fail';
+      baseCommitSha?: string;
+    },
+  ): Promise<BrowserReviewEvidence>;
+  listEvidence(id: string): Promise<BrowserReviewEvidence[]>;
+  revealEvidence(id: string, file: string): Promise<void>;
   selection(): Promise<{ url: string; text: string }>;
-  enableAgent(): Promise<{ endpoint: string; configPath: string; mcpScriptPath: string }>;
+  enableAgent(): Promise<{ configPath: string; url: string; mcpScriptPath: string }>;
   disableAgent(): Promise<void>;
   close(): Promise<void>;
   onState(callback: (state: WorkspaceBrowserState) => void): () => void;
 }
 
 export function isPreviewLoopback(url: URL): boolean {
-  return ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const host = url.hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
 }
 
 export function previewUrl(input: unknown): URL | null {
-  if (typeof input !== 'string' || input.length > 4096) return null;
+  if (typeof input !== 'string') return null;
+  const trimmed = input.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\r\n\0]/.test(trimmed)) return null;
   try {
-    const url = new URL(input);
-    const loopback = isPreviewLoopback(url);
-    if (url.username || url.password) return null;
-    return url.protocol === 'https:' || (url.protocol === 'http:' && loopback) ? url : null;
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) return null;
+    if (parsed.protocol === 'https:') return parsed;
+    if (parsed.protocol === 'http:' && isPreviewLoopback(parsed)) return parsed;
+    return null;
   } catch {
     return null;
   }

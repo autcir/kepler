@@ -3,6 +3,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
+  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
   type ReactElement,
@@ -10,18 +12,26 @@ import {
 import {
   Activity,
   ArrowUp,
+  Bot,
   Check,
   ChevronDown,
   GitBranch,
   Layers,
   LayoutGrid,
+  Paperclip,
   Plus,
   Slash,
   Sparkles,
+  Square,
+  Store,
   Terminal,
+  X,
   Zap,
 } from 'lucide-react';
+import type { ClientBrainAttachment } from '../apiClient';
 import type {
+  Agent,
+  AgentSkill,
   EngineeringVertical,
   HerdrCliProfile,
   Repository,
@@ -35,11 +45,12 @@ import {
 } from '../agentManagerHelpers';
 
 export type ComposerMode = 'planning' | 'fast';
-type OpenPopover = null | 'quick' | 'mode' | 'cli' | 'vertical';
+type OpenPopover = null | 'quick' | 'mode' | 'cli' | 'vertical' | 'agent';
 
 interface Props {
   compact: boolean;
   busy: boolean;
+  streaming?: boolean;
   canManage: boolean;
   composerMode: ComposerMode;
   onChangeMode: (mode: ComposerMode) => void;
@@ -47,22 +58,32 @@ interface Props {
   onChangeCliId: (cliId: string) => void;
   selectedVerticalId: string;
   onChangeVerticalId: (verticalId: string) => void;
+  selectedAgentId?: string;
+  onChangeAgentId?: (agentId: string) => void;
   dockPrompt: string;
   onChangePrompt: (prompt: string) => void;
   herdrCatalog: HerdrCliProfile[];
   verticals: EngineeringVertical[];
   repositories: Repository[];
   verticalCliBindings: Record<string, string>;
+  agents?: Agent[];
+  skills?: AgentSkill[];
+  attachments?: ClientBrainAttachment[];
+  onChangeAttachments?: (next: ClientBrainAttachment[]) => void;
   onSelectRepoId: (repoId: string) => void;
   onSubmit: (overridePrompt?: string) => Promise<void>;
+  onStopStream?: () => void;
   onSpawnSquad: () => Promise<void>;
   onProbeCapabilities: () => Promise<void>;
   onOpenMandateForm: () => void;
+  onOpenAgentStudio?: (mode: 'agent' | 'vertical') => void;
+  onOpenMarket?: () => void;
 }
 
 export function AntigravityComposer({
   compact,
   busy,
+  streaming = false,
   canManage,
   composerMode,
   onChangeMode,
@@ -70,23 +91,73 @@ export function AntigravityComposer({
   onChangeCliId,
   selectedVerticalId,
   onChangeVerticalId,
+  selectedAgentId = '',
+  onChangeAgentId,
   dockPrompt,
   onChangePrompt,
   herdrCatalog,
   verticals,
   repositories,
   verticalCliBindings,
+  agents = [],
+  skills = [],
+  attachments = [],
+  onChangeAttachments,
   onSelectRepoId,
   onSubmit,
+  onStopStream,
   onSpawnSquad,
   onProbeCapabilities,
   onOpenMandateForm,
+  onOpenAgentStudio,
+  onOpenMarket,
 }: Props): ReactElement {
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [dismissedTrigger, setDismissedTrigger] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
   const cardRef = useRef<HTMLFormElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const readFilesToAttachments = (fileList: FileList | File[]) => {
+    if (!onChangeAttachments) return;
+    const files = Array.from(fileList).slice(0, Math.max(0, 4 - attachments.length));
+    for (const file of files) {
+      if (file.size > 3_500_000) continue;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const base64 = result.includes(',') ? result.split(',')[1] : result;
+        if (!base64) return;
+        onChangeAttachments([
+          ...attachments,
+          {
+            name: file.name || 'pasted-image.png',
+            mimeType: file.type || 'text/plain',
+            dataBase64: base64,
+            sizeBytes: file.size,
+          },
+        ]);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer?.files?.length) {
+      readFilesToAttachments(e.dataTransfer.files);
+    }
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.files;
+    if (items && items.length > 0) {
+      readFilesToAttachments(items);
+    }
+  };
 
   const activeVertical = useMemo(
     () => verticals.find((v) => v.id === selectedVerticalId) ?? verticals[0],
@@ -95,6 +166,10 @@ export function AntigravityComposer({
   const boundProfile = useMemo(
     () => herdrCatalog.find((c) => c.id === dockCliId),
     [herdrCatalog, dockCliId],
+  );
+  const selectedAgent = useMemo(
+    () => agents.find((a) => a.id === selectedAgentId) ?? null,
+    [agents, selectedAgentId],
   );
 
   const trigger = useMemo(() => detectComposerTrigger(dockPrompt), [dockPrompt]);
@@ -105,10 +180,35 @@ export function AntigravityComposer({
     [trigger],
   );
 
-  const mentionItems = useMemo(
-    () => (trigger?.kind === '@' ? filterMentions(trigger.query, verticals, herdrCatalog, repositories) : []),
-    [trigger, verticals, herdrCatalog, repositories],
-  );
+  const mentionItems = useMemo(() => {
+    if (trigger?.kind !== '@') return [];
+    const base = filterMentions(trigger.query, verticals, herdrCatalog, repositories);
+    const q = trigger.query.trim().toLowerCase();
+    const extra: MentionItem[] = [];
+    for (const a of agents) {
+      if (!q || a.name.toLowerCase().includes(q) || a.provider.toLowerCase().includes(q)) {
+        extra.push({
+          kind: 'vertical',
+          id: a.assignedVerticalIds[0] || selectedVerticalId,
+          token: `@${a.name.replace(/\s+/g, '-')}`,
+          label: a.name,
+          meta: `Custom Agent · ${a.provider} (${a.model || 'default'})`,
+        });
+      }
+    }
+    for (const s of skills.slice(0, 8)) {
+      if (!q || s.slug.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)) {
+        extra.push({
+          kind: 'repo',
+          id: '',
+          token: `@skill:${s.slug}`,
+          label: s.name,
+          meta: `Skill · ${s.category} (${s.trustStatus})`,
+        });
+      }
+    }
+    return [...extra.slice(0, 4), ...base].slice(0, 10);
+  }, [trigger, verticals, herdrCatalog, repositories, agents, skills, selectedVerticalId]);
 
   const autocompleteVisible =
     Boolean(trigger) &&
@@ -153,9 +253,18 @@ export function AntigravityComposer({
     const nextText = `${prefix}${item.token} `;
     onChangePrompt(nextText);
     setDismissedTrigger(null);
-    if (item.kind === 'vertical') onChangeVerticalId(item.id);
-    else if (item.kind === 'cli') onChangeCliId(item.id);
-    else if (item.kind === 'repo') onSelectRepoId(item.id);
+    if (item.kind === 'vertical' && item.id) onChangeVerticalId(item.id);
+    else if (item.kind === 'cli' && item.id) onChangeCliId(item.id);
+    else if (item.kind === 'repo' && item.id) onSelectRepoId(item.id);
+    textareaRef.current?.focus();
+  };
+
+  const insertTriggerChar = (ch: '/' | '@') => {
+    setOpenPopover(null);
+    const trimmed = dockPrompt;
+    const next = trimmed.length === 0 || /\s$/.test(trimmed) ? `${trimmed}${ch}` : `${trimmed} ${ch}`;
+    onChangePrompt(next);
+    setDismissedTrigger(null);
     textareaRef.current?.focus();
   };
 
@@ -209,7 +318,17 @@ export function AntigravityComposer({
   };
 
   return (
-    <form ref={cardRef} className="ag-composer-card" onSubmit={handleFormSubmit}>
+    <form
+      ref={cardRef}
+      className={`ag-composer-card${dragging ? ' dragging' : ''}`}
+      onSubmit={handleFormSubmit}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!dragging) setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={handleDrop}
+    >
       {/* Live / Slash Workflow or @ Mention Autocomplete Menu */}
       {autocompleteVisible && trigger && (
         <div
@@ -246,7 +365,7 @@ export function AntigravityComposer({
               ))
             : mentionItems.map((item, idx) => (
                 <button
-                  key={`${item.kind}-${item.id}`}
+                  key={`${item.kind}-${item.token}-${idx}`}
                   type="button"
                   role="option"
                   aria-selected={idx === highlightIdx}
@@ -321,15 +440,64 @@ export function AntigravityComposer({
               </span>
             </span>
           </button>
+          {onOpenAgentStudio && (
+            <>
+              <button
+                type="button"
+                className="ag-popover-item"
+                onClick={() => {
+                  setOpenPopover(null);
+                  onOpenAgentStudio('agent');
+                }}
+              >
+                <span className="ag-popover-item-left">
+                  <Bot size={14} style={{ color: 'var(--cc-accent)' }} />
+                  <span>
+                    <strong>Create Specialized Agent</strong>
+                    <span className="ag-popover-sub">Register a custom agent bound to Herdr CLI &amp; tools</span>
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="ag-popover-item"
+                onClick={() => {
+                  setOpenPopover(null);
+                  onOpenAgentStudio('vertical');
+                }}
+              >
+                <span className="ag-popover-item-left">
+                  <Layers size={14} style={{ color: 'var(--kp-blue-bright)' }} />
+                  <span>
+                    <strong>Verticalize Domain Specialist</strong>
+                    <span className="ag-popover-sub">Create a new V-code specialist with Central Brain rules</span>
+                  </span>
+                </span>
+              </button>
+            </>
+          )}
+          {onOpenMarket && (
+            <button
+              type="button"
+              className="ag-popover-item"
+              onClick={() => {
+                setOpenPopover(null);
+                onOpenMarket();
+              }}
+            >
+              <span className="ag-popover-item-left">
+                <Store size={14} />
+                <span>
+                  <strong>Browse Skills &amp; MCP Market</strong>
+                  <span className="ag-popover-sub">Install SKILL.md runbooks, MCP servers &amp; tool gates</span>
+                </span>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="ag-popover-item"
-            onClick={() => {
-              setOpenPopover(null);
-              onChangePrompt('/');
-              setDismissedTrigger(null);
-              textareaRef.current?.focus();
-            }}
+            onClick={() => insertTriggerChar('/')}
           >
             <span className="ag-popover-item-left">
               <Slash size={14} />
@@ -423,6 +591,58 @@ export function AntigravityComposer({
         </div>
       )}
 
+      {/* Custom Agent Persona Picker Popover */}
+      {openPopover === 'agent' && agents.length > 0 && (
+        <div className="ag-popover-menu ag-popover-tall" style={{ left: 260 }} role="menu" aria-label="Select custom agent">
+          <div className="ag-popover-head">
+            <span>Custom Agents ({agents.length})</span>
+          </div>
+          <button
+            type="button"
+            className={`ag-popover-item ${!selectedAgentId ? 'active' : ''}`}
+            onClick={() => {
+              onChangeAgentId?.('');
+              setOpenPopover(null);
+            }}
+          >
+            <span className="ag-popover-item-left">
+              <Sparkles size={13} />
+              <span>
+                <strong>Vertical Default</strong>
+                <span className="ag-popover-sub">Use active vertical rules &amp; Central Brain routing</span>
+              </span>
+            </span>
+            {!selectedAgentId && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+          </button>
+          {agents.map((agent) => {
+            const active = agent.id === selectedAgentId;
+            return (
+              <button
+                key={agent.id}
+                type="button"
+                className={`ag-popover-item ${active ? 'active' : ''}`}
+                onClick={() => {
+                  onChangeAgentId?.(agent.id);
+                  if (agent.assignedVerticalIds[0]) onChangeVerticalId(agent.assignedVerticalIds[0]);
+                  setOpenPopover(null);
+                }}
+              >
+                <span className="ag-popover-item-left">
+                  <Bot size={13} style={{ color: 'var(--cc-accent)' }} />
+                  <span>
+                    <strong>{agent.name}</strong>
+                    <span className="ag-popover-sub">
+                      {agent.model} · {agent.assignedSkillSlugs?.length ?? 0} skills · {agent.assignedMcpServerIds?.length ?? 0} MCP
+                    </span>
+                  </span>
+                </span>
+                {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* 12 Specialist Vertical Agent Picker Popover */}
       {openPopover === 'vertical' && (
         <div className="ag-popover-menu ag-popover-tall" style={{ left: 220 }} role="menu" aria-label="Select specialist vertical agent">
@@ -461,17 +681,53 @@ export function AntigravityComposer({
         </div>
       )}
 
+      {attachments.length > 0 && (
+        <div className="kp-ag-attach-row" style={{ padding: '6px 12px 0' }}>
+          {attachments.map((att, idx) => (
+            <span key={`${att.name}-${idx}`} className="kp-ag-attach-chip">
+              <Paperclip size={11} />
+              <span className="kp-ag-truncate" style={{ maxWidth: 150 }}>{att.name}</span>
+              <button
+                type="button"
+                className="kp-ag-attach-remove"
+                aria-label={`Remove ${att.name}`}
+                onClick={() => onChangeAttachments?.(attachments.filter((_, i) => i !== idx))}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/*,.ts,.tsx,.js,.jsx,.json,.md,.py,.go,.rs,.css,.html,.txt,.yml,.yaml"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          if (e.target.files?.length) readFilesToAttachments(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
       <textarea
         ref={textareaRef}
-        aria-label="Mission prompt for vertical agent"
+        aria-label="Ask anything"
         className={`ag-composer-textarea ${compact ? 'compact' : ''}`}
         rows={compact ? 2 : 3}
-        placeholder={composerMode === 'planning' ? 'Describe what you want to build or fix…' : 'What should the agent do in this project?'}
+        placeholder={
+          composerMode === 'planning'
+            ? 'Ask anything, @ to mention, / for workflows…'
+            : 'Run a direct agent task in this workspace…'
+        }
         value={dockPrompt}
         onChange={(e) => {
           onChangePrompt(e.target.value);
           setDismissedTrigger(null);
         }}
+        onPaste={handlePaste}
         onKeyDown={handleKeyDown}
       />
 
@@ -480,9 +736,9 @@ export function AntigravityComposer({
           <button
             type="button"
             className={`ag-plus-btn ${openPopover === 'quick' ? 'active' : ''}`}
-            aria-label="Quick DevOps actions"
+            aria-label="Add context or actions"
             aria-expanded={openPopover === 'quick'}
-            title="Quick DevOps actions"
+            title="Actions, Squad, Custom Agents & Skills"
             onClick={() => setOpenPopover((p) => (p === 'quick' ? null : 'quick'))}
           >
             <Plus size={14} />
@@ -495,19 +751,17 @@ export function AntigravityComposer({
             aria-expanded={openPopover === 'mode'}
             onClick={() => setOpenPopover((p) => (p === 'mode' ? null : 'mode'))}
           >
-            {composerMode === 'planning' ? <Sparkles size={12} /> : <Zap size={12} />}
-            <span>{composerMode === 'planning' ? 'Make a plan' : 'Run directly'}</span>
+            <span>{composerMode === 'planning' ? 'Planning' : 'Fast'}</span>
             <ChevronDown size={11} />
           </button>
 
           <button
             type="button"
-            className={`ag-picker-btn mono ${openPopover === 'cli' ? 'active' : ''}`}
-            aria-label="Herdr CLI model engine"
+            className={`ag-picker-btn ${openPopover === 'cli' ? 'active' : ''}`}
+            aria-label="Model or CLI engine"
             aria-expanded={openPopover === 'cli'}
             onClick={() => setOpenPopover((p) => (p === 'cli' ? null : 'cli'))}
           >
-            <Terminal size={12} />
             <span className="ag-picker-truncate">{boundProfile?.name || dockCliId}</span>
             <ChevronDown size={11} />
           </button>
@@ -515,29 +769,63 @@ export function AntigravityComposer({
           <button
             type="button"
             className={`ag-picker-btn ${openPopover === 'vertical' ? 'active' : ''}`}
-            aria-label="Target specialist vertical agent"
+            aria-label="Specialist agent"
             aria-expanded={openPopover === 'vertical'}
             onClick={() => setOpenPopover((p) => (p === 'vertical' ? null : 'vertical'))}
           >
-            <span className="cc-mono" style={{ fontSize: 11, color: 'var(--cc-accent)' }}>
-              {activeVertical?.code || 'V02'}
+            <span className="ag-picker-truncate">
+              {selectedAgent ? selectedAgent.name : activeVertical?.name || 'Backend'}
             </span>
-            <span className="ag-picker-truncate">{activeVertical?.name || 'Backend'}</span>
             <ChevronDown size={11} />
           </button>
+
+          {agents.length > 0 && onChangeAgentId && (
+            <button
+              type="button"
+              className={`ag-picker-btn kp-hide-md ${openPopover === 'agent' ? 'active' : ''}`}
+              aria-label="Custom agent persona"
+              aria-expanded={openPopover === 'agent'}
+              onClick={() => setOpenPopover((p) => (p === 'agent' ? null : 'agent'))}
+            >
+              <Bot size={12} />
+              <ChevronDown size={11} />
+            </button>
+          )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-          <span className="ag-composer-hint cc-hide-sm">⌘↵</span>
-          <button
-            type="submit"
-            className="ag-send-circle"
-            aria-label={composerMode === 'planning' ? 'Plan and dispatch mission' : 'Run agent'}
-            title={composerMode === 'planning' ? 'Plan & Dispatch (Cmd+Enter)' : 'Run Agent (Cmd+Enter)'}
-            disabled={busy || !canManage || !dockPrompt.trim()}
-          >
-            <span>{composerMode === 'planning' ? 'Start plan' : 'Run agent'}</span><ArrowUp size={15} />
-          </button>
+        <div className="ag-composer-right">
+          {onChangeAttachments && (
+            <button
+              type="button"
+              className="ag-icon-btn"
+              title="Attach image or file"
+              aria-label="Attach file"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Paperclip size={14} />
+            </button>
+          )}
+          {streaming && onStopStream ? (
+            <button
+              type="button"
+              className="ag-send-circle ag-stop-btn"
+              aria-label="Stop response"
+              title="Stop generating"
+              onClick={onStopStream}
+            >
+              <Square size={12} />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="ag-send-circle"
+              aria-label="Send"
+              title="Send (Cmd+Enter)"
+              disabled={busy || !canManage || !dockPrompt.trim()}
+            >
+              <ArrowUp size={15} />
+            </button>
+          )}
         </div>
       </div>
     </form>

@@ -1,5 +1,6 @@
 import type {
   Approval,
+  BrainSession,
   ClosedLoopWorkflow,
   EngineeringVertical,
   HerdrCliProfile,
@@ -15,7 +16,7 @@ export type StatusTone = 'ok' | 'warn' | 'danger' | 'info' | 'muted';
 
 export interface WorkspaceMissionItem {
   id: string;
-  kind: 'workflow' | 'plan';
+  kind: 'workflow' | 'plan' | 'chat';
   title: string;
   status: string;
   subtitle: string;
@@ -367,53 +368,58 @@ export function buildPlanArtifactSections(
   return sections;
 }
 
-export function starterPromptsForVertical(vertical?: EngineeringVertical): Array<{ label: string; prompt: string }> {
+export function starterPromptsForVertical(
+  vertical?: EngineeringVertical,
+  project?: Project | null,
+  repo?: Repository | null,
+): Array<{ label: string; prompt: string }> {
   const name = vertical?.name || 'Engineering';
   const code = vertical?.code || 'V02';
+  const target = repo?.fullName || project?.name || 'the active workspace';
   if (code === 'V04' || name.toLowerCase().includes('security')) {
     return [
       {
-        label: 'Security & SBOM Audit',
-        prompt: 'Audit authentication middleware, RBAC boundaries, and generate CycloneDX SBOM vulnerability findings.',
+        label: 'Security & RBAC Audit',
+        prompt: `Audit authentication guards, RBAC boundaries, and path safety across ${target}.`,
       },
       {
         label: 'Secret & Injection Scan',
-        prompt: 'Inspect all API routes for input validation gaps, command execution safety, and credential redaction.',
+        prompt: `Inspect API routes and command runners in ${target} for input validation and secret redaction gaps.`,
       },
       {
-        label: 'Policy Compliance Gate',
-        prompt: 'Verify protected operations enforce non-bypassable human authorization gates before execution.',
+        label: 'Dependency & Policy Check',
+        prompt: `Review dependencies and protected approval gates in ${target} and list concrete fixes.`,
       },
     ];
   }
   if (code === 'V03' || name.toLowerCase().includes('frontend')) {
     return [
       {
-        label: 'Responsive & A11y Pass',
-        prompt: 'Audit desktop and mobile layouts, keyboard navigation, contrast ratios, and eliminate UI overflow.',
+        label: 'UI & Responsive Audit',
+        prompt: `Inspect layout responsiveness, keyboard navigation, and contrast in ${target}.`,
       },
       {
         label: 'State & Error Boundaries',
-        prompt: 'Verify loading, empty, and error states across views and confirm zero unhandled promise rejections.',
+        prompt: `Check loading, empty, and error states across views in ${target} and propose targeted improvements.`,
       },
       {
-        label: 'Design System Alignment',
-        prompt: 'Align light and dark surface tokens, tabular numerals, and hairline pane dividers across modules.',
+        label: 'Design System Polish',
+        prompt: `Audit light/dark theme tokens and visual hierarchy in ${target} for consistency.`,
       },
     ];
   }
   return [
     {
-      label: `Plan & Build (${code})`,
-      prompt: `Analyze the active repository as ${code} ${name}, propose an implementation plan, and prepare verified changes with tests.`,
+      label: `Analyze & Plan (${code})`,
+      prompt: `Inspect ${target} as ${code} ${name}, map the architecture, and propose a concrete implementation plan.`,
     },
     {
-      label: 'Multi-Agent Parallel Rollout',
-      prompt: 'Implement refresh-token authentication with backend API routes, database schema migration, frontend UI, and QA regression tests.',
+      label: 'Inspect Recent Changes',
+      prompt: `Check git status and recent diffs in ${target}, highlight any risks, and suggest next steps.`,
     },
     {
-      label: 'Diagnose & Harden CI/CD',
-      prompt: 'Inspect failing tests, dependency drift, and CI/CD reliability bottlenecks, then produce a verified remediation plan.',
+      label: 'Verify Tests & Build',
+      prompt: `Inspect the test suite and build pipeline in ${target} and identify any regressions or missing coverage.`,
     },
   ];
 }
@@ -440,6 +446,7 @@ export function groupMissionsByWorkspace(
   plans: OrchestrationPlan[],
   filterQuery = '',
   projects: Project[] = [],
+  brainSessions: BrainSession[] = [],
 ): WorkspaceGroup[] {
   const q = filterQuery.trim().toLowerCase();
 
@@ -458,8 +465,8 @@ export function groupMissionsByWorkspace(
     id: `project:${project.id}`, name: project.name, projectId: project.id, missions: [],
   }]));
   const generalGroup: WorkspaceGroup = {
-    id: 'workspace:autcir',
-    name: 'AutCir Workspace',
+    id: 'workspace:kepler',
+    name: 'Kepler Workspace',
     missions: [],
   };
 
@@ -500,6 +507,28 @@ export function groupMissionsByWorkspace(
       ? repositories.find((r) => r.projectId === p.projectId)
       : undefined;
     const projectGroup = p.projectId ? projectGroups.get(p.projectId) : undefined;
+    const target = projectGroup ?? (matchingRepo ? repoById.get(matchingRepo.id) : undefined) ?? generalGroup;
+    target.missions.push(item);
+  }
+
+  const planSessionIds = new Set(plans.map((p) => p.sessionId).filter(Boolean));
+  for (const session of brainSessions) {
+    if (planSessionIds.has(session.id)) continue;
+    const searchable = `${session.title} ${session.id}`;
+    if (!matchesQuery(searchable)) continue;
+    const msgCount = session.messages.length;
+    const item: WorkspaceMissionItem = {
+      id: session.id,
+      kind: 'chat',
+      title: session.title || 'Agent conversation',
+      status: msgCount > 0 ? 'active' : 'idle',
+      subtitle: msgCount > 0 ? `${Math.ceil(msgCount / 2)} turn${msgCount > 2 ? 's' : ''}` : 'Chat thread',
+      timestamp: session.updatedAt || session.createdAt,
+    };
+    const projectGroup = session.projectId ? projectGroups.get(session.projectId) : undefined;
+    const matchingRepo = session.projectId
+      ? repositories.find((r) => r.projectId === session.projectId)
+      : undefined;
     const target = projectGroup ?? (matchingRepo ? repoById.get(matchingRepo.id) : undefined) ?? generalGroup;
     target.missions.push(item);
   }

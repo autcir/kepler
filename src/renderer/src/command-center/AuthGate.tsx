@@ -1,21 +1,25 @@
 import { useState, type FormEvent, type ReactElement } from 'react';
-import { Lock, ShieldCheck, Sun, Moon } from 'lucide-react';
+import { Lock, Palette, ShieldCheck } from 'lucide-react';
 import type { AuthStatus, UserPublic } from '../../../shared/commandCenter';
 import keplerLogo from '../assets/kepler/primary.svg';
 import { api, setSessionToken } from './apiClient';
-import { getThemeById, type AutCirThemeId } from './themes';
+import { AUTCIR_THEMES, getThemeById, type AutCirThemeId } from './themes';
 
 interface AuthGateProps {
   status: AuthStatus;
   theme: AutCirThemeId;
-  onToggleTheme: () => void;
+  onSelectTheme: (themeId: AutCirThemeId) => void;
   onAuthenticated: (user: UserPublic) => void;
 }
 
-export function AuthGate({ status, theme, onToggleTheme, onAuthenticated }: AuthGateProps): ReactElement {
+export function AuthGate({ status, theme, onSelectTheme, onAuthenticated }: AuthGateProps): ReactElement {
   const themeMode = getThemeById(theme).mode;
   const isClaimMode = !status.claimed;
-  const [organizationName, setOrganizationName] = useState(status.organizationName || 'AutCir Engineering');
+  const [organizationName, setOrganizationName] = useState(
+    status.organizationName && status.organizationName !== 'AutCir Engineering'
+      ? status.organizationName
+      : 'Kepler Workspace',
+  );
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -40,15 +44,31 @@ export function AuthGate({ status, theme, onToggleTheme, onAuthenticated }: Auth
   }
 
   return (
-    <div className="cc-auth-page" data-cc-theme={theme}>
+    <div className="cc-auth-page" data-cc-theme={theme} data-cc-mode={themeMode}>
       <div className="cc-auth-card">
-        <div className="cc-auth-brand" style={{ justifyContent: 'space-between' }}>
+        <div className="cc-auth-brand" style={{ justifyContent: 'space-between', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <img width="152" height="40" src={keplerLogo} alt="Kepler" />
           </div>
-          <button type="button" className="cc-btn cc-btn-ghost cc-btn-sm" onClick={onToggleTheme} title="Toggle theme">
-            {themeMode === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-          </button>
+          <label
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--cc-text-2)' }}
+            title="Select workspace theme"
+          >
+            <Palette size={13} aria-hidden="true" />
+            <select
+              aria-label="Workspace theme"
+              className="cc-select"
+              style={{ height: 28, fontSize: 11.5, padding: '0 22px 0 8px', width: 'auto' }}
+              value={theme}
+              onChange={(e) => onSelectTheme(e.target.value as AutCirThemeId)}
+            >
+              {AUTCIR_THEMES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         <h1 className="cc-auth-title">
@@ -95,7 +115,7 @@ export function AuthGate({ status, theme, onToggleTheme, onAuthenticated }: Auth
               id="cc-email"
               type="email"
               className="cc-input"
-              placeholder="engineer@autcir.dev"
+              placeholder="you@company.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required

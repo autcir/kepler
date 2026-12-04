@@ -1,0 +1,587 @@
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+
+export interface BrainToolTrace {
+  id: string;
+  tool: string;
+  label: string;
+  status: 'running' | 'ok' | 'error';
+  durationMs?: number;
+  summary: string;
+  detail?: string;
+}
+
+export interface BrainDiffHunk {
+  id: string;
+  filePath: string;
+  summary: string;
+  before: string;
+  after: string;
+  status: 'pending' | 'accepted' | 'rejected';
+}
+
+export interface BrainArtifact {
+  id: string;
+  kind: 'plan' | 'diff' | 'walkthrough';
+  title: string;
+  summary: string;
+  steps?: Array<{
+    id: string;
+    title: string;
+    verticalCode?: string;
+    cliId?: string;
+    comment?: string;
+    status: 'pending' | 'approved' | 'running' | 'done';
+  }>;
+  diffs?: BrainDiffHunk[];
+}
+
+export interface BrainTurnMetrics {
+  durationMs?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  provider?: string;
+  toolRounds?: number;
+}
+
+export interface RichBrainTurn {
+  id: string;
+  sessionId: string;
+  projectId?: string;
+  role: 'user' | 'assistant';
+  content: string;
+  thinking?: string;
+  toolCalls: BrainToolTrace[];
+  artifacts: BrainArtifact[];
+  model?: string;
+  verticalId?: string;
+  attachments?: Array<{ name: string; mimeType: string; sizeBytes: number }>;
+  metrics?: BrainTurnMetrics;
+  createdAt: string;
+}
+
+export interface CheckpointFileSnapshot {
+  filePath: string;
+  existed: boolean;
+  content: string;
+}
+
+export interface BrainCheckpoint {
+  id: string;
+  sessionId: string;
+  turnId?: string;
+  projectId?: string;
+  label: string;
+  files: CheckpointFileSnapshot[];
+  createdAt: string;
+}
+
+export interface BrainSessionSummary {
+  sessionId: string;
+  lastTurnAt: string;
+  turnCount: number;
+  preview: string;
+  title?: string;
+  pinned: boolean;
+  projectId?: string;
+}
+
+interface SqliteStatementLike {
+  run: (...params: unknown[]) => unknown;
+  get: (...params: unknown[]) => Record<string, unknown> | undefined;
+  all: (...params: unknown[]) => Array<Record<string, unknown>>;
+}
+
+interface SqliteDatabaseLike {
+  exec: (sql: string) => void;
+  prepare: (sql: string) => SqliteStatementLike;
+  close: () => void;
+}
+
+const require = createRequire(import.meta.url);
+
+function openDatabaseSync(dbPath: string): SqliteDatabaseLike | null {
+  try {
+    const mod = require('node:sqlite') as { DatabaseSync?: new (path: string) => SqliteDatabaseLike };
+    if (!mod?.DatabaseSync) return null;
+    mkdirSync(dirname(dbPath), { recursive: true });
+    return new mod.DatabaseSync(dbPath);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Real SQLite WAL persistence adapter backed by Node's built-in `node:sqlite`.
+ * Uses strictly parameterized prepared statements across normalized tables for
+ * state snapshots, queryable audit logs, rich streaming turns, checkpoints,
+ * and conversation metadata.
+ */
+export class KeplerSqliteAdapter {
+  readonly dbPath: string;
+  readonly active: boolean;
+  private db: SqliteDatabaseLike | null;
+
+  constructor(dbPath?: string) {
+    this.dbPath = dbPath ?? process.env.KEPLER_DB_PATH?.trim() ?? resolve(process.cwd(), 'data', 'kepler.sqlite');
+    this.db = openDatabaseSync(this.dbPath);
+    this.active = Boolean(this.db);
+    if (this.db) {
+      this.initSchema();
+    }
+  }
+
+  private initSchema(): void {
+    if (!this.db) return;
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA foreign_keys = ON;
+
+      CREATE TABLE IF NOT EXISTS workspace_kv (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS audit_events (
+        id TEXT PRIMARY KEY,
+        timestamp TEXT NOT NULL,
+        actor_email TEXT NOT NULL,
+        actor_role TEXT NOT NULL,
+        action TEXT NOT NULL,
+        resource_type TEXT NOT NULL,
+        resource_id TEXT,
+        outcome TEXT NOT NULL,
+        details TEXT NOT NULL,
+        hash TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_audit_events_ts ON audit_events(timestamp DESC);
+
+      CREATE TABLE IF NOT EXISTS brain_stream_turns (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        project_id TEXT,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        thinking TEXT,
+        tool_calls_json TEXT NOT NULL,
+        artifacts_json TEXT NOT NULL,
+        model TEXT,
+        vertical_id TEXT,
+        attachments_json TEXT,
+        metrics_json TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_brain_turns_session ON brain_stream_turns(session_id, created_at ASC);
+
+      CREATE TABLE IF NOT EXISTS brain_checkpoints (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        turn_id TEXT,
+        project_id TEXT,
+        label TEXT NOT NULL,
+        files_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_brain_checkpoints_session ON brain_checkpoints(session_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS conversation_meta (
+        session_id TEXT PRIMARY KEY,
+        title TEXT,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        archived INTEGER NOT NULL DEFAULT 0,
+        project_id TEXT,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
+    `);
+    // Safe migration for pre-existing databases created before metrics_json existed
+    try {
+      this.db.exec('ALTER TABLE brain_stream_turns ADD COLUMN metrics_json TEXT');
+    } catch {
+      // Column already exists
+    }
+  }
+
+  readStateSnapshot(): string | null {
+    if (!this.db) return null;
+    const row = this.db.prepare('SELECT value FROM workspace_kv WHERE key = ?').get('state_v1');
+    return typeof row?.value === 'string' ? row.value : null;
+  }
+
+  writeStateSnapshot(snapshotJson: string): void {
+    if (!this.db) return;
+    this.db
+      .prepare(
+        `INSERT INTO workspace_kv (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .run('state_v1', snapshotJson, new Date().toISOString());
+  }
+
+  appendAuditEvent(entry: {
+    id: string;
+    timestamp: string;
+    actorEmail: string;
+    actorRole: string;
+    action: string;
+    resourceType: string;
+    resourceId?: string;
+    outcome: string;
+    details: string;
+    hash: string;
+  }): void {
+    if (!this.db) return;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO audit_events
+         (id, timestamp, actor_email, actor_role, action, resource_type, resource_id, outcome, details, hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        entry.id,
+        entry.timestamp,
+        entry.actorEmail,
+        entry.actorRole,
+        entry.action,
+        entry.resourceType,
+        entry.resourceId ?? null,
+        entry.outcome,
+        entry.details,
+        entry.hash,
+      );
+  }
+
+  saveBrainTurn(turn: RichBrainTurn): void {
+    if (!this.db) return;
+    this.db
+      .prepare(
+        `INSERT INTO brain_stream_turns
+         (id, session_id, project_id, role, content, thinking, tool_calls_json, artifacts_json, model, vertical_id, attachments_json, metrics_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           content = excluded.content,
+           thinking = excluded.thinking,
+           tool_calls_json = excluded.tool_calls_json,
+           artifacts_json = excluded.artifacts_json,
+           metrics_json = excluded.metrics_json`,
+      )
+      .run(
+        turn.id,
+        turn.sessionId,
+        turn.projectId ?? null,
+        turn.role,
+        turn.content,
+        turn.thinking ?? null,
+        JSON.stringify(turn.toolCalls ?? []),
+        JSON.stringify(turn.artifacts ?? []),
+        turn.model ?? null,
+        turn.verticalId ?? null,
+        JSON.stringify(turn.attachments ?? []),
+        turn.metrics ? JSON.stringify(turn.metrics) : null,
+        turn.createdAt,
+      );
+  }
+
+  listBrainTurns(sessionId: string): RichBrainTurn[] {
+    if (!this.db) return [];
+    const rows = this.db
+      .prepare('SELECT * FROM brain_stream_turns WHERE session_id = ? ORDER BY created_at ASC LIMIT 200')
+      .all(sessionId);
+    return rows.map((row) => ({
+      id: String(row.id),
+      sessionId: String(row.session_id),
+      projectId: typeof row.project_id === 'string' ? row.project_id : undefined,
+      role: row.role === 'user' ? 'user' : 'assistant',
+      content: String(row.content ?? ''),
+      thinking: typeof row.thinking === 'string' ? row.thinking : undefined,
+      toolCalls: safeJsonParse<BrainToolTrace[]>(row.tool_calls_json, []),
+      artifacts: safeJsonParse<BrainArtifact[]>(row.artifacts_json, []),
+      model: typeof row.model === 'string' ? row.model : undefined,
+      verticalId: typeof row.vertical_id === 'string' ? row.vertical_id : undefined,
+      attachments: safeJsonParse<Array<{ name: string; mimeType: string; sizeBytes: number }>>(
+        row.attachments_json,
+        [],
+      ),
+      metrics: safeJsonParse<BrainTurnMetrics | undefined>(row.metrics_json, undefined),
+      createdAt: String(row.created_at ?? ''),
+    }));
+  }
+
+  deleteBrainTurnsAfter(sessionId: string, keepUpToTurnId: string): number {
+    if (!this.db) return 0;
+    const target = this.db
+      .prepare('SELECT created_at FROM brain_stream_turns WHERE session_id = ? AND id = ?')
+      .get(sessionId, keepUpToTurnId);
+    if (!target || typeof target.created_at !== 'string') return 0;
+    const beforeRows = this.db
+      .prepare('SELECT COUNT(*) as c FROM brain_stream_turns WHERE session_id = ?')
+      .get(sessionId);
+    this.db
+      .prepare('DELETE FROM brain_stream_turns WHERE session_id = ? AND created_at > ?')
+      .run(sessionId, target.created_at);
+    const afterRows = this.db
+      .prepare('SELECT COUNT(*) as c FROM brain_stream_turns WHERE session_id = ?')
+      .get(sessionId);
+    return Math.max(0, Number(beforeRows?.c ?? 0) - Number(afterRows?.c ?? 0));
+  }
+
+  // Time-Travel Checkpoints
+  saveCheckpoint(cp: BrainCheckpoint): void {
+    if (!this.db) return;
+    this.db
+      .prepare(
+        `INSERT INTO brain_checkpoints (id, session_id, turn_id, project_id, label, files_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET label = excluded.label, files_json = excluded.files_json`,
+      )
+      .run(
+        cp.id,
+        cp.sessionId,
+        cp.turnId ?? null,
+        cp.projectId ?? null,
+        cp.label,
+        JSON.stringify(cp.files ?? []),
+        cp.createdAt,
+      );
+  }
+
+  listCheckpoints(sessionId: string): BrainCheckpoint[] {
+    if (!this.db) return [];
+    const rows = this.db
+      .prepare('SELECT * FROM brain_checkpoints WHERE session_id = ? ORDER BY created_at DESC LIMIT 50')
+      .all(sessionId);
+    return rows.map((row) => ({
+      id: String(row.id),
+      sessionId: String(row.session_id),
+      turnId: typeof row.turn_id === 'string' ? row.turn_id : undefined,
+      projectId: typeof row.project_id === 'string' ? row.project_id : undefined,
+      label: String(row.label ?? 'Checkpoint'),
+      files: safeJsonParse<CheckpointFileSnapshot[]>(row.files_json, []),
+      createdAt: String(row.created_at ?? ''),
+    }));
+  }
+
+  getCheckpoint(id: string): BrainCheckpoint | null {
+    if (!this.db) return null;
+    const row = this.db.prepare('SELECT * FROM brain_checkpoints WHERE id = ?').get(id);
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      sessionId: String(row.session_id),
+      turnId: typeof row.turn_id === 'string' ? row.turn_id : undefined,
+      projectId: typeof row.project_id === 'string' ? row.project_id : undefined,
+      label: String(row.label ?? 'Checkpoint'),
+      files: safeJsonParse<CheckpointFileSnapshot[]>(row.files_json, []),
+      createdAt: String(row.created_at ?? ''),
+    };
+  }
+
+  // Conversation Metadata (Rename, Pin, Delete, Fork, Full-Text Search)
+  upsertConversationMeta(
+    sessionId: string,
+    patch: { title?: string; pinned?: boolean; archived?: boolean; projectId?: string },
+  ): void {
+    if (!this.db) return;
+    const existing = this.db
+      .prepare('SELECT title, pinned, archived, project_id FROM conversation_meta WHERE session_id = ?')
+      .get(sessionId);
+    const title = patch.title !== undefined ? patch.title : (typeof existing?.title === 'string' ? existing.title : null);
+    const pinned = patch.pinned !== undefined ? (patch.pinned ? 1 : 0) : Number(existing?.pinned ?? 0);
+    const archived = patch.archived !== undefined ? (patch.archived ? 1 : 0) : Number(existing?.archived ?? 0);
+    const projectId =
+      patch.projectId !== undefined
+        ? patch.projectId
+        : (typeof existing?.project_id === 'string' ? existing.project_id : null);
+    this.db
+      .prepare(
+        `INSERT INTO conversation_meta (session_id, title, pinned, archived, project_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           title = excluded.title,
+           pinned = excluded.pinned,
+           archived = excluded.archived,
+           project_id = excluded.project_id,
+           updated_at = excluded.updated_at`,
+      )
+      .run(sessionId, title, pinned, archived, projectId, new Date().toISOString());
+  }
+
+  deleteConversation(sessionId: string): void {
+    if (!this.db) return;
+    this.db.prepare('DELETE FROM brain_stream_turns WHERE session_id = ?').run(sessionId);
+    this.db.prepare('DELETE FROM brain_checkpoints WHERE session_id = ?').run(sessionId);
+    this.db.prepare('DELETE FROM conversation_meta WHERE session_id = ?').run(sessionId);
+  }
+
+  forkConversation(sourceSessionId: string, newSessionId: string, title?: string): number {
+    if (!this.db) return 0;
+    const turns = this.listBrainTurns(sourceSessionId);
+    let copied = 0;
+    for (let i = 0; i < turns.length; i++) {
+      const t = turns[i];
+      this.saveBrainTurn({
+        ...t,
+        id: `${t.id}-f${i}-${Date.now().toString(36).slice(-4)}`,
+        sessionId: newSessionId,
+      });
+      copied += 1;
+    }
+    if (title) {
+      this.upsertConversationMeta(newSessionId, { title, projectId: turns[0]?.projectId });
+    }
+    return copied;
+  }
+
+  searchBrainConversations(query: string, limit = 25): BrainSessionSummary[] {
+    if (!this.db) return [];
+    const q = query.trim();
+    if (!q) return this.listBrainSessionIds(limit);
+    const pattern = `%${q.replace(/[%_]/g, '')}%`;
+    const rows = this.db
+      .prepare(
+        `SELECT b1.session_id,
+                MAX(b1.created_at) as last_at,
+                COUNT(*) as cnt,
+                MAX(b1.project_id) as project_id,
+                m.title as custom_title,
+                COALESCE(m.pinned, 0) as pinned,
+                (SELECT content FROM brain_stream_turns b2 WHERE b2.session_id = b1.session_id AND b2.role = 'user' ORDER BY created_at ASC LIMIT 1) as first_prompt
+         FROM brain_stream_turns b1
+         LEFT JOIN conversation_meta m ON m.session_id = b1.session_id
+         WHERE COALESCE(m.archived, 0) = 0
+           AND (b1.content LIKE ? OR COALESCE(m.title, '') LIKE ?)
+         GROUP BY b1.session_id
+         ORDER BY pinned DESC, last_at DESC
+         LIMIT ?`,
+      )
+      .all(pattern, pattern, limit);
+    return rows.map((r) => ({
+      sessionId: String(r.session_id),
+      lastTurnAt: String(r.last_at ?? ''),
+      turnCount: Number(r.cnt ?? 0),
+      preview: typeof r.first_prompt === 'string' ? r.first_prompt.slice(0, 120) : '',
+      title: typeof r.custom_title === 'string' && r.custom_title.trim() ? r.custom_title.trim() : undefined,
+      pinned: Number(r.pinned ?? 0) === 1,
+      projectId: typeof r.project_id === 'string' ? r.project_id : undefined,
+    }));
+  }
+
+  listBrainSessionIds(limit = 40): BrainSessionSummary[] {
+    if (!this.db) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT b1.session_id,
+                MAX(b1.created_at) as last_at,
+                COUNT(*) as cnt,
+                MAX(b1.project_id) as project_id,
+                m.title as custom_title,
+                COALESCE(m.pinned, 0) as pinned,
+                (SELECT content FROM brain_stream_turns b2 WHERE b2.session_id = b1.session_id AND b2.role = 'user' ORDER BY created_at ASC LIMIT 1) as first_prompt
+         FROM brain_stream_turns b1
+         LEFT JOIN conversation_meta m ON m.session_id = b1.session_id
+         WHERE COALESCE(m.archived, 0) = 0
+         GROUP BY b1.session_id
+         ORDER BY pinned DESC, last_at DESC
+         LIMIT ?`,
+      )
+      .all(limit);
+    return rows.map((r) => ({
+      sessionId: String(r.session_id),
+      lastTurnAt: String(r.last_at ?? ''),
+      turnCount: Number(r.cnt ?? 0),
+      preview: typeof r.first_prompt === 'string' ? r.first_prompt.slice(0, 120) : '',
+      title: typeof r.custom_title === 'string' && r.custom_title.trim() ? r.custom_title.trim() : undefined,
+      pinned: Number(r.pinned ?? 0) === 1,
+      projectId: typeof r.project_id === 'string' ? r.project_id : undefined,
+    }));
+  }
+
+  saveAuthSession(entry: { tokenHash: string; userId: string; createdAt: number; expiresAt: number }): void {
+    if (!this.db) return;
+    this.db
+      .prepare(
+        `INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(token_hash) DO UPDATE SET expires_at = excluded.expires_at`,
+      )
+      .run(entry.tokenHash, entry.userId, entry.createdAt, entry.expiresAt);
+  }
+
+  findAuthSession(tokenHash: string): { userId: string; createdAt: number; expiresAt: number } | null {
+    if (!this.db) return null;
+    const row = this.db
+      .prepare('SELECT user_id, created_at, expires_at FROM auth_sessions WHERE token_hash = ?')
+      .get(tokenHash);
+    if (!row || typeof row.user_id !== 'string') return null;
+    return {
+      userId: row.user_id,
+      createdAt: Number(row.created_at ?? 0),
+      expiresAt: Number(row.expires_at ?? 0),
+    };
+  }
+
+  deleteAuthSession(tokenHash: string): void {
+    if (!this.db) return;
+    this.db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(tokenHash);
+  }
+
+  deleteAuthSessionsForUser(userId: string): void {
+    if (!this.db) return;
+    this.db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId);
+  }
+
+  pruneExpiredAuthSessions(nowMs = Date.now()): void {
+    if (!this.db) return;
+    this.db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(nowMs);
+  }
+
+  getStats(): { engine: 'sqlite-wal' | 'json-fallback'; dbPath: string; auditRows: number; streamTurns: number; checkpoints: number } {
+    if (!this.db) {
+      return { engine: 'json-fallback', dbPath: this.dbPath, auditRows: 0, streamTurns: 0, checkpoints: 0 };
+    }
+    const auditRow = this.db.prepare('SELECT COUNT(*) as c FROM audit_events').get();
+    const turnsRow = this.db.prepare('SELECT COUNT(*) as c FROM brain_stream_turns').get();
+    const cpRow = this.db.prepare('SELECT COUNT(*) as c FROM brain_checkpoints').get();
+    return {
+      engine: 'sqlite-wal',
+      dbPath: this.dbPath,
+      auditRows: Number(auditRow?.c ?? 0),
+      streamTurns: Number(turnsRow?.c ?? 0),
+      checkpoints: Number(cpRow?.c ?? 0),
+    };
+  }
+
+  close(): void {
+    try {
+      this.db?.close();
+    } catch {
+      // Ignore close error on shutdown
+    }
+    this.db = null;
+  }
+}
+
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}

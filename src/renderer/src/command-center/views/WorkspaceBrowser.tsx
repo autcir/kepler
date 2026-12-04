@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, Globe2, RotateCw, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Crosshair, Globe2, RotateCw, Send, Square, X } from 'lucide-react';
 import type { BrowserReviewEvidence, WorkspaceBrowserBridge, WorkspaceBrowserState } from '../../../../shared/workspaceBrowser';
 
 interface Props {
@@ -19,11 +19,26 @@ const initialState: WorkspaceBrowserState = {
   url: '', loading: false, canGoBack: false, canGoForward: false, error: null,
 };
 
+function sanitizePreviewUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 export function WorkspaceBrowser({ width, obscured, sessionLabel, sessionId, baseCommitSha, initialUrl, onEvidenceSaved, onClose, onUseAgent, onUseSelection }: Props) {
   const browser = window.yoji?.workspaceBrowser;
   const viewport = useRef<HTMLDivElement>(null);
   const inputId = useId();
   const [address, setAddress] = useState(initialUrl ?? '');
+  const [webUrl, setWebUrl] = useState(() => (initialUrl ? sanitizePreviewUrl(initialUrl) ?? '' : ''));
+  const [webFrameKey, setWebFrameKey] = useState(0);
   const [state, setState] = useState(initialState);
   const [error, setError] = useState('');
   const [outcome, setOutcome] = useState<BrowserReviewEvidence['outcome']>();
@@ -31,6 +46,9 @@ export function WorkspaceBrowser({ width, obscured, sessionLabel, sessionId, bas
   const [opening, setOpening] = useState(false);
   const [access, setAccess] = useState<Awaited<ReturnType<WorkspaceBrowserBridge['enableAgent']>>>();
   const [changingAccess, setChangingAccess] = useState(false);
+  const [clickToFixOpen, setClickToFixOpen] = useState(false);
+  const [fixTargetHint, setFixTargetHint] = useState('');
+  const [fixNote, setFixNote] = useState('');
   const canEnableAgent = state.url && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(state.url).hostname);
 
   async function toggleAgent() {
@@ -83,7 +101,15 @@ export function WorkspaceBrowser({ width, obscured, sessionLabel, sessionId, bas
   }, [browser, obscured]);
 
   useEffect(() => {
-    if (!browser || !initialUrl) return;
+    if (!initialUrl) return;
+    if (!browser) {
+      const safe = sanitizePreviewUrl(initialUrl);
+      if (safe) {
+        setAddress(safe);
+        setWebUrl(safe);
+      }
+      return;
+    }
     void browser.navigate(initialUrl).catch((error: unknown) =>
       setError(error instanceof Error ? error.message : String(error)));
   }, [browser, initialUrl]);
@@ -94,8 +120,18 @@ export function WorkspaceBrowser({ width, obscured, sessionLabel, sessionId, bas
 
   async function navigate(event: FormEvent) {
     event.preventDefault();
-    if (!browser) return;
     setError('');
+    if (!browser) {
+      const safe = sanitizePreviewUrl(address);
+      if (!safe) {
+        setError('Enter a valid http:// or https:// preview URL.');
+        return;
+      }
+      setAddress(safe);
+      setWebUrl(safe);
+      setWebFrameKey((k) => k + 1);
+      return;
+    }
     setOpening(true);
     try {
       await browser.navigate(address.trim());
@@ -199,7 +235,124 @@ export function WorkspaceBrowser({ width, obscured, sessionLabel, sessionId, bas
             </div>
           </footer>
         </>
-      ) : <p className="vdo-browser-controls">Open the desktop app to use the embedded browser.</p>}
+      ) : (
+        <>
+          <form className="vdo-browser-controls" onSubmit={(event) => void navigate(event)}>
+            <label htmlFor={inputId}>Live Preview URL</label>
+            <div className="vdo-browser-row">
+              <input
+                id={inputId}
+                className="cc-input"
+                type="text"
+                autoComplete="off"
+                placeholder="http://localhost:3000 or https://..."
+                value={address}
+                onChange={(event) => setAddress(event.target.value)}
+              />
+              <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm">Open</button>
+              <button
+                type="button"
+                className="ag-icon-btn"
+                aria-label="Reload preview"
+                disabled={!webUrl}
+                onClick={() => setWebFrameKey((k) => k + 1)}
+              >
+                <RotateCw size={14} />
+              </button>
+            </div>
+          </form>
+          <div className="vdo-browser-viewport kp-web-preview-viewport">
+            {webUrl ? (
+              <iframe
+                key={`${webUrl}-${webFrameKey}`}
+                src={webUrl}
+                title="Kepler Web Live Preview"
+                className="kp-web-preview-iframe"
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="vdo-browser-empty">
+                <Globe2 size={24} aria-hidden="true" />
+                <h3>Live Web Preview</h3>
+                <p>Enter a running dev server URL (e.g. http://localhost:5173) or any embeddable HTTPS preview.</p>
+                <button
+                  type="button"
+                  className="ag-ghost-btn"
+                  style={{ marginTop: 8 }}
+                  onClick={() => {
+                    const target = window.location.origin;
+                    setAddress(target);
+                    setWebUrl(target);
+                  }}
+                >
+                  Preview current origin
+                </button>
+              </div>
+            )}
+          </div>
+          <footer className="vdo-browser-agent">
+            <div className="vdo-browser-agent-heading">
+              <strong>Visual Sub-Agent · Click-to-Fix</strong>
+              <button
+                type="button"
+                className="ag-ghost-btn"
+                disabled={!webUrl}
+                onClick={() => setClickToFixOpen((v) => !v)}
+              >
+                <Crosshair size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                {clickToFixOpen ? 'Close' : 'Annotate Fix'}
+              </button>
+            </div>
+            {clickToFixOpen && webUrl && (
+              <form
+                className="kp-browser-fix-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const note = fixNote.trim();
+                  if (!note) return;
+                  const target = fixTargetHint.trim();
+                  const summary = target
+                    ? `[Click-to-Fix target: ${target}] ${note}`
+                    : `[Click-to-Fix] ${note}`;
+                  onUseSelection({ url: webUrl, text: summary });
+                  setFixTargetHint('');
+                  setFixNote('');
+                  setClickToFixOpen(false);
+                  setError('Sent visual fix context to active Agent Composer.');
+                }}
+              >
+                <input
+                  className="cc-input"
+                  style={{ height: 28, fontSize: 11.5 }}
+                  placeholder="Element or area (e.g. header CTA, login card, mobile drawer)…"
+                  value={fixTargetHint}
+                  onChange={(e) => setFixTargetHint(e.target.value)}
+                />
+                <div className="vdo-browser-row">
+                  <input
+                    className="cc-input"
+                    style={{ height: 28, fontSize: 11.5 }}
+                    placeholder="Describe the visual or UX fix for the agent…"
+                    required
+                    value={fixNote}
+                    onChange={(e) => setFixNote(e.target.value)}
+                    autoFocus
+                  />
+                  <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm">
+                    <Send size={11} />
+                  </button>
+                </div>
+              </form>
+            )}
+            {error && (
+              <div className="vdo-browser-status" role="status">
+                {error}
+              </div>
+            )}
+          </footer>
+        </>
+      )}
     </aside>
   );
 }

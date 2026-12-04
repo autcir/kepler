@@ -241,6 +241,9 @@ export interface Agent {
   capabilities: string[];
   supportedTools: string[];
   assignedVerticalIds: string[];
+  assignedSkillSlugs?: string[];
+  assignedMcpServerIds?: string[];
+  systemPrompt?: string;
   projectPermissions: string[];
   repositoryPermissions: string[];
   availability: AgentAvailability;
@@ -522,6 +525,8 @@ export interface EngineeringVertical {
   capabilities: VerticalCapability[];
   operatingInstructions: string;
   authorizedTools: string[];
+  assignedSkillSlugs?: string[];
+  assignedMcpServerIds?: string[];
   accessibleRepositoryIds: string[];
   configuredModelRouteIds: string[];
   operationalLimits: VerticalOperationalLimits;

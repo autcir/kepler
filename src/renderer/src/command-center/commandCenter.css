@@ -32,6 +32,68 @@
   --cc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+/* Dracula Pro */
+[data-cc-theme='dracula-pro'] {
+  --cc-bg: #21222c;
+  --cc-surface: #191a21;
+  --cc-surface-2: #282a36;
+  --cc-surface-hover: #343746;
+  --cc-border: rgba(248, 248, 242, 0.09);
+  --cc-border-strong: rgba(248, 248, 242, 0.17);
+  --cc-text: #f8f8f2;
+  --cc-text-2: #c4c6d4;
+  --cc-text-3: #6272a4;
+  --cc-accent: #bd93f9;
+  --cc-accent-solid: #9e6df5;
+  --cc-accent-hover: #8b5cf6;
+  --cc-accent-subtle: rgba(189, 147, 249, 0.16);
+  --cc-primary-fg: #191a21;
+  --cc-ok: #50fa7b;
+  --cc-ok-subtle: rgba(80, 250, 123, 0.14);
+  --cc-warn: #f1fa8c;
+  --cc-warn-subtle: rgba(241, 250, 140, 0.14);
+  --cc-danger: #ff5555;
+  --cc-danger-subtle: rgba(255, 85, 85, 0.15);
+  --cc-term-bg: #16171d;
+  --cc-term-bar: #191a21;
+  --cc-term-surface: #282a36;
+  --cc-term-text: #f8f8f2;
+  --cc-term-muted: #6272a4;
+  --cc-font-sans: 'Plus Jakarta Sans', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --cc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* One Dark Pro */
+[data-cc-theme='one-dark-pro'] {
+  --cc-bg: #282c34;
+  --cc-surface: #21252b;
+  --cc-surface-2: #2c313c;
+  --cc-surface-hover: #353b48;
+  --cc-border: rgba(171, 178, 191, 0.11);
+  --cc-border-strong: rgba(171, 178, 191, 0.2);
+  --cc-text: #e6ebf2;
+  --cc-text-2: #abb2bf;
+  --cc-text-3: #6b7385;
+  --cc-accent: #61afef;
+  --cc-accent-solid: #4d9ee0;
+  --cc-accent-hover: #3d8fd1;
+  --cc-accent-subtle: rgba(97, 175, 239, 0.15);
+  --cc-primary-fg: #1d2026;
+  --cc-ok: #98c379;
+  --cc-ok-subtle: rgba(152, 195, 121, 0.14);
+  --cc-warn: #e5c07b;
+  --cc-warn-subtle: rgba(229, 192, 123, 0.14);
+  --cc-danger: #e06c75;
+  --cc-danger-subtle: rgba(224, 108, 117, 0.15);
+  --cc-term-bg: #1d2026;
+  --cc-term-bar: #21252b;
+  --cc-term-surface: #2c313c;
+  --cc-term-text: #abb2bf;
+  --cc-term-muted: #5c6370;
+  --cc-font-sans: 'Plus Jakarta Sans', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --cc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 [data-cc-theme='vdo-studio'] {
   color-scheme: dark;
   --cc-bg: #0a0f19;

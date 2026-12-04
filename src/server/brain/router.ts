@@ -255,6 +255,12 @@ export function createBrainRouter(store: CommandCenterStore, helpers: BrainRoute
       vertical.operatingInstructions = str(req.body.operatingInstructions, 2000);
     }
     if (Array.isArray(req.body?.authorizedTools)) vertical.authorizedTools = strArr(req.body.authorizedTools, 25, 80);
+    if (Array.isArray(req.body?.assignedSkillSlugs)) {
+      vertical.assignedSkillSlugs = strArr(req.body.assignedSkillSlugs, 40, 80);
+    }
+    if (Array.isArray(req.body?.assignedMcpServerIds)) {
+      vertical.assignedMcpServerIds = strArr(req.body.assignedMcpServerIds, 20, 80);
+    }
     if (Array.isArray(req.body?.accessibleRepositoryIds)) {
       vertical.accessibleRepositoryIds = strArr(req.body.accessibleRepositoryIds, 50, 64);
     }

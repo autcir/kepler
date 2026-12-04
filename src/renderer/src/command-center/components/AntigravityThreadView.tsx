@@ -1,0 +1,870 @@
+import { useState, type ReactElement, type ReactNode } from 'react';
+import {
+  Bot,
+  Brain,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  FileCode2,
+  FileDiff,
+  GitBranch,
+  History,
+  Layers,
+  Loader2,
+  MessageSquarePlus,
+  Paperclip,
+  Play,
+  RotateCcw,
+  Send,
+  Sparkles,
+  Terminal,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  api,
+  type ClientBrainArtifact,
+  type ClientBrainCheckpoint,
+  type ClientBrainDiffHunk,
+  type ClientBrainToolTrace,
+  type ClientRichBrainTurn,
+} from '../apiClient';
+
+export interface AntigravityThreadViewProps {
+  turns: ClientRichBrainTurn[];
+  checkpoints?: ClientBrainCheckpoint[];
+  sessionId?: string;
+  streaming: boolean;
+  liveThinking: string;
+  liveTools: ClientBrainToolTrace[];
+  liveDelta: string;
+  liveArtifacts: ClientBrainArtifact[];
+  streamError: string | null;
+  projectId?: string;
+  onDispatchStepToHerdr?: (stepTitle: string, verticalCode?: string, cliId?: string) => void;
+  onSteerWithComment?: (steerPrompt: string) => void;
+  onRewindCheckpoint?: (checkpointId: string, truncateThread: boolean) => Promise<void>;
+  onCheckpointCreated?: () => void;
+  onDismissError?: () => void;
+  onToast: (msg: string) => void;
+}
+
+const CODE_KEYWORDS = new Set([
+  'import', 'export', 'from', 'default', 'const', 'let', 'var', 'function', 'async', 'await',
+  'return', 'if', 'else', 'for', 'while', 'switch', 'case', 'break', 'continue', 'try', 'catch',
+  'finally', 'throw', 'new', 'class', 'interface', 'type', 'extends', 'implements', 'public',
+  'private', 'readonly', 'true', 'false', 'null', 'undefined', 'void', 'typeof', 'keyof',
+  'def', 'elif', 'pass', 'with', 'as', 'in', 'not', 'and', 'or', 'None', 'True', 'False',
+  'SELECT', 'FROM', 'WHERE', 'INSERT', 'INTO', 'UPDATE', 'DELETE', 'CREATE', 'TABLE', 'ORDER', 'BY',
+  'fn', 'pub', 'struct', 'impl', 'match', 'mut', 'package', 'func', 'go', 'defer',
+]);
+
+/**
+ * Pure-React syntax highlighter (zero raw HTML injection) for clean Antigravity code blocks.
+ */
+function highlightCodeLine(line: string, lineKey: string): ReactNode[] {
+  const tokens: ReactNode[] = [];
+  const regex = /(\/\/.*$|#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/gm;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let tokIdx = 0;
+
+  while ((match = regex.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push(line.slice(lastIndex, match.index));
+    }
+    const raw = match[0];
+    let cls = '';
+    if (raw.startsWith('//') || (raw.startsWith('#') && !raw.startsWith('#!'))) {
+      cls = 'kp-tok-com';
+    } else if (raw.startsWith('"') || raw.startsWith("'") || raw.startsWith('`')) {
+      cls = 'kp-tok-str';
+    } else if (/^\d/.test(raw)) {
+      cls = 'kp-tok-num';
+    } else if (CODE_KEYWORDS.has(raw)) {
+      cls = 'kp-tok-kw';
+    } else if (/^[A-Z][A-Za-z0-9_]*$/.test(raw)) {
+      cls = 'kp-tok-type';
+    }
+
+    if (cls) {
+      tokens.push(
+        <span key={`${lineKey}-${tokIdx++}`} className={cls}>
+          {raw}
+        </span>,
+      );
+    } else {
+      tokens.push(raw);
+    }
+    lastIndex = match.index + raw.length;
+  }
+
+  if (lastIndex < line.length) {
+    tokens.push(line.slice(lastIndex));
+  }
+  return tokens.length > 0 ? tokens : [' '];
+}
+
+/**
+ * Safe inline markdown formatter (bold, inline code, safe https links — zero raw HTML).
+ */
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > last) parts.push(text.slice(last, match.index));
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(
+        <code key={`ic-${idx++}`} className="kp-ag-inline-code cc-mono">
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(<strong key={`b-${idx++}`}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith('[')) {
+      const linkMatch = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(token);
+      if (linkMatch) {
+        parts.push(
+          <a
+            key={`a-${idx++}`}
+            href={linkMatch[2]}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="kp-ag-md-link"
+          >
+            {linkMatch[1]}
+          </a>,
+        );
+      } else {
+        parts.push(token);
+      }
+    }
+    last = match.index + token.length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+/**
+ * Safe structured Markdown renderer using pure React nodes (zero raw HTML injection).
+ * Supports syntax-highlighted code blocks, tables, inline code/bold/links, headings, and lists.
+ */
+function SafeMarkdownBlocks({ text }: { text: string }): ReactElement {
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const segments = text.split(/(```[\s\S]*?```)/g);
+
+  return (
+    <div className="kp-ag-md">
+      {segments.map((seg, idx) => {
+        if (seg.startsWith('```') && seg.endsWith('```')) {
+          const inner = seg.slice(3, -3);
+          const firstNl = inner.indexOf('\n');
+          const lang = firstNl > 0 ? inner.slice(0, firstNl).trim() : '';
+          const code = firstNl > 0 ? inner.slice(firstNl + 1) : inner;
+          const codeLines = code.replace(/\n$/, '').split('\n');
+          return (
+            <div key={`code-${idx}`} className="kp-ag-codeblock">
+              <div className="kp-ag-codeblock-head">
+                <span className="cc-mono">{lang || 'code'}</span>
+                <button
+                  type="button"
+                  className="kp-ag-copy-btn"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(code);
+                    setCopiedIdx(idx);
+                    setTimeout(() => setCopiedIdx(null), 1500);
+                  }}
+                >
+                  {copiedIdx === idx ? <Check size={11} /> : <Copy size={11} />}
+                  <span>{copiedIdx === idx ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+              <pre className="cc-mono kp-ag-code-pre">
+                {codeLines.map((cl, li) => (
+                  <div key={`cl-${idx}-${li}`} className="kp-ag-code-line">
+                    <span className="kp-ag-code-ln">{li + 1}</span>
+                    <span className="kp-ag-code-src">{highlightCodeLine(cl, `${idx}-${li}`)}</span>
+                  </div>
+                ))}
+              </pre>
+            </div>
+          );
+        }
+
+        const lines = seg.split('\n');
+        const nodes: ReactNode[] = [];
+        let i = 0;
+        while (i < lines.length) {
+          const trimmed = lines[i].trim();
+          if (!trimmed) {
+            i += 1;
+            continue;
+          }
+
+          // Markdown table detection
+          if (trimmed.startsWith('|') && trimmed.endsWith('|') && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
+            const headers = trimmed
+              .slice(1, -1)
+              .split('|')
+              .map((c) => c.trim());
+            const rows: string[][] = [];
+            i += 2;
+            while (i < lines.length && lines[i].trim().startsWith('|') && lines[i].trim().endsWith('|')) {
+              rows.push(
+                lines[i]
+                  .trim()
+                  .slice(1, -1)
+                  .split('|')
+                  .map((c) => c.trim()),
+              );
+              i += 1;
+            }
+            nodes.push(
+              <div key={`tbl-${idx}-${i}`} className="kp-ag-md-table-wrap">
+                <table className="kp-ag-md-table">
+                  <thead>
+                    <tr>
+                      {headers.map((h, hi) => (
+                        <th key={hi}>{renderInlineMarkdown(h)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((r, ri) => (
+                      <tr key={ri}>
+                        {r.map((cell, ci) => (
+                          <td key={ci}>{renderInlineMarkdown(cell)}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>,
+            );
+            continue;
+          }
+
+          if (trimmed.startsWith('### ')) {
+            nodes.push(<h4 key={i} className="kp-ag-md-h4">{renderInlineMarkdown(trimmed.slice(4))}</h4>);
+          } else if (trimmed.startsWith('## ')) {
+            nodes.push(<h3 key={i} className="kp-ag-md-h3">{renderInlineMarkdown(trimmed.slice(3))}</h3>);
+          } else if (trimmed.startsWith('# ')) {
+            nodes.push(<h2 key={i} className="kp-ag-md-h2">{renderInlineMarkdown(trimmed.slice(2))}</h2>);
+          } else if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+            nodes.push(
+              <div key={i} className="kp-ag-md-li">
+                <span className="kp-ag-md-bullet" aria-hidden="true">•</span>
+                <span>{renderInlineMarkdown(trimmed.slice(2))}</span>
+              </div>,
+            );
+          } else if (/^\d+\.\s+/.test(trimmed)) {
+            const numMatch = /^(\d+\.)\s+(.*)$/.exec(trimmed);
+            nodes.push(
+              <div key={i} className="kp-ag-md-li">
+                <span className="kp-ag-md-bullet cc-mono">{numMatch?.[1]}</span>
+                <span>{renderInlineMarkdown(numMatch?.[2] ?? trimmed)}</span>
+              </div>,
+            );
+          } else {
+            nodes.push(<p key={i} className="kp-ag-md-p">{renderInlineMarkdown(lines[i])}</p>);
+          }
+          i += 1;
+        }
+
+        return (
+          <div key={`txt-${idx}`} className="kp-ag-md-text">
+            {nodes}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ThinkingAndToolsAccordion({
+  thinking,
+  tools,
+  running,
+}: {
+  thinking?: string;
+  tools: ClientBrainToolTrace[];
+  running?: boolean;
+}): ReactElement | null {
+  const [expanded, setExpanded] = useState(Boolean(running));
+  if (!thinking && tools.length === 0) return null;
+
+  const totalMs = tools.reduce((acc, t) => acc + (t.durationMs ?? 0), 0);
+
+  return (
+    <div className="kp-ag-thought-card">
+      <button
+        type="button"
+        className="kp-ag-thought-head"
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <div className="kp-ag-thought-left">
+          {running ? (
+            <Loader2 size={13} className="kp-spin" style={{ color: 'var(--cc-accent)' }} />
+          ) : (
+            <Sparkles size={13} style={{ color: 'var(--cc-accent)' }} />
+          )}
+          <span>
+            {running
+              ? 'Reasoning & inspecting workspace…'
+              : `Thought & ${tools.length} tool call${tools.length === 1 ? '' : 's'}`}
+          </span>
+          {totalMs > 0 && <span className="cc-mono kp-ag-thought-ms">{totalMs}ms</span>}
+        </div>
+        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+      </button>
+
+      {expanded && (
+        <div className="kp-ag-thought-body">
+          {thinking && <p className="kp-ag-thought-note">{thinking}</p>}
+          {tools.length > 0 && (
+            <div className="kp-ag-tool-timeline">
+              {tools.map((tool) => (
+                <div key={tool.id} className="kp-ag-tool-step">
+                  <Wrench size={11} style={{ color: 'var(--kp-blue-bright)', flexShrink: 0 }} />
+                  <span className="kp-ag-tool-step-label">{tool.label}</span>
+                  <span className="kp-ag-truncate kp-ag-tool-step-sum">{tool.summary}</span>
+                  {tool.durationMs !== undefined && (
+                    <span className="cc-mono kp-ag-thought-ms">{tool.durationMs}ms</span>
+                  )}
+                  <CheckCircle2
+                    size={11}
+                    style={{ color: tool.status === 'error' ? 'var(--cc-danger)' : 'var(--cc-ok)', flexShrink: 0 }}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ArtifactCard({
+  artifact,
+  projectId,
+  sessionId,
+  turnId,
+  onDispatchStepToHerdr,
+  onSteerWithComment,
+  onRewindCheckpoint,
+  onCheckpointCreated,
+  onToast,
+}: {
+  artifact: ClientBrainArtifact;
+  projectId?: string;
+  sessionId?: string;
+  turnId?: string;
+  onDispatchStepToHerdr?: (stepTitle: string, verticalCode?: string, cliId?: string) => void;
+  onSteerWithComment?: (steerPrompt: string) => void;
+  onRewindCheckpoint?: (checkpointId: string, truncateThread: boolean) => Promise<void>;
+  onCheckpointCreated?: () => void;
+  onToast: (msg: string) => void;
+}): ReactElement {
+  const [stepComments, setStepComments] = useState<Record<string, string>>({});
+  const [commentingStepId, setCommentingStepId] = useState<string | null>(null);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [hunkStates, setHunkStates] = useState<Record<string, 'pending' | 'accepted' | 'rejected'>>({});
+  const [hunkCheckpoints, setHunkCheckpoints] = useState<Record<string, string>>({});
+  const [applyingHunkId, setApplyingHunkId] = useState<string | null>(null);
+  const [rewindingId, setRewindingId] = useState<string | null>(null);
+  const [learningHunk, setLearningHunk] = useState<{ id: string; filePath: string; ruleDraft: string } | null>(null);
+  const [savingRule, setSavingRule] = useState(false);
+
+  async function handleAcceptHunk(hunk: ClientBrainDiffHunk): Promise<void> {
+    setApplyingHunkId(hunk.id);
+    try {
+      const res = await api.applyDiffHunk({
+        filePath: hunk.filePath,
+        before: hunk.before,
+        after: hunk.after,
+        projectId,
+        sessionId,
+        turnId,
+      });
+      setHunkStates((prev) => ({ ...prev, [hunk.id]: 'accepted' }));
+      if (res.checkpointId) {
+        setHunkCheckpoints((prev) => ({ ...prev, [hunk.id]: res.checkpointId! }));
+      }
+      onCheckpointCreated?.();
+      onToast(`Applied diff to ${hunk.filePath}${res.checkpointId ? ' (checkpoint saved)' : ''}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to apply diff hunk');
+    } finally {
+      setApplyingHunkId(null);
+    }
+  }
+
+  async function handleSaveBrainRule(): Promise<void> {
+    if (!learningHunk || !learningHunk.ruleDraft.trim()) return;
+    setSavingRule(true);
+    try {
+      await api.createMemoryEntry({
+        title: `Preference (${learningHunk.filePath})`,
+        content: learningHunk.ruleDraft.trim(),
+        type: 'coding_convention',
+        scope: projectId ? 'project' : 'organization',
+        projectId,
+        tags: ['auto-learned', 'diff-feedback'],
+      });
+      setLearningHunk(null);
+      onToast('Saved preference to Central Brain memory.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save rule to Brain');
+    } finally {
+      setSavingRule(false);
+    }
+  }
+
+  return (
+    <div className="kp-ag-artifact-card">
+      <div className="kp-ag-artifact-head">
+        <div className="kp-ag-artifact-title-row">
+          {artifact.kind === 'diff' ? (
+            <FileDiff size={14} style={{ color: 'var(--cc-accent)' }} />
+          ) : (
+            <Layers size={14} style={{ color: 'var(--kp-blue-bright)' }} />
+          )}
+          <strong>{artifact.title}</strong>
+          <span className="cc-mono kp-ag-sec-pill">{artifact.kind.toUpperCase()}</span>
+        </div>
+        {artifact.summary && <p className="kp-ag-artifact-sub">{artifact.summary}</p>}
+      </div>
+
+      {artifact.steps && artifact.steps.length > 0 && (
+        <div className="kp-ag-artifact-steps">
+          {artifact.steps.map((step, i) => (
+            <div key={step.id} className="kp-ag-artifact-step">
+              <div className="kp-ag-artifact-step-row">
+                <span className="cc-mono kp-ag-step-num">{i + 1}</span>
+                <span className="kp-ag-artifact-step-title">{step.title}</span>
+                {step.verticalCode && <span className="cc-mono kp-ag-sec-pill">{step.verticalCode}</span>}
+                {step.cliId && <span className="cc-mono kp-ag-sec-pill">{step.cliId}</span>}
+                <button
+                  type="button"
+                  className="kp-ag-mini-btn"
+                  title="Comment to steer agent on this step"
+                  onClick={() => {
+                    setCommentingStepId(commentingStepId === step.id ? null : step.id);
+                    setCommentDraft(stepComments[step.id] ?? '');
+                  }}
+                >
+                  <MessageSquarePlus size={11} />
+                </button>
+                {onDispatchStepToHerdr && (
+                  <button
+                    type="button"
+                    className="kp-ag-mini-btn accent"
+                    title="Dispatch this step to Herdr CLI"
+                    onClick={() => onDispatchStepToHerdr(step.title, step.verticalCode, step.cliId)}
+                  >
+                    <Play size={10} />
+                  </button>
+                )}
+              </div>
+              {stepComments[step.id] && (
+                <div className="kp-ag-step-comment">Feedback sent: {stepComments[step.id]}</div>
+              )}
+              {commentingStepId === step.id && (
+                <form
+                  className="kp-ag-step-comment-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const note = commentDraft.trim();
+                    if (!note) return;
+                    setStepComments((prev) => ({ ...prev, [step.id]: note }));
+                    setCommentingStepId(null);
+                    onSteerWithComment?.(
+                      `Update plan "${artifact.title}" step ${i + 1} ("${step.title}"): ${note}`,
+                    );
+                  }}
+                >
+                  <input
+                    className="cc-input"
+                    placeholder="Comment to steer the agent on this step…"
+                    value={commentDraft}
+                    onChange={(e) => setCommentDraft(e.target.value)}
+                    autoFocus
+                  />
+                  <button type="submit" className="kp-ag-install-btn">
+                    <Send size={10} />
+                    <span>Steer</span>
+                  </button>
+                </form>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {artifact.diffs && artifact.diffs.length > 0 && (
+        <div className="kp-ag-diff-list">
+          {artifact.diffs.map((hunk) => {
+            const state = hunkStates[hunk.id] ?? hunk.status;
+            const cpId = hunkCheckpoints[hunk.id];
+            return (
+              <div key={hunk.id} className="kp-ag-diff-hunk">
+                <div className="kp-ag-diff-head">
+                  <div className="kp-ag-row-left">
+                    <FileCode2 size={12} style={{ color: 'var(--kp-blue-bright)' }} />
+                    <span className="cc-mono" style={{ fontSize: 11.5 }}>{hunk.filePath}</span>
+                    <span className="kp-ag-tile-sub">· {hunk.summary}</span>
+                  </div>
+                  <div className="kp-ag-tile-actions">
+                    {state === 'pending' ? (
+                      <>
+                        <button
+                          type="button"
+                          className="kp-ag-policy-toggle on"
+                          disabled={applyingHunkId === hunk.id}
+                          onClick={() => void handleAcceptHunk(hunk)}
+                        >
+                          {applyingHunkId === hunk.id ? 'Applying…' : 'Accept'}
+                        </button>
+                        <button
+                          type="button"
+                          className="kp-ag-policy-toggle off"
+                          onClick={() => {
+                            setHunkStates((prev) => ({ ...prev, [hunk.id]: 'rejected' }));
+                            setLearningHunk({
+                              id: hunk.id,
+                              filePath: hunk.filePath,
+                              ruleDraft: `Avoid "${hunk.summary}" in ${hunk.filePath} — prefer existing pattern.`,
+                            });
+                          }}
+                        >
+                          Reject
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className={`kp-ag-policy-toggle ${state === 'accepted' ? 'on' : 'off'}`}>
+                          {state === 'accepted' ? 'Applied' : 'Rejected'}
+                        </span>
+                        {state === 'accepted' && cpId && onRewindCheckpoint && (
+                          <button
+                            type="button"
+                            className="kp-ag-mini-btn"
+                            title="Undo this edit from Time-Travel Checkpoint"
+                            disabled={rewindingId === cpId}
+                            onClick={async () => {
+                              setRewindingId(cpId);
+                              try {
+                                await onRewindCheckpoint(cpId, false);
+                                setHunkStates((prev) => ({ ...prev, [hunk.id]: 'pending' }));
+                              } finally {
+                                setRewindingId(null);
+                              }
+                            }}
+                          >
+                            <RotateCcw size={10} />
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="kp-ag-diff-grid">
+                  <pre className="kp-ag-diff-del cc-mono">{hunk.before || '(new block)'}</pre>
+                  <pre className="kp-ag-diff-add cc-mono">{hunk.after}</pre>
+                </div>
+
+                {/* Central Brain Auto-Learning prompt after rejecting a diff */}
+                {learningHunk?.id === hunk.id && (
+                  <div className="kp-ag-learn-bar">
+                    <Brain size={12} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />
+                    <input
+                      className="cc-input"
+                      style={{ height: 26, fontSize: 11.5, flex: 1 }}
+                      value={learningHunk.ruleDraft}
+                      onChange={(e) => setLearningHunk({ ...learningHunk, ruleDraft: e.target.value })}
+                      aria-label="Preference rule for Central Brain"
+                    />
+                    <button
+                      type="button"
+                      className="kp-ag-install-btn"
+                      disabled={savingRule}
+                      onClick={() => void handleSaveBrainRule()}
+                    >
+                      {savingRule ? 'Saving…' : 'Save to Brain'}
+                    </button>
+                    <button
+                      type="button"
+                      className="kp-ag-head-icon"
+                      aria-label="Dismiss Brain learning prompt"
+                      onClick={() => setLearningHunk(null)}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AntigravityThreadView({
+  turns,
+  checkpoints = [],
+  sessionId,
+  streaming,
+  liveThinking,
+  liveTools,
+  liveDelta,
+  liveArtifacts,
+  streamError,
+  projectId,
+  onDispatchStepToHerdr,
+  onSteerWithComment,
+  onRewindCheckpoint,
+  onCheckpointCreated,
+  onDismissError,
+  onToast,
+}: AntigravityThreadViewProps): ReactElement {
+  const [webDrawerOpen, setWebDrawerOpen] = useState(false);
+  const [gitDiffText, setGitDiffText] = useState<string>('');
+  const [gitBranch, setGitBranch] = useState<string>('');
+  const [shellOutput, setShellOutput] = useState<string>('');
+  const [runningCmd, setRunningCmd] = useState<string | null>(null);
+  const [rewindingCpId, setRewindingCpId] = useState<string | null>(null);
+
+  async function loadGitDiff(): Promise<void> {
+    try {
+      const res = await api.getWorkspaceGitDiff(projectId);
+      setGitBranch(res.branch);
+      setGitDiffText(
+        res.attached
+          ? [res.status ? `Status:\n${res.status}` : 'Working tree clean.', res.diff].filter(Boolean).join('\n\n')
+          : 'No local checkout attached yet. Attach a local workspace to inspect live git diffs.',
+      );
+    } catch (err) {
+      setGitDiffText(err instanceof Error ? err.message : 'Unable to load git diff');
+    }
+  }
+
+  async function runWebCommand(cmd: string): Promise<void> {
+    setRunningCmd(cmd);
+    try {
+      const res = await api.execWebShell(cmd, projectId);
+      setShellOutput(
+        `$ ${res.command} (${res.cwd} · ${res.durationMs}ms)\n${res.stdout}${res.stderr ? `\n${res.stderr}` : ''}`,
+      );
+    } catch (err) {
+      setShellOutput(err instanceof Error ? err.message : 'Command failed');
+    } finally {
+      setRunningCmd(null);
+    }
+  }
+
+  return (
+    <div className="kp-ag-thread-stream">
+      {turns.map((turn) => {
+        const turnCheckpoint = checkpoints.find((cp) => cp.turnId === turn.id);
+        return (
+          <article
+            key={turn.id}
+            className={`kp-ag-turn ${turn.role === 'user' ? 'user' : 'assistant'}`}
+          >
+            {turn.role === 'user' ? (
+              <div className="kp-ag-user-msg">
+                <p className="kp-ag-user-text">{turn.content}</p>
+                {turn.attachments && turn.attachments.length > 0 && (
+                  <div className="kp-ag-attach-row">
+                    {turn.attachments.map((att, i) => (
+                      <span key={`${att.name}-${i}`} className="kp-ag-attach-chip">
+                        <Paperclip size={11} />
+                        <span>{att.name}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="kp-ag-assistant-msg">
+                <div className="kp-ag-assistant-head">
+                  <Bot size={13} style={{ color: 'var(--cc-accent)' }} />
+                  <span>Kepler Central Brain</span>
+                  {turn.model && <span className="cc-mono kp-ag-sec-pill">{turn.model}</span>}
+                  {turn.metrics?.durationMs && (
+                    <span className="cc-mono kp-ag-thought-ms">
+                      {(turn.metrics.durationMs / 1000).toFixed(1)}s
+                      {turn.metrics.outputTokens ? ` · ${turn.metrics.outputTokens} tok` : ''}
+                    </span>
+                  )}
+                  {turnCheckpoint && onRewindCheckpoint && (
+                    <button
+                      type="button"
+                      className="kp-ag-rewind-btn"
+                      disabled={rewindingCpId === turnCheckpoint.id}
+                      title={`Time-Travel Rewind: restore ${turnCheckpoint.files.map((f) => f.filePath).join(', ')}`}
+                      onClick={async () => {
+                        setRewindingCpId(turnCheckpoint.id);
+                        try {
+                          await onRewindCheckpoint(turnCheckpoint.id, true);
+                        } finally {
+                          setRewindingCpId(null);
+                        }
+                      }}
+                    >
+                      <RotateCcw size={10} />
+                      <span>{rewindingCpId === turnCheckpoint.id ? 'Rewinding…' : 'Rewind'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <ThinkingAndToolsAccordion thinking={turn.thinking} tools={turn.toolCalls} />
+                <SafeMarkdownBlocks text={turn.content} />
+
+                {turn.artifacts.map((art) => (
+                  <ArtifactCard
+                    key={art.id}
+                    artifact={art}
+                    projectId={projectId}
+                    sessionId={sessionId}
+                    turnId={turn.id}
+                    onDispatchStepToHerdr={onDispatchStepToHerdr}
+                    onSteerWithComment={onSteerWithComment}
+                    onRewindCheckpoint={onRewindCheckpoint}
+                    onCheckpointCreated={onCheckpointCreated}
+                    onToast={onToast}
+                  />
+                ))}
+              </div>
+            )}
+          </article>
+        );
+      })}
+
+      {/* Active Live Streaming Turn */}
+      {streaming && (
+        <article className="kp-ag-turn assistant live">
+          <div className="kp-ag-assistant-msg">
+            <div className="kp-ag-assistant-head">
+              <Loader2 size={13} className="kp-spin" style={{ color: 'var(--cc-accent)' }} />
+              <span>Kepler Central Brain</span>
+              <span className="cc-mono kp-ag-badge live">Streaming</span>
+            </div>
+
+            <ThinkingAndToolsAccordion thinking={liveThinking} tools={liveTools} running />
+            {liveDelta && <SafeMarkdownBlocks text={liveDelta} />}
+            {liveArtifacts.map((art) => (
+              <ArtifactCard
+                key={art.id}
+                artifact={art}
+                projectId={projectId}
+                sessionId={sessionId}
+                onDispatchStepToHerdr={onDispatchStepToHerdr}
+                onSteerWithComment={onSteerWithComment}
+                onRewindCheckpoint={onRewindCheckpoint}
+                onCheckpointCreated={onCheckpointCreated}
+                onToast={onToast}
+              />
+            ))}
+          </div>
+        </article>
+      )}
+
+      {/* Upstream Error Notice (Never Silent) */}
+      {streamError && (
+        <div className="kp-ag-stream-error" role="alert">
+          <span>{streamError}</span>
+          {onDismissError && (
+            <button type="button" className="kp-ag-head-icon" onClick={onDismissError} aria-label="Dismiss error">
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Time-Travel Checkpoints Strip (when edits were applied in this thread) */}
+      {checkpoints.length > 0 && onRewindCheckpoint && (
+        <div className="kp-ag-checkpoints-strip">
+          <span className="kp-ag-cp-label">
+            <History size={12} />
+            <span>Checkpoints ({checkpoints.length})</span>
+          </span>
+          <div className="kp-ag-cp-list">
+            {checkpoints.slice(0, 3).map((cp) => (
+              <button
+                key={cp.id}
+                type="button"
+                className="kp-ag-rewind-btn"
+                disabled={rewindingCpId === cp.id}
+                title={`Restore pre-edit snapshot: ${cp.files.map((f) => f.filePath).join(', ')}`}
+                onClick={async () => {
+                  setRewindingCpId(cp.id);
+                  try {
+                    await onRewindCheckpoint(cp.id, false);
+                  } finally {
+                    setRewindingCpId(null);
+                  }
+                }}
+              >
+                <RotateCcw size={10} />
+                <span className="kp-ag-truncate" style={{ maxWidth: 160 }}>{cp.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Web-Electron Parity Utility Strip (Live Git Diff + Safe Web Shell) */}
+      <div className="kp-ag-parity-strip">
+        <button
+          type="button"
+          className="kp-ag-subtle-btn"
+          onClick={() => {
+            const next = !webDrawerOpen;
+            setWebDrawerOpen(next);
+            if (next) void loadGitDiff();
+          }}
+        >
+          <GitBranch size={12} />
+          <span>{webDrawerOpen ? 'Hide Workspace Diff & Checks' : 'Inspect Git Diff & Checks'}</span>
+        </button>
+
+        {webDrawerOpen && (
+          <div className="kp-ag-parity-drawer">
+            <div className="kp-ag-parity-cmds">
+              {(['git status', 'git diff --stat', 'git log', 'npm run lint', 'node -v'] as const).map((cmd) => (
+                <button
+                  key={cmd}
+                  type="button"
+                  className="kp-ag-cli-chip cc-mono"
+                  disabled={runningCmd !== null}
+                  onClick={() => void runWebCommand(cmd)}
+                >
+                  <Terminal size={11} style={{ color: 'var(--cc-accent)' }} />
+                  <span>{runningCmd === cmd ? `${cmd}…` : cmd}</span>
+                </button>
+              ))}
+            </div>
+            {shellOutput && <pre className="kp-ag-parity-pre cc-mono">{shellOutput}</pre>}
+            {gitDiffText && (
+              <pre className="kp-ag-parity-pre cc-mono">
+                {gitBranch ? `# Branch: ${gitBranch}\n` : ''}
+                {gitDiffText}
+              </pre>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

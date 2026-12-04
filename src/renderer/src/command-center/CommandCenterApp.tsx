@@ -42,6 +42,7 @@ import type {
   UserPublic,
 } from '../../../shared/commandCenter';
 import './commandCenter.css';
+import './keplerIde.css';
 import { ApiError, api, setSessionToken } from './apiClient';
 import keplerSymbol from '../assets/kepler/symbol-small.svg';
 import { AuthGate } from './AuthGate';
@@ -243,30 +244,29 @@ export function CommandCenterApp(): ReactElement {
       api.getMe().then((result) => setOrg(result.organization)),
       api.getProjects().then((result) => setProjects(result.projects)),
       api.getRepositories().then((result) => setRepositories(result.repositories)),
-    ];
-    const mission = isStudioView(activeView) || activeView === 'brain';
-    if (mission || activeView === 'verticals') requests.push(api.getVerticals().then((result) => setVerticals(result.verticals)));
-    if (mission || activeView === 'approvals') requests.push(api.getApprovals().then((result) => setApprovals(result.approvals)));
-    if (mission || activeView === 'agents') requests.push(api.getAgents().then((result) => setAgents(result.agents)));
-    if (mission) requests.push(
+      api.getVerticals().then((result) => setVerticals(result.verticals)),
+      api.getApprovals().then((result) => setApprovals(result.approvals)),
+      api.getAgents().then((result) => setAgents(result.agents)),
+      api.getTasks().then((result) => setTasks(result.tasks)),
+      api.getRuns().then((result) => setRuns(result.runs)),
       api.getBrainSessions().then((result) => setBrainSessions(result.sessions)),
       api.getBrainPlans().then((result) => setOrchestrationPlans(result.plans)),
-    );
-    if (activeView === 'brain') requests.push(
       api.getMemoryEntries().then((result) => setMemoryEntries(result.entries)),
-      api.getModelRoutes().then((result) => setModelRoutes(result.routes)),
-    );
+      api.getDocuments().then((result) => setDocuments(result.documents)),
+      api.getBudgets().then((result) => setBudgets(result.budgets)),
+      api.getIntegrations().then((result) => setIntegrations(result.integrations)),
+    ];
+    if (activeView === 'brain' || activeView === 'verticals' || activeView === 'documents' || activeView === 'governance') {
+      requests.push(api.getModelRoutes().then((result) => setModelRoutes(result.routes)));
+    }
     if (activeView === 'overview') requests.push(api.getOverview().then(setOverview));
-    if (activeView === 'tasks' || activeView === 'projects') requests.push(api.getTasks().then((result) => setTasks(result.tasks)));
-    if (activeView === 'runs') requests.push(api.getRuns().then((result) => setRuns(result.runs)));
     if (activeView === 'approvals') requests.push(api.getIncidents().then((result) => setIncidents(result.incidents)));
     if (activeView === 'inbox') requests.push(api.getNotifications().then((result) => setNotifications(result.notifications)));
-    if (activeView === 'documents' || activeView === 'projects') requests.push(api.getDocuments().then((result) => setDocuments(result.documents)));
+    if (activeView === 'governance' || activeView === 'projects' || activeView === 'tasks') {
+      requests.push(api.getTeam().then((result) => setMembers(result.members)));
+    }
     if (activeView === 'governance') requests.push(
-      api.getIntegrations().then((result) => setIntegrations(result.integrations)),
-      api.getTeam().then((result) => setMembers(result.members)),
       api.getPolicies().then((result) => setPolicies(result.policies)),
-      api.getBudgets().then((result) => setBudgets(result.budgets)),
       api.getAuditLogs().then((result) => setAuditLogs(result.auditLogs)),
     );
 
@@ -344,7 +344,7 @@ export function CommandCenterApp(): ReactElement {
       <AuthGate
         status={authStatus}
         theme={themeId}
-        onToggleTheme={handleToggleTheme}
+        onSelectTheme={handleSelectTheme}
         onAuthenticated={(u) => setUser(u)}
       />
     );
@@ -517,9 +517,11 @@ export function CommandCenterApp(): ReactElement {
   );
 
   return (
-    <div className="cc-root" data-cc-theme={themeId} style={{ colorScheme: activeTheme.mode }}>
+    <div className="cc-root" data-cc-theme={themeId} data-cc-mode={activeTheme.mode} style={{ colorScheme: activeTheme.mode }}>
       <MissionControlView
+        activeView={activeView}
         focusedProjectId={focusedProjectId}
+        onSelectProject={(projectId) => setFocusedProjectId(projectId ?? undefined)}
         onOpenProjectSpace={(projectId) => {
           setFocusedProjectId(projectId);
           setActiveView('projects');
@@ -530,6 +532,13 @@ export function CommandCenterApp(): ReactElement {
         plans={orchestrationPlans}
         approvals={approvals}
         brainSessions={brainSessions}
+        agents={agents}
+        tasks={tasks}
+        runs={runs}
+        documents={documents}
+        memoryEntries={memoryEntries}
+        budgets={budgets}
+        integrations={integrations}
         currentUser={user}
         organizationName={org?.name ?? authStatus.organizationName}
         erosConfigured={authStatus.erosConfigured}

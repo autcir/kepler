@@ -653,7 +653,7 @@ export function BrainView({
           <div className="cc-panel-head">
             <div>
               <h2 className="cc-panel-title">
-                {activeSession ? activeSession.title : 'AutCir Central Engineering Brain'}
+                {activeSession ? activeSession.title : 'Kepler Central Engineering Brain'}
               </h2>
               <span className="cc-panel-sub">
                 {activePlan

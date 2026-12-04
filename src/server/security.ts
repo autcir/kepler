@@ -500,7 +500,8 @@ export class RateLimiter {
 }
 
 // ---------------------------------------------------------------------------
-// In-memory Bearer Session Manager (server-side)
+// Persistent Bearer Session Manager (in-memory hot cache + optional SQLite WAL)
+// Tokens are strictly hashed with SHA-256 before persistence — never stored raw.
 // ---------------------------------------------------------------------------
 
 export interface ActiveSession {
@@ -510,10 +511,32 @@ export interface ActiveSession {
   expiresAt: number;
 }
 
-const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+export interface SessionPersistenceStore {
+  saveAuthSession(entry: { tokenHash: string; userId: string; createdAt: number; expiresAt: number }): void;
+  findAuthSession(tokenHash: string): { userId: string; createdAt: number; expiresAt: number } | null;
+  deleteAuthSession(tokenHash: string): void;
+  deleteAuthSessionsForUser(userId: string): void;
+  pruneExpiredAuthSessions(nowMs?: number): void;
+}
+
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function hashSessionToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
 
 export class SessionManager {
   private sessions = new Map<string, ActiveSession>();
+  private persistence?: SessionPersistenceStore;
+
+  constructor(persistence?: SessionPersistenceStore) {
+    this.persistence = persistence;
+    try {
+      this.persistence?.pruneExpiredAuthSessions(Date.now());
+    } catch {
+      // Ignore startup prune errors
+    }
+  }
 
   create(userId: string): ActiveSession {
     const now = Date.now();
@@ -525,26 +548,67 @@ export class SessionManager {
       expiresAt: now + SESSION_TTL_MS,
     };
     this.sessions.set(token, session);
+    try {
+      this.persistence?.saveAuthSession({
+        tokenHash: hashSessionToken(token),
+        userId,
+        createdAt: now,
+        expiresAt: session.expiresAt,
+      });
+    } catch {
+      // Fall back gracefully to in-memory session cache
+    }
     return session;
   }
 
   get(token: string): ActiveSession | null {
-    const s = this.sessions.get(token);
-    if (!s) return null;
-    if (Date.now() > s.expiresAt) {
-      this.sessions.delete(token);
+    const cached = this.sessions.get(token);
+    if (cached) {
+      if (Date.now() > cached.expiresAt) {
+        this.revoke(token);
+        return null;
+      }
+      return cached;
+    }
+    if (!this.persistence) return null;
+    try {
+      const tokenHash = hashSessionToken(token);
+      const stored = this.persistence.findAuthSession(tokenHash);
+      if (!stored) return null;
+      if (Date.now() > stored.expiresAt) {
+        this.persistence.deleteAuthSession(tokenHash);
+        return null;
+      }
+      const restored: ActiveSession = {
+        token,
+        userId: stored.userId,
+        createdAt: stored.createdAt,
+        expiresAt: stored.expiresAt,
+      };
+      this.sessions.set(token, restored);
+      return restored;
+    } catch {
       return null;
     }
-    return s;
   }
 
   revoke(token: string): void {
     this.sessions.delete(token);
+    try {
+      this.persistence?.deleteAuthSession(hashSessionToken(token));
+    } catch {
+      // Ignore cleanup errors
+    }
   }
 
   revokeAllForUser(userId: string): void {
     for (const [token, session] of this.sessions.entries()) {
       if (session.userId === userId) this.sessions.delete(token);
+    }
+    try {
+      this.persistence?.deleteAuthSessionsForUser(userId);
+    } catch {
+      // Ignore cleanup errors
     }
   }
 }

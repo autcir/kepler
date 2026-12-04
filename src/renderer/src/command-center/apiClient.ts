@@ -839,4 +839,522 @@ export const api = {
     request<{ session: HerdrSession }>(`/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/stop`, {
       method: 'POST',
     }),
+
+  // Phase 12 — SQLite Stats, Streaming LLM Brain, Web-Electron Parity, & Full Agent/Vertical CRUD
+  getStorageStats: () =>
+    request<{
+      storage: { engine: 'sqlite-wal' | 'json-fallback'; dbPath: string; auditRows: number; streamTurns: number };
+      realtime: { connectedClients: number };
+      llm: { geminiConfigured: boolean; configuredModelRoutes: number };
+      hostWorkspaceEnabled: boolean;
+    }>('/storage/stats'),
+
+  listStreamTurns: (sessionId: string) =>
+    request<{ turns: ClientRichBrainTurn[]; checkpoints?: ClientBrainCheckpoint[] }>(
+      `/brain/stream/sessions/${encodeURIComponent(sessionId)}/turns`,
+    ),
+
+  attachCurrentWorkspace: (projectId?: string, localPath?: string) =>
+    request<{ repository: Repository; attached: boolean }>('/workspace/attach-current', {
+      method: 'POST',
+      body: JSON.stringify({ projectId, localPath }),
+    }),
+
+  cloneGitHubWorkspace: (url: string, projectId?: string) =>
+    request<{ ok: boolean; repository: Repository }>('/workspace/clone-github', {
+      method: 'POST',
+      body: JSON.stringify({ url, projectId }),
+    }),
+
+  getWorkspaceFiles: (projectId?: string, repositoryId?: string) => {
+    const q = new URLSearchParams();
+    if (projectId) q.set('projectId', projectId);
+    if (repositoryId) q.set('repositoryId', repositoryId);
+    const qs = q.toString();
+    return request<{ attached: boolean; repoFullName?: string; files: Array<{ path: string; size: number }> }>(
+      `/workspace/files${qs ? `?${qs}` : ''}`,
+    );
+  },
+
+  getWorkspaceFile: (path: string, projectId?: string) => {
+    const q = new URLSearchParams({ path });
+    if (projectId) q.set('projectId', projectId);
+    return request<{ path: string; content: string }>(`/workspace/file?${q.toString()}`);
+  },
+
+  applyDiffHunk: (body: {
+    filePath: string;
+    before: string;
+    after: string;
+    projectId?: string;
+    repositoryId?: string;
+    sessionId?: string;
+    turnId?: string;
+  }) =>
+    request<{ ok: boolean; filePath: string; checkpointId?: string }>('/workspace/file/apply-diff', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  listSessionCheckpoints: (sessionId: string) =>
+    request<{ checkpoints: ClientBrainCheckpoint[] }>(
+      `/brain/stream/sessions/${encodeURIComponent(sessionId)}/checkpoints`,
+    ),
+
+  restoreCheckpoint: (checkpointId: string, body?: { projectId?: string; truncateThread?: boolean }) =>
+    request<{ ok: boolean; restoredFiles: string[]; truncatedTurns: number; checkpoint: ClientBrainCheckpoint }>(
+      `/brain/stream/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
+      { method: 'POST', body: JSON.stringify(body ?? {}) },
+    ),
+
+  getWorkspaceGitDiff: (projectId?: string) => {
+    const q = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return request<{
+      attached: boolean;
+      repoFullName?: string;
+      branch: string;
+      status: string;
+      diff: string;
+      note?: string;
+    }>(`/workspace/git-diff${q}`);
+  },
+
+  listWorkspaceWorktrees: (projectId?: string) => {
+    const q = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return request<{ attached: boolean; repoFullName?: string; worktrees: ClientGitWorktree[] }>(
+      `/workspace/worktrees${q}`,
+    );
+  },
+
+  createWorkspaceWorktree: (branch: string, projectId?: string) =>
+    request<{ ok: boolean; worktree: ClientGitWorktree }>('/workspace/worktrees', {
+      method: 'POST',
+      body: JSON.stringify({ branch, projectId }),
+    }),
+
+  removeWorkspaceWorktree: (path: string, projectId?: string) =>
+    request<{ ok: boolean }>('/workspace/worktrees', {
+      method: 'DELETE',
+      body: JSON.stringify({ path, projectId }),
+    }),
+
+  listStreamSessions: () =>
+    request<{ sessions: ClientBrainSessionSummary[] }>('/brain/stream/sessions'),
+
+  searchStreamSessions: (q: string) =>
+    request<{ query: string; sessions: ClientBrainSessionSummary[] }>(
+      `/brain/stream/search?q=${encodeURIComponent(q)}`,
+    ),
+
+  updateStreamSessionMeta: (sessionId: string, body: { title?: string; pinned?: boolean; archived?: boolean }) =>
+    request<{ ok: boolean; sessionId: string }>(`/brain/stream/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  deleteStreamSession: (sessionId: string) =>
+    request<{ ok: boolean; deletedSessionId: string }>(`/brain/stream/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+
+  forkStreamSession: (sessionId: string, title?: string) =>
+    request<{ ok: boolean; sessionId: string; title: string; copiedTurns: number }>(
+      `/brain/stream/sessions/${encodeURIComponent(sessionId)}/fork`,
+      { method: 'POST', body: JSON.stringify({ title }) },
+    ),
+
+  exportAgentYaml: (agentId: string) =>
+    request<{ filename: string; yaml: string }>(`/agents/${encodeURIComponent(agentId)}/export-yaml`),
+
+  importAgentYaml: (yaml: string) =>
+    request<{ agent: Agent }>('/agents/import-yaml', {
+      method: 'POST',
+      body: JSON.stringify({ yaml }),
+    }),
+
+  createWebPtySession: (body?: { projectId?: string; cols?: number; rows?: number }) =>
+    request<{ ok: boolean; session: { id: string; cwdLabel: string; mode: string; createdAt: string } }>(
+      '/workspace/pty/sessions',
+      { method: 'POST', body: JSON.stringify(body ?? {}) },
+    ),
+
+  writeWebPtyInput: (sessionId: string, data: string) =>
+    request<{ ok: boolean }>(`/workspace/pty/sessions/${encodeURIComponent(sessionId)}/input`, {
+      method: 'POST',
+      body: JSON.stringify({ data }),
+    }),
+
+  closeWebPtySession: (sessionId: string) =>
+    request<{ ok: boolean }>(`/workspace/pty/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+
+  saveWorkspaceFile: (body: { path: string; content: string; projectId?: string; repositoryId?: string }) =>
+    request<{ ok: boolean; path: string; bytes: number }>('/workspace/file', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  searchWorkspaceFiles: (q: string, projectId?: string) => {
+    const params = new URLSearchParams({ q });
+    if (projectId) params.set('projectId', projectId);
+    return request<{ query: string; matches: Array<{ path: string; line: number; text: string }> }>(
+      `/workspace/search?${params.toString()}`,
+    );
+  },
+
+  execWebShell: (command: string, projectId?: string) =>
+    request<{
+      ok: boolean;
+      command: string;
+      cwd: string;
+      durationMs: number;
+      stdout: string;
+      stderr: string;
+      exitCode?: number;
+    }>('/workspace/shell/exec', {
+      method: 'POST',
+      body: JSON.stringify({ command, projectId }),
+    }),
 };
+
+export interface ClientBrainToolTrace {
+  id: string;
+  tool: string;
+  label: string;
+  status: 'running' | 'ok' | 'error';
+  durationMs?: number;
+  summary: string;
+  detail?: string;
+}
+
+export interface ClientBrainDiffHunk {
+  id: string;
+  filePath: string;
+  summary: string;
+  before: string;
+  after: string;
+  status: 'pending' | 'accepted' | 'rejected';
+}
+
+export interface ClientBrainArtifact {
+  id: string;
+  kind: 'plan' | 'diff' | 'walkthrough';
+  title: string;
+  summary: string;
+  steps?: Array<{
+    id: string;
+    title: string;
+    verticalCode?: string;
+    cliId?: string;
+    comment?: string;
+    status: 'pending' | 'approved' | 'running' | 'done';
+  }>;
+  diffs?: ClientBrainDiffHunk[];
+}
+
+export interface ClientBrainTurnMetrics {
+  durationMs?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  provider?: string;
+  toolRounds?: number;
+}
+
+export interface ClientBrainCheckpoint {
+  id: string;
+  sessionId: string;
+  turnId?: string;
+  projectId?: string;
+  label: string;
+  files: Array<{ filePath: string; existed: boolean; content: string }>;
+  createdAt: string;
+}
+
+export interface ClientBrainSessionSummary {
+  sessionId: string;
+  lastTurnAt: string;
+  turnCount: number;
+  preview: string;
+  title?: string;
+  pinned: boolean;
+  projectId?: string;
+}
+
+export interface ClientGitWorktree {
+  path: string;
+  head: string;
+  branch: string;
+  isMain: boolean;
+  isKeplerManaged: boolean;
+}
+
+export interface ClientRichBrainTurn {
+  id: string;
+  sessionId: string;
+  projectId?: string;
+  role: 'user' | 'assistant';
+  content: string;
+  thinking?: string;
+  toolCalls: ClientBrainToolTrace[];
+  artifacts: ClientBrainArtifact[];
+  model?: string;
+  verticalId?: string;
+  attachments?: Array<{ name: string; mimeType: string; sizeBytes: number }>;
+  metrics?: ClientBrainTurnMetrics;
+  createdAt: string;
+}
+
+export interface ClientBrainAttachment {
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+  sizeBytes: number;
+}
+
+export interface StreamBrainHandlers {
+  onStart?: (data: { userTurnId: string; assistantTurnId: string; sessionId: string }) => void;
+  onThinking?: (text: string) => void;
+  onToolCall?: (trace: ClientBrainToolTrace) => void;
+  onDelta?: (text: string) => void;
+  onArtifact?: (artifact: ClientBrainArtifact) => void;
+  onDone?: (turn: ClientRichBrainTurn) => void;
+  onError?: (error: string) => void;
+}
+
+async function readSseStream(
+  response: Response,
+  onFrame: (event: string, data: string) => void,
+): Promise<void> {
+  if (!response.body) return;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sepIdx: number;
+    while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
+      const rawBlock = buffer.slice(0, sepIdx);
+      buffer = buffer.slice(sepIdx + 2);
+      let eventName = 'message';
+      const dataLines: string[] = [];
+      for (const line of rawBlock.split('\n')) {
+        if (line.startsWith(':')) continue;
+        if (line.startsWith('event:')) eventName = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+      }
+      if (dataLines.length > 0) {
+        onFrame(eventName, dataLines.join('\n'));
+      }
+    }
+  }
+}
+
+export async function streamBrainTurn(
+  body: {
+    sessionId: string;
+    prompt: string;
+    projectId?: string;
+    repositoryId?: string;
+    verticalId?: string;
+    agentId?: string;
+    cliId?: string;
+    mode?: 'plan' | 'execute';
+    attachments?: ClientBrainAttachment[];
+  },
+  handlers: StreamBrainHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+
+  const response = await fetch('/api/v1/brain/stream', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => response.statusText);
+    let msg = text || `Stream failed (HTTP ${response.status})`;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (parsed.error) msg = parsed.error;
+    } catch {
+      // Keep raw text
+    }
+    handlers.onError?.(msg);
+    return;
+  }
+
+  await readSseStream(response, (event, data) => {
+    try {
+      const parsed = JSON.parse(data) as Record<string, unknown>;
+      if (event === 'turn_start') {
+        handlers.onStart?.(parsed as { userTurnId: string; assistantTurnId: string; sessionId: string });
+      } else if (event === 'thinking' && typeof parsed.text === 'string') {
+        handlers.onThinking?.(parsed.text);
+      } else if (event === 'tool_call') {
+        handlers.onToolCall?.(parsed as unknown as ClientBrainToolTrace);
+      } else if (event === 'delta' && typeof parsed.text === 'string') {
+        handlers.onDelta?.(parsed.text);
+      } else if (event === 'artifact') {
+        handlers.onArtifact?.(parsed as unknown as ClientBrainArtifact);
+      } else if (event === 'done' && parsed.turn) {
+        handlers.onDone?.(parsed.turn as ClientRichBrainTurn);
+      } else if (event === 'error' && typeof parsed.error === 'string') {
+        handlers.onError?.(parsed.error);
+      }
+    } catch {
+      // Ignore malformed SSE frame
+    }
+  });
+}
+
+export function connectRealtimeStream(
+  onEvent: (event: { id: string; type: string; timestamp: string; scope?: string }) => void,
+): () => void {
+  let disposed = false;
+  let controller: AbortController | null = null;
+  let retryDelay = 1500;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const connect = async () => {
+    if (disposed) return;
+    controller = new AbortController();
+    const headers: Record<string, string> = {};
+    if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+    try {
+      const res = await fetch('/api/v1/events/stream', {
+        headers,
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`SSE HTTP ${res.status}`);
+      retryDelay = 1500;
+      await readSseStream(res, (_event, data) => {
+        try {
+          const parsed = JSON.parse(data) as { id: string; type: string; timestamp: string; scope?: string };
+          if (parsed?.type) onEvent(parsed);
+        } catch {
+          // Ignore invalid JSON
+        }
+      });
+    } catch {
+      // Auto-reconnect with backoff unless disposed
+    }
+    if (!disposed) {
+      timer = setTimeout(() => void connect(), retryDelay);
+      retryDelay = Math.min(15_000, Math.round(retryDelay * 1.6));
+    }
+  };
+
+  void connect();
+  return () => {
+    disposed = true;
+    if (timer) clearTimeout(timer);
+    controller?.abort();
+  };
+}
+
+export function connectWebPtyStream(
+  sessionId: string,
+  handlers: {
+    onReady?: (info: { id: string; cwdLabel: string; mode: string }) => void;
+    onData?: (chunk: string) => void;
+    onExit?: (exitCode: number) => void;
+    onError?: (err: string) => void;
+  },
+): () => void {
+  const controller = new AbortController();
+  const headers: Record<string, string> = {};
+  if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+
+  void (async () => {
+    try {
+      const res = await fetch(`/api/v1/workspace/pty/sessions/${encodeURIComponent(sessionId)}/stream`, {
+        headers,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        handlers.onError?.(`Terminal stream error (HTTP ${res.status})`);
+        return;
+      }
+      await readSseStream(res, (event, data) => {
+        try {
+          const parsed = JSON.parse(data) as Record<string, unknown>;
+          if (event === 'ready') {
+            handlers.onReady?.({
+              id: String(parsed.id ?? sessionId),
+              cwdLabel: String(parsed.cwdLabel ?? ''),
+              mode: String(parsed.mode ?? 'shell'),
+            });
+          } else if (event === 'data' && typeof parsed.chunk === 'string') {
+            handlers.onData?.(parsed.chunk);
+          } else if (event === 'exit') {
+            handlers.onExit?.(Number(parsed.exitCode ?? 0));
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      });
+    } catch {
+      // Closed or aborted
+    }
+  })();
+
+  return () => controller.abort();
+}
+
+export function connectWebPtyStream(
+  sessionId: string,
+  handlers: {
+    onReady?: (info: { id: string; cwdLabel: string; mode: string }) => void;
+    onData?: (chunk: string) => void;
+    onExit?: (exitCode: number) => void;
+    onError?: (err: string) => void;
+  },
+): () => void {
+  const controller = new AbortController();
+  const headers: Record<string, string> = {};
+  if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+
+  void (async () => {
+    try {
+      const res = await fetch(`/api/v1/workspace/pty/sessions/${encodeURIComponent(sessionId)}/stream`, {
+        headers,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        handlers.onError?.(`Terminal stream error (HTTP ${res.status})`);
+        return;
+      }
+      await readSseStream(res, (event, data) => {
+        try {
+          const parsed = JSON.parse(data) as Record<string, unknown>;
+          if (event === 'ready') {
+            handlers.onReady?.({
+              id: String(parsed.id ?? sessionId),
+              cwdLabel: String(parsed.cwdLabel ?? ''),
+              mode: String(parsed.mode ?? 'shell'),
+            });
+          } else if (event === 'data' && typeof parsed.chunk === 'string') {
+            handlers.onData?.(parsed.chunk);
+          } else if (event === 'exit') {
+            handlers.onExit?.(Number(parsed.exitCode ?? 0));
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      });
+    } catch {
+      // Closed or aborted
+    }
+  })();
+
+  return () => controller.abort();
+}
+

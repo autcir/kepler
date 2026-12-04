@@ -1,13 +1,14 @@
 import { previewUrl } from '../../../../shared/workspaceBrowser';
 import { WorkspaceTerminal } from './WorkspaceTerminal';
 import { createPortal } from 'react-dom';
-import { useEffect, useRef, useState } from 'react';
-import { Code, File, Folder } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Code, File, Folder, FolderGit2, RefreshCw, Terminal } from 'lucide-react';
 import { basicSetup, EditorView } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
 import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
 import { json } from '@codemirror/lang-json';
+import { api } from '../apiClient';
 import type { WorkspaceCommand, WorkspaceDefinition, WorkspaceEntry, WorkspaceGitState, WorkspaceJob, WorkspaceLanguageResult, WorkspaceMatch, WorkspaceText } from '../../../../shared/workspaceEditor';
 
 function CodeSurface({ file, onEdit, jump, onDefinition }: {
@@ -140,6 +141,8 @@ function CodeSurface({ file, onEdit, jump, onDefinition }: {
 type Draft = WorkspaceText & { edited: string };
 
 interface WorkspaceEditorProps {
+  projectId?: string;
+  onWorkspaceAttached?: () => Promise<void>;
   onDirty?: (dirty: boolean) => void;
   directoryHint?: string;
   explorerHost?: HTMLElement | null;
@@ -151,11 +154,48 @@ interface WorkspaceEditorProps {
   onOpenPreview?: (url: string, root: string) => void;
 }
 
-export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, taskHost, tasksOpen, onToggleTasks, folderRequest = 0, onAskAboutFolder, onOpenPreview }: WorkspaceEditorProps) {
+function buildDirectoryEntries(allPaths: string[], currentDir: string): WorkspaceEntry[] {
+  const prefix = currentDir ? `${currentDir}/` : '';
+  const folderSet = new Set<string>();
+  const fileEntries: WorkspaceEntry[] = [];
+  for (const rel of allPaths) {
+    if (prefix && !rel.startsWith(prefix)) continue;
+    const rest = prefix ? rel.slice(prefix.length) : rel;
+    if (!rest) continue;
+    const slashIdx = rest.indexOf('/');
+    if (slashIdx !== -1) {
+      folderSet.add(rest.slice(0, slashIdx));
+    } else {
+      fileEntries.push({ path: rel, name: rest, directory: false });
+    }
+  }
+  const folders: WorkspaceEntry[] = Array.from(folderSet)
+    .sort((a, b) => a.localeCompare(b))
+    .map((name) => ({ path: prefix ? `${prefix}${name}` : name, name, directory: true }));
+  fileEntries.sort((a, b) => a.name.localeCompare(b.name));
+  return [...folders, ...fileEntries];
+}
+
+export function WorkspaceEditorView({
+  projectId,
+  onWorkspaceAttached,
+  onDirty,
+  directoryHint,
+  explorerHost,
+  taskHost,
+  tasksOpen,
+  onToggleTasks,
+  folderRequest = 0,
+  onAskAboutFolder,
+  onOpenPreview,
+}: WorkspaceEditorProps) {
   const bridge = window.yoji?.workspaceEditor;
   const [root, setRoot] = useState('');
   const [directory, setDirectory] = useState('');
   const [entries, setEntries] = useState<WorkspaceEntry[]>([]);
+  const [webAllPaths, setWebAllPaths] = useState<string[]>([]);
+  const [webAttached, setWebAttached] = useState<boolean>(true);
+  const [webShellOut, setWebShellOut] = useState<{ command: string; ok: boolean; stdout: string; stderr: string; durationMs: number } | null>(null);
   const [filter, setFilter] = useState('');
   const [newName, setNewName] = useState('');
   const [query, setQuery] = useState('');
@@ -183,6 +223,11 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
   const draft = drafts.find((file) => file.path === active);
   const dirty = drafts.some((file) => file.text !== file.edited);
 
+  const visibleEntries = useMemo(() => {
+    const source = bridge ? entries : buildDirectoryEntries(webAllPaths, directory);
+    return source.filter((entry) => entry.name.toLowerCase().includes(filter.toLowerCase()));
+  }, [bridge, entries, webAllPaths, directory, filter]);
+
   useEffect(() => {
     onDirty?.(dirty);
     return () => onDirty?.(false);
@@ -195,28 +240,49 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
     return () => window.removeEventListener('beforeunload', confirmExit);
   }, [dirty]);
 
+  const loadWebWorkspace = useCallback(async () => {
+    if (bridge) return;
+    try {
+      const res = await api.getWorkspaceFiles(projectId);
+      setWebAttached(res.attached);
+      if (res.attached) {
+        const paths = res.files.map((f) => f.path);
+        setWebAllPaths(paths);
+        setRoot(res.repoFullName || 'local/workspace');
+      } else {
+        setWebAllPaths([]);
+        setRoot('');
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+  }, [bridge, projectId]);
+
   useEffect(() => {
-    if (!bridge) return;
-    let active = true;
+    if (!bridge) {
+      void loadWebWorkspace();
+      return;
+    }
+    let mounted = true;
     void bridge.currentFolder().then(async (path) => {
       if (!path) return;
       const files = await bridge.list('');
-      if (!active) return;
+      if (!mounted) return;
       setRoot(path);
       setEntries(files);
-    }).catch((error: unknown) => { if (active) setMessage(String(error)); });
-    return () => { active = false; };
-  }, [bridge]);
+    }).catch((error: unknown) => { if (mounted) setMessage(String(error)); });
+    return () => { mounted = false; };
+  }, [bridge, loadWebWorkspace]);
 
   useEffect(() => {
     if (!bridge || !root) return;
-    let active = true;
+    let mounted = true;
     const poll = () => {
-      void bridge.jobs().then((items) => { if (active) setJobs(items); }).catch(() => undefined);
+      void bridge.jobs().then((items) => { if (mounted) setJobs(items); }).catch(() => undefined);
     };
     poll();
     const timer = window.setInterval(poll, 1200);
-    return () => { active = false; clearInterval(timer); };
+    return () => { mounted = false; clearInterval(timer); };
   }, [bridge, root]);
 
   async function startCommand(command: WorkspaceCommand) {
@@ -224,6 +290,11 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
     await bridge.run(command);
     setJobs(await bridge.jobs());
     setSelectedJob('');
+  }
+
+  async function runWebCommand(command: string) {
+    const res = await api.execWebShell(command, projectId);
+    setWebShellOut(res);
   }
 
   async function run(task: () => Promise<void>) {
@@ -240,7 +311,11 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
   }
 
   async function showFolder(path: string) {
-    if (!bridge) return;
+    if (!bridge) {
+      setDirectory(path);
+      setFilter('');
+      return;
+    }
     setEntries(await bridge.list(path));
     setDirectory(path);
     setFilter('');
@@ -266,7 +341,16 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
   }
 
   async function openFolder() {
-    if (bridge) await switchFolder(() => bridge.openFolder(directoryHint));
+    if (bridge) {
+      await switchFolder(() => bridge.openFolder(directoryHint));
+      return;
+    }
+    if (projectId) {
+      const res = await api.attachCurrentWorkspace(projectId);
+      setMessage(`Attached ${res.repository.fullName} (${res.repository.defaultBranch})`);
+      await onWorkspaceAttached?.();
+    }
+    await loadWebWorkspace();
   }
 
   const lastFolderRequest = useRef(0);
@@ -274,53 +358,100 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
     if (folderRequest <= lastFolderRequest.current) return;
     lastFolderRequest.current = folderRequest;
     void run(openFolder);
-  }, [folderRequest, openFolder, run]);
+  });
 
   async function openEntry(entry: WorkspaceEntry) {
-    if (!bridge) return;
     if (entry.directory) {
       await showFolder(entry.path);
       return;
     }
     if (!drafts.some((file) => file.path === entry.path)) {
-      const file = await bridge.read(entry.path);
-      setDrafts((existing) => [...existing, { ...file, edited: file.text }]);
+      if (bridge) {
+        const file = await bridge.read(entry.path);
+        setDrafts((existing) => [...existing, { ...file, edited: file.text }]);
+      } else {
+        const file = await api.getWorkspaceFile(entry.path, projectId);
+        setDrafts((existing) => [
+          ...existing,
+          { path: file.path, text: file.content, revision: String(Date.now()), edited: file.content },
+        ]);
+      }
     }
     setActive(entry.path);
   }
 
   async function createFile() {
-    if (!bridge || !newName.trim()) return;
-    const file = await bridge.create(directory ? `${directory}/${newName.trim()}` : newName.trim());
-    setDrafts((existing) => [...existing, { ...file, edited: file.text }]);
-    setActive(file.path);
+    if (!newName.trim()) return;
+    const targetPath = directory ? `${directory}/${newName.trim()}` : newName.trim();
+    if (bridge) {
+      const file = await bridge.create(targetPath);
+      setDrafts((existing) => [...existing, { ...file, edited: file.text }]);
+      setActive(file.path);
+      setNewName('');
+      await showFolder(directory);
+      return;
+    }
+    await api.saveWorkspaceFile({ path: targetPath, content: '', projectId });
+    setDrafts((existing) => [
+      ...existing,
+      { path: targetPath, text: '', revision: String(Date.now()), edited: '' },
+    ]);
+    setActive(targetPath);
     setNewName('');
-    await showFolder(directory);
+    await loadWebWorkspace();
+    setMessage(`Created ${targetPath}`);
   }
 
   async function save() {
-    if (!bridge || !draft || draft.text === draft.edited) return;
-    const saved = await bridge.save({ path: draft.path, revision: draft.revision, text: draft.edited });
-    setDrafts((existing) => existing.map((file) => file.path === saved.path ? { ...file, ...saved } : file));
+    if (!draft || draft.text === draft.edited) return;
+    if (bridge) {
+      const saved = await bridge.save({ path: draft.path, revision: draft.revision, text: draft.edited });
+      setDrafts((existing) => existing.map((file) => file.path === saved.path ? { ...file, ...saved } : file));
+      setDiff(undefined);
+      setMessage(`Saved ${saved.path}`);
+      return;
+    }
+    await api.saveWorkspaceFile({ path: draft.path, content: draft.edited, projectId });
+    setDrafts((existing) =>
+      existing.map((file) =>
+        file.path === draft.path ? { ...file, text: draft.edited, revision: String(Date.now()) } : file,
+      ),
+    );
     setDiff(undefined);
-    setMessage(`Saved ${saved.path}`);
+    setMessage(`Saved ${draft.path}`);
   }
 
   async function reload() {
-    if (!bridge || !draft || (draft.text !== draft.edited && !window.confirm('Reload and discard unsaved changes to this file?'))) return;
-    const file = await bridge.read(draft.path);
-    setDrafts((existing) => existing.map((item) => item.path === file.path ? { ...file, edited: file.text } : item));
+    if (!draft || (draft.text !== draft.edited && !window.confirm('Reload and discard unsaved changes to this file?'))) return;
+    if (bridge) {
+      const file = await bridge.read(draft.path);
+      setDrafts((existing) => existing.map((item) => item.path === file.path ? { ...file, edited: file.text } : item));
+    } else {
+      const file = await api.getWorkspaceFile(draft.path, projectId);
+      setDrafts((existing) =>
+        existing.map((item) =>
+          item.path === file.path ? { ...item, text: file.content, edited: file.content } : item,
+        ),
+      );
+    }
     setGeneration((value) => value + 1);
   }
 
   const explorer = (
         <aside className="vdo-file-explorer" aria-label="File explorer">
-          <strong title={root}>{root.split('/').at(-1)}</strong>
+          <strong title={root}>{root.split('/').at(-1) || root}</strong>
           <details>
             <summary>Search project</summary>
             <form onSubmit={(event) => {
               event.preventDefault();
-              void run(async () => { if (bridge) setMatches(await bridge.search(query)); });
+              void run(async () => {
+                if (bridge) {
+                  setMatches(await bridge.search(query));
+                } else {
+                  const res = await api.searchWorkspaceFiles(query, projectId);
+                  setMatches(res.matches);
+                }
+              });
             }}>
               <input aria-label="Search project text" className="cc-input" value={query} required maxLength={240}
                 onChange={(event) => setQuery(event.target.value)} />
@@ -350,7 +481,7 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
             <input className="cc-input" value={filter} onChange={(event) => setFilter(event.target.value)} />
           </label>
           <ul>
-            {entries.filter((entry) => entry.name.toLowerCase().includes(filter.toLowerCase())).map((entry) => (
+            {visibleEntries.map((entry) => (
               <li key={entry.path}>
                 <button type="button" className="ag-ghost-btn" disabled={busy} title={entry.path}
                   onClick={() => void run(() => openEntry(entry))}>
@@ -363,12 +494,12 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
         </aside>
   );
 
-  const projectTasks = (
+  const projectTasks = bridge ? (
           <details className="vdo-editor-diff" open={taskHost ? true : undefined}>
             <summary>Project tasks and Docker Compose</summary>
-            {bridge && <button type="button" className="cc-btn" aria-pressed={shellOpen}
-              onClick={() => setShellOpen((open) => !open)}>{shellOpen ? 'Close local shell' : 'Open local shell'}</button>}
-            {shellOpen && bridge && <WorkspaceTerminal bridge={bridge} />}
+            <button type="button" className="cc-btn" aria-pressed={shellOpen}
+              onClick={() => setShellOpen((open) => !open)}>{shellOpen ? 'Close local shell' : 'Open local shell'}</button>
+            {shellOpen && <WorkspaceTerminal bridge={bridge} />}
             <div className="vdo-workspace-actions" role="group" aria-label="Project commands">
               {([
                 ['dev', 'Run dev'], ['test', 'Run tests'], ['build', 'Build'],
@@ -389,7 +520,6 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
               {currentJob && <>
                 <p>{currentJob.status}{currentJob.exitCode != null ? ` · exit ${currentJob.exitCode}` : ''}</p>
                 {currentJob.status === 'running' && <button type="button" className="cc-btn" onClick={() => void run(async () => {
-                  if (!bridge) return;
                   await bridge.stop(currentJob.id);
                   setJobs(await bridge.jobs());
                 })}>Stop task</button>}
@@ -398,6 +528,21 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
                 <pre aria-label="Task output">{currentJob.output || 'No output yet.'}</pre>
               </>}
             </>}
+          </details>
+  ) : (
+          <details className="vdo-editor-diff" open={taskHost ? true : undefined}>
+            <summary><Terminal size={13} style={{ verticalAlign: 'middle', marginRight: 6 }} />Workspace Checks &amp; Shell</summary>
+            <div className="vdo-workspace-actions" role="group" aria-label="Safe workspace commands">
+              {(['git status', 'git log', 'git diff --stat', 'npm run lint', 'npm run build'] as const).map((cmd) => (
+                <button key={cmd} type="button" className="cc-btn cc-btn-sm" disabled={busy}
+                  onClick={() => void run(() => runWebCommand(cmd))}>{cmd}</button>
+              ))}
+            </div>
+            {webShellOut && (
+              <pre aria-label="Command output" style={{ marginTop: 8 }}>
+                {`$ ${webShellOut.command} (${webShellOut.ok ? 'ok' : 'failed'} · ${webShellOut.durationMs}ms)\n${webShellOut.stdout || ''}${webShellOut.stderr ? `\n${webShellOut.stderr}` : ''}`}
+              </pre>
+            )}
           </details>
   );
 
@@ -410,7 +555,15 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
     }}>
       <header className="vdo-workspace-actions">
         {!explorerHost && <h1>Editor</h1>}
-        <button type="button" className="cc-btn cc-btn-primary" disabled={!bridge || busy} onClick={() => void run(openFolder)}>{directoryHint && root !== directoryHint ? 'Open mission folder' : 'Open folder'}</button>
+        {bridge ? (
+          <button type="button" className="cc-btn cc-btn-primary" disabled={busy} onClick={() => void run(openFolder)}>
+            {directoryHint && root !== directoryHint ? 'Open mission folder' : 'Open folder'}
+          </button>
+        ) : (
+          <button type="button" className="cc-btn cc-btn-primary" disabled={busy} onClick={() => void run(openFolder)}>
+            {root ? <><RefreshCw size={13} /> Refresh files</> : <><FolderGit2 size={13} /> Attach Local Workspace</>}
+          </button>
+        )}
         {bridge && <button type="button" className="cc-btn" aria-expanded={showClone} disabled={busy}
           onClick={() => setShowClone((value) => !value)}>Clone GitHub repo</button>}
         {root && onAskAboutFolder && <button type="button" className="cc-btn" disabled={busy}
@@ -418,7 +571,18 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
         {root && onToggleTasks && <button type="button" className="cc-btn" aria-pressed={tasksOpen}
           onClick={onToggleTasks}>Tasks</button>}
         {root && <button type="button" className="cc-btn" disabled={busy} onClick={() => void run(async () => {
-          if (bridge) setDiff(await bridge.diff());
+          if (bridge) {
+            setDiff(await bridge.diff());
+          } else {
+            const res = await api.getWorkspaceGitDiff(projectId);
+            setDiff({
+              branch: res.branch,
+              status: res.status,
+              patch: res.diff,
+              stagedPatch: '',
+              stagedTree: null,
+            });
+          }
         })}>Git diff</button>}
       </header>
       {showClone && bridge && <form className="vdo-workspace-actions" onSubmit={(event) => {
@@ -429,8 +593,21 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
           onChange={(event) => setCloneSlug(event.target.value)} /></label>
         <button type="submit" className="cc-btn" disabled={busy}>Choose destination and clone</button>
       </form>}
-      {!bridge && <p>Open Kepler desktop to edit local files.</p>}
-      <p role="status">{message}</p>
+      {!bridge && !webAttached && (
+        <div className="kp-web-editor-empty">
+          <FolderGit2 size={20} style={{ color: 'var(--cc-accent)' }} />
+          <div>
+            <strong>No local repository checkout attached yet</strong>
+            <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--cc-text-3)' }}>
+              Attach the local workspace directory to browse, edit, search, and diff files directly in Kepler.
+            </p>
+          </div>
+          <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" disabled={busy} onClick={() => void run(openFolder)}>
+            Attach Local Workspace
+          </button>
+        </div>
+      )}
+      {message && <p role="status">{message}</p>}
       {root && <div className={explorerHost ? "vdo-editor-layout vdo-editor-layout-docked" : "vdo-editor-layout"}>
         {explorerHost ? createPortal(explorer, explorerHost) : explorer}
         <section aria-label="Open files">
@@ -453,58 +630,62 @@ export function WorkspaceEditorView({ onDirty, directoryHint, explorerHost, task
             })} jump={jump} key={`${draft.path}:${generation}`} file={{ ...draft, text: draft.edited }} onEdit={(edited) =>
               setDrafts((existing) => existing.map((file) => file.path === draft.path ? { ...file, edited } : file))} />
           </>}
-          {!draft && <p><Code size={16} /> Select a file to edit.</p>}
+          {!draft && <p><Code size={16} /> Select a file from the explorer to edit.</p>}
           {taskHost ? createPortal(projectTasks, taskHost) : projectTasks}
-          {diff && bridge && <details open className="vdo-editor-diff">
+          {diff && <details open className="vdo-editor-diff">
             <summary>Source control · {diff.branch}</summary>
             {onOpenPreview && previewLinks.map((url) => <button key={url} type="button" className="cc-btn"
               onClick={() => onOpenPreview(url, root)}>Preview {url}</button>)}
-            <div className="vdo-workspace-actions">
-              {draft && <button type="button" className="cc-btn" disabled={busy || draft.text !== draft.edited}
-                onClick={() => void run(async () => {
-                  setMessage(await bridge.git({ action: 'stage', path: draft.path }));
-                  setDiff(await bridge.diff());
-                })}>Stage current file</button>}
-              <button type="button" className="cc-btn" disabled={busy || diff.branch === 'HEAD'}
-                onClick={() => {
-                  if (!window.confirm(`Push committed changes on ${diff.branch} to origin?`)) return;
-                  void run(async () => setMessage(await bridge.git({ action: 'push', branch: diff.branch })));
-                }}>Push branch</button>
-            </div>
-            {diff.stagedTree && <form className="vdo-workspace-actions" onSubmit={(event) => {
-              event.preventDefault();
-              const stagedTree = diff.stagedTree;
-              if (!stagedTree) return;
-              void run(async () => {
-                setMessage(await bridge.git({ action: 'commit', message: commitMessage, stagedTree }));
-                setCommitMessage('');
-                setDiff(await bridge.diff());
-              });
-            }}>
-              <label>Commit staged changes<input className="cc-input" value={commitMessage} required maxLength={2000}
-                onChange={(event) => setCommitMessage(event.target.value)} /></label>
-              <button className="cc-btn cc-btn-primary" disabled={busy || !commitMessage.trim()}>Commit</button>
-            </form>}
-            {diff.branch !== 'HEAD' && <details>
-              <summary>Open GitHub pull request</summary>
-              <form className="vdo-workspace-actions" onSubmit={(event) => {
-                event.preventDefault();
-                if (!window.confirm(`Create a GitHub pull request from ${diff.branch}?`)) return;
-                void run(async () => {
-                  setMessage(await bridge.git({ action: 'pull-request', branch: diff.branch, title: prTitle, body: prBody }));
-                  setPrTitle('');
-                  setPrBody('');
-                });
-              }}>
-                <label>Title<input className="cc-input" required maxLength={200} value={prTitle}
-                  onChange={(event) => setPrTitle(event.target.value)} /></label>
-                <label>Description<textarea className="cc-input" maxLength={20000} value={prBody}
-                  onChange={(event) => setPrBody(event.target.value)} /></label>
-                <button className="cc-btn cc-btn-primary" disabled={busy || !prTitle.trim()}>Create pull request</button>
-              </form>
-            </details>}
+            {bridge && (
+              <>
+                <div className="vdo-workspace-actions">
+                  {draft && <button type="button" className="cc-btn" disabled={busy || draft.text !== draft.edited}
+                    onClick={() => void run(async () => {
+                      setMessage(await bridge.git({ action: 'stage', path: draft.path }));
+                      setDiff(await bridge.diff());
+                    })}>Stage current file</button>}
+                  <button type="button" className="cc-btn" disabled={busy || diff.branch === 'HEAD'}
+                    onClick={() => {
+                      if (!window.confirm(`Push committed changes on ${diff.branch} to origin?`)) return;
+                      void run(async () => setMessage(await bridge.git({ action: 'push', branch: diff.branch })));
+                    }}>Push branch</button>
+                </div>
+                {diff.stagedTree && <form className="vdo-workspace-actions" onSubmit={(event) => {
+                  event.preventDefault();
+                  const stagedTree = diff.stagedTree;
+                  if (!stagedTree) return;
+                  void run(async () => {
+                    setMessage(await bridge.git({ action: 'commit', message: commitMessage, stagedTree }));
+                    setCommitMessage('');
+                    setDiff(await bridge.diff());
+                  });
+                }}>
+                  <label>Commit staged changes<input className="cc-input" value={commitMessage} required maxLength={2000}
+                    onChange={(event) => setCommitMessage(event.target.value)} /></label>
+                  <button className="cc-btn cc-btn-primary" disabled={busy || !commitMessage.trim()}>Commit</button>
+                </form>}
+                {diff.branch !== 'HEAD' && <details>
+                  <summary>Open GitHub pull request</summary>
+                  <form className="vdo-workspace-actions" onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!window.confirm(`Create a GitHub pull request from ${diff.branch}?`)) return;
+                    void run(async () => {
+                      setMessage(await bridge.git({ action: 'pull-request', branch: diff.branch, title: prTitle, body: prBody }));
+                      setPrTitle('');
+                      setPrBody('');
+                    });
+                  }}>
+                    <label>Title<input className="cc-input" required maxLength={200} value={prTitle}
+                      onChange={(event) => setPrTitle(event.target.value)} /></label>
+                    <label>Description<textarea className="cc-input" maxLength={20000} value={prBody}
+                      onChange={(event) => setPrBody(event.target.value)} /></label>
+                    <button className="cc-btn cc-btn-primary" disabled={busy || !prTitle.trim()}>Create pull request</button>
+                  </form>
+                </details>}
+              </>
+            )}
             {diff.stagedPatch && <pre aria-label="Staged diff">{diff.stagedPatch}</pre>}
-            <pre aria-label="Working tree diff">{[diff.status, diff.patch].filter(Boolean).join('\n') || 'No changes.'}</pre>
+            <pre aria-label="Working tree diff">{[diff.status, diff.patch].filter(Boolean).join('\n') || 'Clean working tree — no local modifications.'}</pre>
           </details>}
         </section>
       </div>}

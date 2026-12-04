@@ -8,7 +8,9 @@ export type AutCirThemeId =
   | 'tokyo-night'
   | 'nord'
   | 'gruvbox-dark'
-  | 'rose-pine';
+  | 'rose-pine'
+  | 'dracula-pro'
+  | 'one-dark-pro';
 
 export interface ThemePalettePreview {
   bg: string;
@@ -227,6 +229,44 @@ export const AUTCIR_THEMES: AutCirThemeDefinition[] = [
       terminalBg: '#0e1013',
     },
   },
+  {
+    id: 'dracula-pro',
+    name: 'Dracula Pro',
+    family: 'Omarchy',
+    mode: 'dark',
+    tagline: 'Iconic obsidian violet workspace with crisp orchid accents and electric mint status',
+    inspiration: 'Dracula Official IDE',
+    palette: {
+      bg: '#21222c',
+      surface: '#191a21',
+      surface2: '#282a36',
+      text: '#f8f8f2',
+      accent: '#bd93f9',
+      ok: '#50fa7b',
+      warn: '#f1fa8c',
+      danger: '#ff5555',
+      terminalBg: '#16171d',
+    },
+  },
+  {
+    id: 'one-dark-pro',
+    name: 'One Dark Pro',
+    family: 'Omarchy',
+    mode: 'dark',
+    tagline: 'Balanced Atom & VS Code classic charcoal slate with sky-blue and sage highlights',
+    inspiration: 'VS Code · One Dark Pro',
+    palette: {
+      bg: '#282c34',
+      surface: '#21252b',
+      surface2: '#2c313c',
+      text: '#abb2bf',
+      accent: '#61afef',
+      ok: '#98c379',
+      warn: '#e5c07b',
+      danger: '#e06c75',
+      terminalBg: '#1d2026',
+    },
+  },
 ];
 
 const THEME_BY_ID = new Map<AutCirThemeId, AutCirThemeDefinition>(
@@ -234,10 +274,10 @@ const THEME_BY_ID = new Map<AutCirThemeId, AutCirThemeDefinition>(
 );
 
 export function resolveThemeId(raw?: string | null): AutCirThemeId {
-  if (!raw) return 'antigravity-dark';
-  if (raw === 'dark') return 'antigravity-dark';
+  if (!raw) return DEFAULT_WORKSPACE_THEME;
+  if (raw === 'dark') return DEFAULT_WORKSPACE_THEME;
   if (raw === 'light') return 'antigravity-light';
-  return THEME_BY_ID.has(raw as AutCirThemeId) ? (raw as AutCirThemeId) : 'antigravity-dark';
+  return THEME_BY_ID.has(raw as AutCirThemeId) ? (raw as AutCirThemeId) : DEFAULT_WORKSPACE_THEME;
 }
 
 export function getThemeById(themeId: AutCirThemeId): AutCirThemeDefinition {
@@ -249,8 +289,8 @@ export function toggleLightDarkTheme(currentId: AutCirThemeId): AutCirThemeId {
   if (currentId === 'catppuccin-mocha') return 'catppuccin-latte';
   if (currentId === 'catppuccin-latte') return 'catppuccin-mocha';
   if (currentId === 'antigravity-dark') return 'antigravity-light';
-  if (currentId === 'antigravity-light') return 'antigravity-dark';
-  return current.mode === 'dark' ? 'claude-parchment' : 'antigravity-dark';
+  if (currentId === 'antigravity-light') return DEFAULT_WORKSPACE_THEME;
+  return current.mode === 'dark' ? 'antigravity-light' : DEFAULT_WORKSPACE_THEME;
 }
 
 export function filterThemes(
