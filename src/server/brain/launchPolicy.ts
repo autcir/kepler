@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import type { EngineeringVertical } from '../../shared/commandCenter';
 
 /** Verticals whose work is judging other work: they get the strongest model. */
@@ -6,6 +7,20 @@ const REVIEW_VERTICAL_IDS: ReadonlySet<string> = new Set(['v04-security', 'v09-c
 /** The owner never wants this model family in a pane, whatever a profile asks for. */
 const FORBIDDEN_MODEL = /fable/i;
 const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * Rust and Postgres verticals: they do not compile on the PC. Their proof runs on soliso through
+ * `prova-soliso.sh`, and a step counts as done only with a commit and a green proof (`remoteProof.ts`).
+ */
+const REMOTE_PROOF_VERTICAL_IDS: ReadonlySet<string> = new Set(['v02-backend', 'v06-database', 'v07-qa']);
+
+export function verticalNeedsRemoteProof(verticalId: string | undefined): boolean {
+  return Boolean(verticalId && REMOTE_PROOF_VERTICAL_IDS.has(verticalId));
+}
+
+export function verticalIsReview(verticalId: string | undefined): boolean {
+  return Boolean(verticalId && REVIEW_VERTICAL_IDS.has(verticalId));
+}
 
 export const CODE_MODEL = 'sonnet';
 export const REVIEW_MODEL = 'opus';
@@ -21,6 +36,16 @@ export function selectClaudeModel(verticalId: string | undefined, requested?: st
 }
 
 /**
+ * Commands a pane may run without asking, besides plain git: reading the mcpfs mounts with ls, cat and head
+ * (the command guard checks every path stays inside the mount).
+ * No generic rule for a script: pesante.sh lives in the worktree, which the agent can rewrite, and prova-soliso.sh
+ * is approved only by the command guard, line by line, for the fixed proof commands (`scripts/commandGuard.mjs`).
+ */
+export function approvedCommandRules(home = homedir()): string[] {
+  return ['ls', 'cat', 'head'].flatMap((tool) => [`Bash(${tool} ~/mcp:*)`, `Bash(${tool} ${home}/mcp:*)`]);
+}
+
+/**
  * Extra CLI arguments appended after `--` to `herdr agent start`.
  * Claude panes run unattended inside a mission worktree: file edits and plain git are pre-approved,
  * everything else still asks, so a stuck pane shows up as awaiting input instead of acting freely.
@@ -29,6 +54,7 @@ export function buildClaudeLaunchArgs(
   vertical: Pick<EngineeringVertical, 'id'> | undefined,
   requestedModel?: string,
   mcpConfigPath?: string,
+  guardSettingsPath?: string,
 ): string[] {
   return [
     '--model',
@@ -39,11 +65,14 @@ export function buildClaudeLaunchArgs(
     // so nothing is auto-approved and no approval dialog blocks the pane.
     ...(mcpConfigPath ? ['--mcp-config', mcpConfigPath] : []),
     '--strict-mcp-config',
+    // The PreToolUse hook that filters every Bash command lives in a file outside the worktree.
+    ...(guardSettingsPath ? ['--settings', guardSettingsPath] : []),
     '--allowedTools',
     'Bash(git status:*)',
     'Bash(git diff:*)',
     'Bash(git add:*)',
     'Bash(git commit:*)',
     'Bash(git log:*)',
+    ...approvedCommandRules(),
   ];
 }

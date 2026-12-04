@@ -3,6 +3,7 @@ import type { AgentRun, HerdrSession, OrchestrationPlan, OrchestrationStep } fro
 import { buildHerdrPlanRouting, getHerdrCliDefinition, spawnHerdrPane } from '../integrations/herdr';
 import { buildApprovedMcpServers, materializeMissionContext } from '../integrations/missionContextMaterializer';
 import { type ProtectedMcpConfig, verifyProtectedMcpConfig, writeProtectedMcpConfig } from '../integrations/protectedMcpConfig';
+import { machineWaitReason, readMachine } from '../integrations/machineLoad';
 import { createMissionWorktree } from '../integrations/missionWorktree';
 import { dispatchOpenHandsRun } from '../integrations/openhands';
 import { emitOtelSpan } from '../integrations/telemetryAndAlerts';
@@ -10,7 +11,9 @@ import { realtimeBus } from '../realtimeBus';
 import { redactSecrets } from '../security';
 import type { CommandCenterStore } from '../store';
 import { retrieveScopedMemory, selectBestAgentForVertical } from './engine';
-import { buildClaudeLaunchArgs } from './launchPolicy';
+import { type ProtectedGuardConfig, verifyProtectedGuardConfig, writeProtectedGuardConfig } from '../integrations/protectedGuardConfig';
+import { proofLabelForSession, remoteProofInstructions } from '../integrations/remoteProof';
+import { buildClaudeLaunchArgs, verticalIsReview, verticalNeedsRemoteProof } from './launchPolicy';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -84,6 +87,19 @@ export async function dispatchPlanSteps(
         rec?.recommendedCliId ||
         'claude-code';
       const profile = getHerdrCliDefinition(cliId);
+      // C-CARICO, C-DISCO, C-CODA-PESANTE: a heavy pane waits while the machine is busy; the monitor retries it.
+      if (profile?.binary === 'claude' && verticalNeedsRemoteProof(step.verticalId)) {
+        const heavyRunning = state.herdrSessions.filter((s) => s.remoteProofLabel && (s.state === 'running' || s.state === 'awaiting_input')).length;
+        const wait = machineWaitReason(readMachine(), heavyRunning);
+        if (wait) {
+          step.status = 'ready';
+          step.waitingForMachine = true;
+          step.outputSummary = `Waiting to start: ${wait}. Kepler retries by itself.`;
+          runtimeNotice = step.outputSummary;
+          continue;
+        }
+      }
+      step.waitingForMachine = undefined;
       const stepStarted = Date.now();
       const sessionId = `hsess-${randomUUID().slice(0, 8)}`;
 
@@ -140,7 +156,12 @@ export async function dispatchPlanSteps(
         // Proceed with direct prompt if directory is read-only
       }
 
+      const needsRemoteProof = profile?.binary === 'claude' && verticalNeedsRemoteProof(step.verticalId);
+      const remoteProofLabel = needsRemoteProof ? proofLabelForSession(sessionId) : undefined;
+      if (remoteProofLabel) promptText += remoteProofInstructions(remoteProofLabel, workingDirectory);
+
       let protectedMcp: ProtectedMcpConfig | undefined;
+      let protectedGuard: ProtectedGuardConfig | undefined;
       let mcpConfigError: string | undefined;
       try {
         protectedMcp = writeProtectedMcpConfig(sessionId, buildApprovedMcpServers(enabledMcps));
@@ -149,6 +170,19 @@ export async function dispatchPlanSteps(
       }
       if (protectedMcp && !verifyProtectedMcpConfig(protectedMcp)) {
         mcpConfigError = 'The protected MCP config changed before launch; the pane was not started.';
+      }
+      // A Claude pane starts only with its command guard in place (C-KILL): no guard, no pane.
+      if (profile?.binary === 'claude' && !mcpConfigError) {
+        try {
+          protectedGuard = writeProtectedGuardConfig(sessionId, {
+            worktree: workingDirectory,
+            review: verticalIsReview(step.verticalId),
+            remoteHeavy: needsRemoteProof,
+          });
+          if (!verifyProtectedGuardConfig(protectedGuard)) mcpConfigError = 'The command guard changed before launch; the pane was not started.';
+        } catch (error) {
+          mcpConfigError = `Could not write the command guard: ${error instanceof Error ? error.message : 'unknown error'}`;
+        }
       }
 
       const requestedPaneId = `kepler-${sessionId.slice(-6)}`;
@@ -160,7 +194,7 @@ export async function dispatchPlanSteps(
         workingDirectory,
         initialPrompt: promptText,
         machineLabel,
-        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, agent?.model, protectedMcp?.path) : undefined,
+        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, agent?.model, protectedMcp?.path, protectedGuard?.settingsPath) : undefined,
       });
       const resolvedPaneId = launch.nativePaneId || requestedPaneId;
 
@@ -178,6 +212,7 @@ export async function dispatchPlanSteps(
         branchName,
         baseCommitSha,
         baseBranch,
+        remoteProofLabel,
         briefPath,
         planId: plan.id,
         stepId: step.id,

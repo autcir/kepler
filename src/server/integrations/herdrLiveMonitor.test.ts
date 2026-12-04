@@ -21,6 +21,13 @@ vi.mock('./herdr', async (importOriginal) => ({
   spawnHerdrPane,
 }));
 
+const machine = vi.hoisted(() => ({ reading: { load1: 1, diskUsedPct: 40, swapUsedMb: 0 } }));
+
+vi.mock('./machineLoad', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./machineLoad')>()),
+  readMachine: () => machine.reading,
+}));
+
 import { HerdrLiveMonitor } from './herdrLiveMonitor';
 
 const git = (cwd: string, ...args: string[]) =>
@@ -87,7 +94,7 @@ describe('HerdrLiveMonitor step advance', () => {
     const advance = (monitor as unknown as {
       advanceLinkedPlanStepAndAutoLearn(s: HerdrSession, ts: string): Promise<void>;
     }).advanceLinkedPlanStepAndAutoLearn.bind(monitor);
-    return { repoDir, plan, session, advance };
+    return { repoDir, plan, session, advance, monitor };
   }
 
   it('keeps the step open when the pane finished without a commit in the worktree', async () => {
@@ -141,5 +148,84 @@ describe('HerdrLiveMonitor step advance', () => {
     const launch = (spawnHerdrPane.mock.calls[0] as unknown as [{ cliArgs?: string[] }])[0];
     expect(launch.cliArgs?.join(' ')).not.toContain('enableAllProjectMcpServers');
     expect(launch.cliArgs).toContain('--strict-mcp-config');
+  });
+
+  it('closes a proof step only after a green proof on the exact commit', async () => {
+    spawnHerdrPane.mockClear();
+    const { repoDir, plan, session, advance } = setup('proof');
+    writeFileSync(join(repoDir, 'd.txt'), 'd\n');
+    git(repoDir, 'add', 'd.txt');
+    git(repoDir, 'commit', '-q', '-m', 'work');
+    const head = git(repoDir, 'rev-parse', 'HEAD');
+    session.remoteProofLabel = 'kep-proof1';
+
+    await advance(session, new Date().toISOString());
+    expect(plan.steps[0].status).toBe('review_required');
+    expect(plan.steps[0].outputSummary).toContain('No proof on soliso');
+    expect(plan.steps[1].status).toBe('pending');
+    expect(spawnHerdrPane).not.toHaveBeenCalled();
+
+    const registry = join(process.env.HOME as string, '.cache', 'er0s-coda');
+    const logDir = join(process.env.HOME as string, '.cache', 'prova-soliso', `kep-proof1-${head.slice(0, 12)}`);
+    mkdirSync(registry, { recursive: true });
+    mkdirSync(logDir, { recursive: true });
+    writeFileSync(join(logDir, 'out.log'), `revision ${head}\n`);
+    writeFileSync(join(registry, 'turno-soliso.md'), `- 22:00 CET claude prova kep-proof1 fine ${head.slice(0, 8)}, uscita 1, log ${join(logDir, 'out.log')}\n`);
+    await advance(session, new Date().toISOString());
+    expect(plan.steps[0].status).toBe('failed');
+    expect(plan.steps[0].outputSummary).toContain('red');
+
+    writeFileSync(join(registry, 'turno-soliso.md'), `- 22:05 CET claude prova kep-proof1 fine ${head.slice(0, 8)}, uscita 0, log ${join(logDir, 'out.log')}\n`);
+    plan.steps[0].status = 'running';
+    await advance(session, new Date().toISOString());
+    expect(plan.steps[0].status).toBe('completed');
+    expect(plan.steps[0].outputSummary).toContain('green');
+    expect(plan.steps[1].status).toBe('running');
+    const launch = (spawnHerdrPane.mock.calls[0] as unknown as [{ cliArgs?: string[]; initialPrompt?: string }])[0];
+    expect(launch.cliArgs).toContain('--settings');
+    expect(launch.initialPrompt).toContain('prova-soliso.sh');
+  });
+
+  it('waits while the machine is busy and starts the step by itself when it is quiet', async () => {
+    spawnHerdrPane.mockClear();
+    const { repoDir, plan, session, advance, monitor } = setup('busy');
+    writeFileSync(join(repoDir, 'e.txt'), 'e\n');
+    git(repoDir, 'add', 'e.txt');
+    git(repoDir, 'commit', '-q', '-m', 'work');
+
+    machine.reading = { load1: 20, diskUsedPct: 40, swapUsedMb: 0 };
+    await advance(session, new Date().toISOString());
+    expect(plan.steps[0].status).toBe('completed');
+    expect(plan.steps[1].status).toBe('ready');
+    expect(plan.steps[1].waitingForMachine).toBe(true);
+    expect(plan.steps[1].outputSummary).toContain('load 20.0 is above 16');
+    expect(spawnHerdrPane).not.toHaveBeenCalled();
+
+    machine.reading = { load1: 2, diskUsedPct: 85, swapUsedMb: 0 };
+    await monitor.tick();
+    expect(plan.steps[1].outputSummary).toContain('disk 85% is above 80%');
+    expect(spawnHerdrPane).not.toHaveBeenCalled();
+
+    machine.reading = { load1: 2, diskUsedPct: 40, swapUsedMb: 0 };
+    await monitor.tick();
+    expect(plan.steps[1].status).toBe('running');
+    expect(plan.steps[1].waitingForMachine).toBeFalsy();
+    expect(spawnHerdrPane).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps at most two heavy proof panes running at once', async () => {
+    spawnHerdrPane.mockClear();
+    machine.reading = { load1: 1, diskUsedPct: 40, swapUsedMb: 0 };
+    const { repoDir, plan, session, advance, monitor } = setup('crowded');
+    writeFileSync(join(repoDir, 'f.txt'), 'f\n');
+    git(repoDir, 'add', 'f.txt');
+    git(repoDir, 'commit', '-q', '-m', 'work');
+    const running = (id: string) => ({ ...session, id, state: 'running', remoteProofLabel: `kep-${id}`, planId: undefined, stepId: undefined }) as unknown as HerdrSession;
+    (monitor as unknown as { store: CommandCenterStore }).store.getState().herdrSessions.push(running('a'), running('b'));
+
+    await advance(session, new Date().toISOString());
+    expect(plan.steps[1].waitingForMachine).toBe(true);
+    expect(plan.steps[1].outputSummary).toContain('2 heavy panes already run');
+    expect(spawnHerdrPane).not.toHaveBeenCalled();
   });
 });

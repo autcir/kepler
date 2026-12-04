@@ -706,6 +706,8 @@ export interface OrchestrationStep {
   retryCount?: number;
   maxRetries?: number;
   nextRetryAt?: string;
+  /** The machine was too busy to start this step (load, disk, swap or too many heavy panes): the monitor retries it. */
+  waitingForMachine?: boolean;
   contextPackage?: ContextPackage;
   evidence: EvidenceReference[];
   outputSummary?: string;
@@ -1755,6 +1757,8 @@ export interface HerdrSession {
   branchName?: string;
   baseCommitSha?: string;
   baseBranch?: string;
+  /** Label of the proof on soliso this session must pass (green on its last commit) before its plan step is done. */
+  remoteProofLabel?: string;
   worktreeClosedAt?: string;
   briefPath?: string;
   verticalId?: string;

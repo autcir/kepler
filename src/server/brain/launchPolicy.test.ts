@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildClaudeLaunchArgs, selectClaudeModel } from './launchPolicy';
+import { approvedCommandRules, buildClaudeLaunchArgs, selectClaudeModel, verticalNeedsRemoteProof } from './launchPolicy';
 
 describe('selectClaudeModel', () => {
   it('uses Sonnet for code and Opus for review verticals', () => {
@@ -26,7 +26,6 @@ describe('buildClaudeLaunchArgs', () => {
     const args = buildClaudeLaunchArgs({ id: 'v02-backend' });
     expect(args.slice(0, 4)).toEqual(['--model', 'sonnet', '--permission-mode', 'acceptEdits']);
     expect(args).toContain('--strict-mcp-config');
-    expect(args).not.toContain('--settings');
     expect(args.join(' ')).not.toMatch(/dangerously|\brm\b|sudo/);
   });
 
@@ -43,5 +42,31 @@ describe('buildClaudeLaunchArgs', () => {
     const args = buildClaudeLaunchArgs({ id: 'v02-backend' });
     expect(args).toContain('--strict-mcp-config');
     expect(args).not.toContain('--mcp-config');
+  });
+});
+
+describe('command guard and approved commands', () => {
+  it('passes the guard settings outside the worktree when there are some, and never without a flag', () => {
+    const args = buildClaudeLaunchArgs({ id: 'v02-backend' }, undefined, undefined, '/home/u/.vdo/guard/hsess-1/settings.json');
+    expect(args[args.indexOf('--settings') + 1]).toBe('/home/u/.vdo/guard/hsess-1/settings.json');
+    expect(buildClaudeLaunchArgs({ id: 'v02-backend' })).not.toContain('--settings');
+  });
+
+  it('lets every vertical read the mcpfs mounts with ls, cat and head', () => {
+    const rules = approvedCommandRules('/home/u');
+    for (const tool of ['ls', 'cat', 'head']) {
+      expect(rules).toContain(`Bash(${tool} ~/mcp:*)`);
+      expect(rules).toContain(`Bash(${tool} /home/u/mcp:*)`);
+    }
+  });
+
+  it('pre-approves no script: the worktree script is rewritable and the proof runner is approved only by the guard', () => {
+    for (const id of ['v02-backend', 'v06-database', 'v07-qa', 'v03-frontend']) {
+      const joined = buildClaudeLaunchArgs({ id }).join(' ');
+      expect(joined).not.toMatch(/pesante|prova-soliso|\.sh/);
+    }
+    expect(verticalNeedsRemoteProof('v02-backend')).toBe(true);
+    expect(verticalNeedsRemoteProof('v06-database')).toBe(true);
+    expect(verticalNeedsRemoteProof('v03-frontend')).toBe(false);
   });
 });
