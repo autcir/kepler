@@ -10,6 +10,7 @@ import { CommandCenterStore } from '../store';
 import { createDefaultModelRoleRoutes } from './benchmarkHarness';
 import { generateCycloneDxSbom } from './continuousEngineering';
 import { evaluateGovernanceProposal } from './policyEngine';
+import { createSpecialistSkills } from '../brain/specialistSkills';
 import { createDefaultAgentSkills, createDefaultCapabilities, scanUntrustedSkillContent } from './skillsCatalog';
 
 async function jsonReq(
@@ -164,10 +165,10 @@ describe('Phase 10 — Engineering Governor, Policy Authority, Agent Skills, SBO
   });
 
   it('executes full Phase 10 Governor API lifecycle: decision -> human approve -> challenge/revise -> skill quarantine -> SBOM -> 10-task benchmark -> OTel traces', async () => {
-    // 1. Summary exposes 14 built-in skills, 6 governed capabilities, 6 model role routes
+    // 1. Summary exposes the 14 built-in skills plus the specialist ones, 6 governed capabilities, 6 model role routes
     const summary = await jsonReq(baseUrl, '/governor/summary', { token: ownerToken });
     expect(summary.status).toBe(200);
-    expect((summary.data.skills as unknown[]).length).toBe(14);
+    expect((summary.data.skills as unknown[]).length).toBe(14 + createSpecialistSkills().length);
     expect((summary.data.capabilities as unknown[]).length).toBe(6);
     expect((summary.data.modelRoutes as unknown[]).length).toBe(6);
 

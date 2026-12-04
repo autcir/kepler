@@ -5,7 +5,8 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -78,4 +79,21 @@ const { repository } = await call('/repositories/attach-local', {
 for (const verticalId of VERTICALS) {
   await call('/autonomous/herdr/vertical-binding', { method: 'PATCH', token, body: { verticalId, cliId: 'claude-code' } });
 }
-console.log(`Project ${project.id}, repository ${repository.id} -> ${repository.localPath}, ${VERTICALS.length} verticals bound to claude-code.`);
+// Specialist skills per vertical: the same table the server seeds (docs/VERTICALI-SOTA-2026-12.md), plus the er0s extras.
+const skillMap = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/server/brain/specialistSkills/verticalSkills.json'), 'utf8'),
+);
+const { skills: knownSkills = [] } = await call('/governor/skills', { token });
+const known = new Set(knownSkills.map((skill) => skill.slug));
+let skillCount = 0;
+for (const verticalId of new Set([...Object.keys(skillMap.base), ...Object.keys(skillMap.er0s)])) {
+  const wanted = [...new Set([...(skillMap.base[verticalId] ?? []), ...(skillMap.er0s[verticalId] ?? [])])];
+  const missing = wanted.filter((slug) => !known.has(slug));
+  if (missing.length) {
+    console.error(`${verticalId}: skills not in this server's catalog (old server?): ${missing.join(', ')}. Restart the server from this branch.`);
+    process.exit(1);
+  }
+  await call(`/verticals/${verticalId}`, { method: 'PATCH', token, body: { assignedSkillSlugs: wanted } });
+  skillCount += wanted.length;
+}
+console.log(`Project ${project.id}, repository ${repository.id} -> ${repository.localPath}, ${VERTICALS.length} verticals bound to claude-code, ${skillCount} skill assignments.`);

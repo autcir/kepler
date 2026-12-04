@@ -21,6 +21,18 @@ Both fonts are bundled unmodified.
 
 yoji draws its project icons and the Settings gear with [Lucide](https://lucide.dev) (`lucide-react`), Copyright (c) 2026 Lucide Icons and Contributors, under the ISC License. Its license text is in the package and at <https://github.com/lucide-icons/lucide/blob/main/LICENSE>.
 
+## Agent skills adapted from Apache-2.0 works
+
+The specialist agent skills in `src/server/brain/specialistSkills/` (`frontend.ts`) are rewrites, not copies, of ideas and structure from the works below. Each skill names its sources, licence and the date read in its own "Sources and licence" section. None of these repositories ships a NOTICE file (checked 2026-12-04). Documents of other publishers (OWASP, PostgreSQL, Google Cloud blog, web.dev, Anthropic, Playwright) are cited as facts with a link; no text was copied from them.
+
+| Work | Source | License |
+| --- | --- | --- |
+| gemini-frontend-design | <https://github.com/google-gemini/demolab> (commit 6a5e364) | Apache-2.0 |
+| DESIGN.md format specification | <https://github.com/google-labs-code/design.md> (commit db977b3) | Apache-2.0 |
+| extract-design-md and enhance-prompt | <https://github.com/google-labs-code/stitch-skills> (commit 1554597) | Apache-2.0 |
+| a11y-debugging | <https://github.com/ChromeDevTools/chrome-devtools-mcp> (commit dff6128) | Apache-2.0 |
+| modern-web-guidance | <https://github.com/GoogleChrome/modern-web-guidance> (commit 9eb7c28) | Apache-2.0 |
+
 ## Third-party marks
 
 The logos of the services and model companies yoji connects to are in `src/shared/brands`, unchanged from each company's published logo. They belong to their owners and aren't licensed under the Apache License 2.0. [TRADEMARKS.md](TRADEMARKS.md#third-party-marks) lists them and says how yoji uses them.
