@@ -128,5 +128,20 @@ C-KILL è fatto. Restano, in questo ordine:
 
 ## Rami aperti al 4/12
 
-- `lavoro/scuola-codice`: scuola del codice, iniziata, da completare (fase 3.5).
+- `lavoro/scuola-codice` (testa `db55815`): scuola del codice per Rust, Postgres e CLI, più una parte di TS. È passata da due revisori a freddo, ma **non va fusa** finché non si correggono i loro rilievi:
+  - `rust-backend.md`:
+    - conteggi da rifare: P4 sealed 7/10, P5 errore opaco circa 6/10, P10 token di cancellazione, P14 `missing_docs` 7 repo, P17 audit e lint;
+    - P7 e P16 riportano «10/10» senza una misura;
+    - l'esempio di P16 è sbagliato (è codice di sqlx).
+  - `cli-strumenti.md`:
+    - conteggi: P2 8/10, P10 6/10, P7 5 repo;
+    - P6 deve dichiarare il criterio di conteggio;
+    - c'è un trattino lungo da togliere (riga 293) e due premesse inutili (righe 28 e 255).
+  - `postgres-sql.md`:
+    - P6 passa a 4/10 e P7 ha i conteggi da correggere;
+    - P8 non è riproducibile;
+    - P10 è falso su pgmq: tre `EXECUTE` usano `||`, da adattare anche in PG-12;
+    - va tolto un elenco di tre divieti forzato (riga 224).
+  - Dopo le correzioni si lancia `scripts/scuola/verifica-esempi.py`.
+  - Restano da fare: il verticale TS e Next completo, la sicurezza e il confronto con er0s (le 10 differenze).
 - PR #1 di dependabot: da valutare.
