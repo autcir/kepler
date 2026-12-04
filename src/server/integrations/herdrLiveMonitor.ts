@@ -557,21 +557,21 @@ export class HerdrLiveMonitor {
     const step = plan.steps.find((s) => s.id === session.stepId);
     if (!step || step.status === 'completed') return;
 
-    // A pane that went quiet proves nothing: the step is done only when the worktree holds a real commit.
-    const needsCommit = Boolean(session.baseCommitSha && session.branchName);
-    const committed = !needsCommit || hasCommitsSince(session.workingDirectory, session.baseCommitSha ?? '');
-    if (evidence.errorsDetected.length > 0) {
-      step.status = 'failed';
-    } else if (!committed) {
-      step.status = 'review_required';
+    // Words like "failed" in the terminal (a broken user hook, a quoted log line) prove nothing either way.
+    // With a mission worktree the commit decides; without one the old text heuristic still applies.
+    const hasWorktree = Boolean(session.baseCommitSha && session.branchName);
+    const committed = hasWorktree && hasCommitsSince(session.workingDirectory, session.baseCommitSha ?? '');
+    const errorsInText = evidence.errorsDetected.length;
+    if (hasWorktree) {
+      step.status = committed ? 'completed' : errorsInText > 0 ? 'failed' : 'review_required';
     } else {
-      step.status = 'completed';
+      step.status = errorsInText > 0 ? 'failed' : 'completed';
     }
     step.completedAt = step.status === 'completed' ? ts : undefined;
     step.outputSummary =
       step.status === 'review_required'
         ? `Herdr ${session.cliName} (${session.paneId}) finished but the worktree has no commit since ${session.baseCommitSha?.slice(0, 12)}: review before the step counts as done.`
-        : `Herdr ${session.cliName} (${session.paneId}) finished: ${evidence.summary}`;
+        : `Herdr ${session.cliName} (${session.paneId}) finished${committed ? ' with a commit in the worktree' : ''}: ${evidence.summary}`;
 
     if (step.status === 'completed') {
       const completedIds = new Set(plan.steps.filter((s) => s.status === 'completed').map((s) => s.id));

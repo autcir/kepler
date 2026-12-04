@@ -31,6 +31,10 @@ export function buildClaudeLaunchArgs(vertical: Pick<EngineeringVertical, 'id'> 
     selectClaudeModel(vertical?.id, requestedModel),
     '--permission-mode',
     'acceptEdits',
+    // The project MCP servers were written by Kepler from the agent's approved list; without this the
+    // pane waits on an approval dialog nobody sees and the start times out.
+    '--settings',
+    '{"enableAllProjectMcpServers":true}',
     '--allowedTools',
     'Bash(git status:*)',
     'Bash(git diff:*)',

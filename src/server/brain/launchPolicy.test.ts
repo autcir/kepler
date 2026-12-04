@@ -25,6 +25,7 @@ describe('buildClaudeLaunchArgs', () => {
   it('pins the model and pre-approves only file edits and plain git', () => {
     const args = buildClaudeLaunchArgs({ id: 'v02-backend' });
     expect(args.slice(0, 4)).toEqual(['--model', 'sonnet', '--permission-mode', 'acceptEdits']);
+    expect(args).toContain('--settings');
     expect(args.join(' ')).not.toMatch(/dangerously|\brm\b|sudo/);
   });
 });

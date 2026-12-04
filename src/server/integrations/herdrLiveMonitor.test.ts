@@ -102,6 +102,30 @@ describe('HerdrLiveMonitor step advance', () => {
     expect(spawnHerdrPane).not.toHaveBeenCalled();
   });
 
+  it('trusts the commit over error words in the terminal text', async () => {
+    spawnHerdrPane.mockClear();
+    const { repoDir, plan, session, advance } = setup('noisy');
+    writeFileSync(join(repoDir, 'c.txt'), 'c\n');
+    git(repoDir, 'add', 'c.txt');
+    git(repoDir, 'commit', '-q', '-m', 'work');
+    session.terminalBuffer = [{ timestamp: 't', stream: 'stdout', text: 'SessionStart:startup hook failed' }];
+
+    await advance(session, new Date().toISOString());
+
+    expect(plan.steps[0].status).toBe('completed');
+  });
+
+  it('marks the step failed when there is no commit and the terminal shows errors', async () => {
+    spawnHerdrPane.mockClear();
+    const { plan, session, advance } = setup('failing');
+    session.terminalBuffer = [{ timestamp: 't', stream: 'stderr', text: 'error: boom' }];
+
+    await advance(session, new Date().toISOString());
+
+    expect(plan.steps[0].status).toBe('failed');
+    expect(spawnHerdrPane).not.toHaveBeenCalled();
+  });
+
   it('completes the step after a real commit and starts the next step by itself', async () => {
     spawnHerdrPane.mockClear();
     const { repoDir, plan, session, advance } = setup('committed');
