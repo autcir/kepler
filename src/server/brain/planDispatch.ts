@@ -3,6 +3,7 @@ import type { AgentRun, HerdrSession, OrchestrationPlan, OrchestrationStep } fro
 import { buildHerdrPlanRouting, getHerdrCliDefinition, spawnHerdrPane } from '../integrations/herdr';
 import { buildApprovedMcpServers, materializeMissionContext } from '../integrations/missionContextMaterializer';
 import { type ProtectedMcpConfig, verifyProtectedMcpConfig, writeProtectedMcpConfig } from '../integrations/protectedMcpConfig';
+import { machineWaitReason, readMachine } from '../integrations/machineLoad';
 import { createMissionWorktree } from '../integrations/missionWorktree';
 import { dispatchOpenHandsRun } from '../integrations/openhands';
 import { emitOtelSpan } from '../integrations/telemetryAndAlerts';
@@ -86,6 +87,19 @@ export async function dispatchPlanSteps(
         rec?.recommendedCliId ||
         'claude-code';
       const profile = getHerdrCliDefinition(cliId);
+      // C-CARICO, C-DISCO, C-CODA-PESANTE: a heavy pane waits while the machine is busy; the monitor retries it.
+      if (profile?.binary === 'claude' && verticalNeedsRemoteProof(step.verticalId)) {
+        const heavyRunning = state.herdrSessions.filter((s) => s.remoteProofLabel && (s.state === 'running' || s.state === 'awaiting_input')).length;
+        const wait = machineWaitReason(readMachine(), heavyRunning);
+        if (wait) {
+          step.status = 'ready';
+          step.waitingForMachine = true;
+          step.outputSummary = `Waiting to start: ${wait}. Kepler retries by itself.`;
+          runtimeNotice = step.outputSummary;
+          continue;
+        }
+      }
+      step.waitingForMachine = undefined;
       const stepStarted = Date.now();
       const sessionId = `hsess-${randomUUID().slice(0, 8)}`;
 

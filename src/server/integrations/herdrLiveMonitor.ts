@@ -290,20 +290,32 @@ export class HerdrLiveMonitor {
     this.timer = null;
   }
 
+  /** Starts the steps that waited for a quieter machine; dispatch checks the machine again before each launch. */
+  private async retryWaitingSteps(): Promise<void> {
+    for (const plan of this.store.getState().orchestrationPlans) {
+      const waiting = plan.steps.filter((s) => s.waitingForMachine && s.status === 'ready');
+      if (waiting.length === 0) continue;
+      try {
+        await dispatchPlanSteps(this.store, plan, waiting, { email: 'herdr-monitor@kepler.local' });
+      } catch {
+        // Stays waiting; the next tick tries again.
+      }
+    }
+  }
+
   async tick(): Promise<void> {
     if (this.ticking) return;
-    const activeSessions = this.store
-      .getState()
-      .herdrSessions.filter(
-        (s) =>
-          s.executionMode !== 'herdr_not_installed' &&
-          HERDR_PANE_ID_REGEX.test(s.paneId) &&
-          (s.state === 'running' || s.state === 'awaiting_input' || s.state === 'idle'),
-      );
-    if (activeSessions.length === 0) return;
-
     this.ticking = true;
     try {
+      await this.retryWaitingSteps();
+      const activeSessions = this.store
+        .getState()
+        .herdrSessions.filter(
+          (s) =>
+            s.executionMode !== 'herdr_not_installed' &&
+            HERDR_PANE_ID_REGEX.test(s.paneId) &&
+            (s.state === 'running' || s.state === 'awaiting_input' || s.state === 'idle'),
+        );
       await Promise.all(activeSessions.slice(0, 8).map((session) => this.pollSession(session)));
     } finally {
       this.ticking = false;

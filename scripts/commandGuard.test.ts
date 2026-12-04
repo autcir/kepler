@@ -232,6 +232,61 @@ describe('proof commands for the Rust and Postgres verticals', () => {
     expect(verdict(`echo go; ${proof('cargo fmt --all -- --check')}`).block).toBeTruthy();
   });
 
+  it.each([
+    ['x;rm', 'a checkout with a semicolon'],
+    ['x;id;', 'a checkout that chains a command'],
+    ['$(id)', 'a command substitution'],
+    ['`id`', 'a backtick substitution'],
+    ['x&&id', 'an and-list'],
+    ['x||id', 'an or-list'],
+    ['x|id', 'a pipe'],
+    ['x>y', 'a redirect'],
+    ['x<y', 'an input redirect'],
+    ["'x'", 'single quotes'],
+    ['"x"', 'double quotes'],
+    ['x\\ y', 'a backslash'],
+    ['x*', 'a glob'],
+    ['x?', 'a glob character'],
+    ['x[a]', 'a bracket'],
+    ['x!', 'a history mark'],
+    ['x#', 'a comment mark'],
+    ['(x)', 'a subshell'],
+    ['{x}', 'a brace group'],
+    ['~;id', 'a tilde then a command'],
+    ['../x', 'a path outside the worktree'],
+  ])('refuses the checkout %s (%s)', (checkout) => {
+    const line = `${runner} ${checkout} HEAD kep-1 -- cargo fmt --all -- --check`;
+    expect(verdict(line).block).toBeTruthy();
+    expect(verdict(line).allow).toBeUndefined();
+  });
+
+  it.each([
+    [`${runner};id ${worktree} HEAD kep-1`, 'the runner path'],
+    [`${runner} ${worktree} HEAD;id kep-1`, 'the revision'],
+    [`${runner} ${worktree} HEAD kep-1$(id)`, 'the label'],
+    [`${runner} ${worktree} HEAD kep-1&id`, 'the label with an ampersand'],
+  ])('refuses a shell character in the prefix: %s (%s)', (prefix) => {
+    expect(verdict(`${prefix} -- cargo fmt --all -- --check`).block).toBeTruthy();
+  });
+
+  it('accepts one command, or the two of the fixed cd ui form, and nothing chained besides', () => {
+    expect(verdict(proof('cargo fmt --all -- --check'))).toEqual({ allow: expect.any(String) });
+    expect(verdict(proof('cd ui && bun test'))).toEqual({ allow: expect.any(String) });
+    expect(verdict(proof('cd ui && bun test; id')).block).toBeTruthy();
+    expect(verdict(proof('cd ui && bun test && id')).block).toBeTruthy();
+    expect(verdict(`${proof('cargo fmt --all -- --check')} && id`).block).toBeTruthy();
+    expect(verdict(`${proof('cd ui && bun test')} && id`).block).toBeTruthy();
+    expect(verdict(`${proof('cargo fmt --all -- --check')}\nid`).block).toBeTruthy();
+  });
+
+  it('still applies the normal checks to a proof line, and refuses the runner nested in another command', () => {
+    expect(verdict(`bash -c '${proof('cargo fmt --all -- --check')}'`).allow).toBeUndefined();
+    expect(verdict(`bash -c '${proof('cargo fmt --all -- --check')}'`).block).toMatch(/whole command line/);
+    expect(verdict(`ssh host ${proof('cargo fmt --all -- --check')}`).block).toBeTruthy();
+    expect(verdict(`echo $(${proof('cargo fmt --all -- --check')})`).block).toBeTruthy();
+    expect(verdict(`xargs ${proof('cargo fmt --all -- --check')}`).block).toBeTruthy();
+  });
+
   it('refuses a runner copied into the worktree, which the agent could have rewritten', () => {
     const copy = `${worktree}/scripts/prova-soliso.sh ${worktree} HEAD kep-1 -- cargo fmt --all -- --check`;
     expect(verdict(copy).block).toMatch(/only .*prova-soliso.sh runs proofs/);
@@ -248,7 +303,7 @@ describe('proof commands for the Rust and Postgres verticals', () => {
   it('refuses a malformed proof call', () => {
     expect(verdict(`${runner} ${worktree} HEAD kep-1`).block).toMatch(/alone on the line/);
     expect(verdict(`${runner} /home/other/wt HEAD kep-1 -- cargo fmt --all -- --check`).block).toMatch(/inside your own worktree/);
-    expect(verdict(`${runner} ${worktree} HEAD x;y -- cargo fmt --all -- --check`).block).toMatch(/label/);
+    expect(verdict(`${runner} ${worktree} HEAD x;y -- cargo fmt --all -- --check`).block).toMatch(/shell character/);
     expect(verdict(`${runner} ${worktree} main kep-1 -- cargo fmt --all -- --check`).block).toMatch(/revision/);
   });
 

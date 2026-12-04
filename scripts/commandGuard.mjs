@@ -305,6 +305,9 @@ const PROOF_COMMANDS = [
   /^cd ui && bun test(?: [A-Za-z0-9_][A-Za-z0-9_./-]*)?$/,
 ];
 const PROOF_RUNNER_LINE = /^(\S+) (\S+) (\S+) (\S+) -- (.+)$/;
+const PROOF_CHECKOUT = /^[A-Za-z0-9_./~-]+$/;
+// No shell metacharacter anywhere before ` -- `: runner, checkout, revision and label are plain words.
+const SHELL_META = /[;&|$`<>(){}\\'"*?[\]!#]/;
 const PROOF_ALLOWED_TEXT =
   'allowed on soliso: "cargo fmt --all -- --check", "cargo clippy --locked [-p <crate>] -- -D warnings", ' +
   '"scripts/test-db.sh [--locked] -p <crate> [--test <name>]", "cd ui && ./node_modules/.bin/tsc --noEmit", ' +
@@ -324,6 +327,10 @@ function judgeProofRunner(text, ctx) {
   const line = PROOF_RUNNER_LINE.exec(text.trim());
   if (!line) return { block: `prova-soliso.sh <worktree> HEAD <label> -- <command>, alone on the line, with no pipe, redirect or chained command. ${PROOF_ALLOWED_TEXT}` };
   const [, runner, checkout, revision, label, inner] = line;
+  if (SHELL_META.test(`${runner} ${checkout} ${revision} ${label}`)) {
+    return { block: 'prova-soliso.sh: no shell character (; & | $ ` < > ( ) { } \\ quotes * ? [ ] ! #) before the -- of the command.' };
+  }
+  if (!PROOF_CHECKOUT.test(checkout)) return { block: 'prova-soliso.sh checkout: only letters, digits and _ . / ~ - are allowed in the path.' };
   const wanted = join(ctx.home, '.cache', 'er0s-coda', 'prova-soliso.sh');
   if (expand(runner, ctx.cwd, ctx.home) !== wanted) return { block: `only ${wanted} runs proofs: a script inside the worktree can be rewritten by the agent.` };
   const path = expand(checkout, ctx.cwd, ctx.home);
@@ -333,6 +340,9 @@ function judgeProofRunner(text, ctx) {
   if (!PROOF_COMMANDS.some((pattern) => pattern.test(inner.trim()))) {
     return { block: `command not allowed on soliso: ${inner.trim().slice(0, 80)}. ${PROOF_ALLOWED_TEXT}` };
   }
+  // One command, or the two of the fixed `cd ui && <tool>` form; anything else chained on the line is refused.
+  const parts = splitCommands(text).length;
+  if (parts !== (inner.trim().startsWith('cd ui && ') ? 2 : 1)) return { block: 'prova-soliso.sh must be the only command on the line.' };
   return { allow: 'proof command on soliso within the fixed list' };
 }
 
@@ -379,7 +389,8 @@ function checkSimple(words, ctx, depth) {
   if (cmd === 'rm') return checkRm(args, ctx);
   if (cmd === 'find') return checkFind(args, ctx);
   if (cmd === 'git') return checkGit(args, ctx);
-  if (cmd === 'prova-soliso.sh') return judgeProofRunner(tokens.join(' '), ctx).block ?? null;
+  // At the top of the line the full judgement already ran; nested in bash -c, ssh, xargs, a substitution: refused.
+  if (cmd === 'prova-soliso.sh') return depth === 0 ? null : 'prova-soliso.sh runs only as the whole command line, not nested in another command.';
   if (cmd === 'pesante.sh' && ctx.remoteHeavy) {
     return 'pesante.sh runs a script of the worktree, which the agent can rewrite, and this vertical proves on soliso: use prova-soliso.sh.';
   }
@@ -422,35 +433,35 @@ function commitScriptPiped(text) {
  * @param {string} command
  * @param {{ cwd?: string, worktree?: string, review?: boolean, remoteHeavy?: boolean, mcpRoot?: string, home?: string, branch?: string }} options
  */
-export function judgeCommand(command, options = {}) {
-  const block = checkCommand(command, options);
-  if (block) return { block };
-  if (!namesProofRunner(command)) return {};
-  const ctx = contextFor(options);
-  return judgeProofRunner(command, ctx);
-}
-
 function contextFor(options) {
-  const home = options.home ?? homedir();
   return {
     cwd: options.cwd ?? options.worktree ?? process.cwd(),
     worktree: options.worktree ? realPath(options.worktree) : '',
     review: Boolean(options.review),
     remoteHeavy: Boolean(options.remoteHeavy),
     mcpRoot: options.mcpRoot ? realPath(options.mcpRoot) : '',
-    home,
+    home: options.home ?? homedir(),
     branch: options.branch,
   };
 }
 
+export function judgeCommand(command, options = {}) {
+  const ctx = contextFor(options);
+  const runner = namesProofRunner(command) ? judgeProofRunner(command, ctx) : undefined;
+  if (runner?.block) return { block: runner.block };
+  if (commitScriptPiped(command)) {
+    return { block: 'commit.sh in a pipe loses its exit code (28/11: four failed commits looked fine): run it alone and read the result.' };
+  }
+  // The normal checks run on every command, a proof line included: no early exit.
+  // The inner proof command already passed the fixed list, so the heavy-tool rule (cargo on the PC) does not apply to it.
+  const reason = checkText(command, runner ? { ...ctx, remoteHeavy: false } : ctx);
+  if (reason) return { block: reason };
+  return runner?.allow ? { allow: runner.allow } : {};
+}
+
 /** Reason to block one Bash command, or null when it may run (same options as judgeCommand). */
 export function checkCommand(command, options = {}) {
-  const ctx = contextFor(options);
-  if (namesProofRunner(command)) return judgeProofRunner(command, ctx).block ?? null;
-  if (commitScriptPiped(command)) {
-    return 'commit.sh in a pipe loses its exit code (28/11: four failed commits looked fine): run it alone and read the result.';
-  }
-  return checkText(command, ctx);
+  return judgeCommand(command, options).block ?? null;
 }
 
 function parseArgs(argv) {

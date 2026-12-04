@@ -706,6 +706,8 @@ export interface OrchestrationStep {
   retryCount?: number;
   maxRetries?: number;
   nextRetryAt?: string;
+  /** The machine was too busy to start this step (load, disk, swap or too many heavy panes): the monitor retries it. */
+  waitingForMachine?: boolean;
   contextPackage?: ContextPackage;
   evidence: EvidenceReference[];
   outputSummary?: string;
