@@ -57,6 +57,7 @@ import type {
   RepoStudyReportRecord,
 } from '../shared/storeCatalog';
 import { createDefaultVerticals } from './brain/verticals';
+import { createSpecialistSkills } from './brain/specialistSkills';
 import { DEFAULT_SCHEDULER_CONFIG } from './execution/scheduler';
 import { createDefaultModelRoleRoutes } from './governor/benchmarkHarness';
 import { createDefaultAgentSkills, createDefaultCapabilities } from './governor/skillsCatalog';
@@ -304,7 +305,7 @@ function createEmptyState(): PersistedState {
     reviewReports: [],
     schedulerConfig: { ...DEFAULT_SCHEDULER_CONFIG },
     governanceDecisions: [],
-    agentSkills: createDefaultAgentSkills(),
+    agentSkills: [...createDefaultAgentSkills(), ...createSpecialistSkills(ts)],
     capabilities: createDefaultCapabilities(),
     telemetrySpans: [],
     continuousReports: [],
@@ -505,7 +506,8 @@ export class CommandCenterStore {
           governanceDecisions: Array.isArray(parsed.governanceDecisions) ? parsed.governanceDecisions : [],
           agentSkills:
             Array.isArray(parsed.agentSkills) && parsed.agentSkills.length > 0
-              ? parsed.agentSkills
+              ? // An older saved state gets the specialist skills it lacks; a skill the owner already changed or quarantined stays as it is.
+                [...parsed.agentSkills, ...createSpecialistSkills().filter((sk) => !parsed.agentSkills!.some((have) => have.slug === sk.slug))]
               : base.agentSkills,
           capabilities:
             Array.isArray(parsed.capabilities) && parsed.capabilities.length > 0
