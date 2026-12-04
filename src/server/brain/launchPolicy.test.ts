@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest';
+import { buildClaudeLaunchArgs, selectClaudeModel } from './launchPolicy';
+
+describe('selectClaudeModel', () => {
+  it('uses Sonnet for code and Opus for review verticals', () => {
+    expect(selectClaudeModel('v02-backend')).toBe('sonnet');
+    expect(selectClaudeModel('v09-code-review')).toBe('opus');
+    expect(selectClaudeModel('v04-security')).toBe('opus');
+    expect(selectClaudeModel(undefined)).toBe('sonnet');
+  });
+
+  it('never accepts the forbidden family or an unsafe value', () => {
+    expect(selectClaudeModel('v02-backend', 'claude-fable-5')).toBe('sonnet');
+    expect(selectClaudeModel('v09-code-review', 'Fable')).toBe('opus');
+    expect(selectClaudeModel('v02-backend', 'sonnet; rm -rf ~')).toBe('sonnet');
+    expect(selectClaudeModel('v02-backend', 'configured')).toBe('sonnet');
+  });
+
+  it('accepts an explicit safe alias', () => {
+    expect(selectClaudeModel('v02-backend', 'opus')).toBe('opus');
+  });
+});
+
+describe('buildClaudeLaunchArgs', () => {
+  it('pins the model and pre-approves only file edits and plain git', () => {
+    const args = buildClaudeLaunchArgs({ id: 'v02-backend' });
+    expect(args.slice(0, 4)).toEqual(['--model', 'sonnet', '--permission-mode', 'acceptEdits']);
+    expect(args.join(' ')).not.toMatch(/dangerously|\brm\b|sudo/);
+  });
+});

@@ -480,6 +480,8 @@ export async function spawnHerdrPane(input: {
   mcp?: MissionMcp;
   multiCliMcp?: MultiCliMcpConfig;
   machineLabel?: string;
+  /** Extra CLI arguments for the agent itself (model, permission mode), appended after `--`. */
+  cliArgs?: string[];
 }): Promise<{
   ok: boolean;
   executionMode: 'live_herdr_cli' | 'herdr_not_installed';
@@ -562,6 +564,9 @@ export async function spawnHerdrPane(input: {
     }
   } else if (agentKind === 'claude' && input.multiCliMcp?.mcpConfigFilePath) {
     extraCliArgs.push('--mcp-config', input.multiCliMcp.mcpConfigFilePath);
+  }
+  for (const arg of input.cliArgs ?? []) {
+    if (typeof arg === 'string' && arg.length > 0 && arg.length <= 200 && !/[\0\r\n]/.test(arg)) extraCliArgs.push(arg);
   }
 
   if (extraCliArgs.length > 0) {

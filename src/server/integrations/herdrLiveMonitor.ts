@@ -3,7 +3,9 @@ import type {
   HerdrReconcileResult,
   HerdrSession,
   HerdrTerminalLine,
+  OrchestrationStep,
 } from '../../shared/commandCenter';
+import { dispatchPlanSteps } from '../brain/planDispatch';
 import { realtimeBus } from '../realtimeBus';
 import { redactSecrets } from '../security';
 import type { CommandCenterStore } from '../store';
@@ -18,6 +20,7 @@ import {
   parseHerdrOsc7501Events,
   stopHerdrPane,
 } from './herdr';
+import { hasCommitsSince } from './missionWorktree';
 import { dispatchOperationalAlert, emitOtelSpan } from './telemetryAndAlerts';
 
 function nowIso(): string {
@@ -436,7 +439,7 @@ export class HerdrLiveMonitor {
 
         // Auto-advance linked Brain DAG step & record auto-learned memory lesson
         if (session.state === 'completed') {
-          this.advanceLinkedPlanStepAndAutoLearn(session, ts);
+          await this.advanceLinkedPlanStepAndAutoLearn(session, ts);
         }
       }
     }
@@ -519,7 +522,7 @@ export class HerdrLiveMonitor {
     }
   }
 
-  private advanceLinkedPlanStepAndAutoLearn(session: HerdrSession, ts: string): void {
+  private async advanceLinkedPlanStepAndAutoLearn(session: HerdrSession, ts: string): Promise<void> {
     const state = this.store.getState();
     const evidence = extractStructuredEvidenceFromTerminal(session.terminalBuffer);
 
@@ -554,19 +557,46 @@ export class HerdrLiveMonitor {
     const step = plan.steps.find((s) => s.id === session.stepId);
     if (!step || step.status === 'completed') return;
 
-    step.status = evidence.errorsDetected.length > 0 ? 'failed' : 'completed';
-    step.completedAt = ts;
-    step.outputSummary = `Herdr ${session.cliName} (${session.paneId}) finished: ${evidence.summary}`;
+    // A pane that went quiet proves nothing: the step is done only when the worktree holds a real commit.
+    const needsCommit = Boolean(session.baseCommitSha && session.branchName);
+    const committed = !needsCommit || hasCommitsSince(session.workingDirectory, session.baseCommitSha ?? '');
+    if (evidence.errorsDetected.length > 0) {
+      step.status = 'failed';
+    } else if (!committed) {
+      step.status = 'review_required';
+    } else {
+      step.status = 'completed';
+    }
+    step.completedAt = step.status === 'completed' ? ts : undefined;
+    step.outputSummary =
+      step.status === 'review_required'
+        ? `Herdr ${session.cliName} (${session.paneId}) finished but the worktree has no commit since ${session.baseCommitSha?.slice(0, 12)}: review before the step counts as done.`
+        : `Herdr ${session.cliName} (${session.paneId}) finished: ${evidence.summary}`;
 
     if (step.status === 'completed') {
       const completedIds = new Set(plan.steps.filter((s) => s.status === 'completed').map((s) => s.id));
+      const nowReady: OrchestrationStep[] = [];
       for (const candidate of plan.steps) {
         if (candidate.status === 'pending' && candidate.dependsOnStepIds.every((depId) => completedIds.has(depId))) {
           candidate.status = 'ready';
+          nowReady.push(candidate);
         }
       }
       if (plan.steps.every((s) => s.status === 'completed')) {
         plan.stage = 'review';
+      }
+      if (nowReady.length > 0) {
+        try {
+          await dispatchPlanSteps(this.store, plan, nowReady, { email: 'herdr-monitor@kepler.local' }, session.machineLabel);
+        } catch (error) {
+          for (const candidate of nowReady) {
+            if (candidate.status === 'ready') {
+              candidate.outputSummary = redactSecrets(
+                `Ready, but the automatic start failed: ${error instanceof Error ? error.message : 'unknown error'}.`,
+              );
+            }
+          }
+        }
       }
     }
     plan.updatedAt = ts;
