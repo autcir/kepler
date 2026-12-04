@@ -10,7 +10,9 @@ import { realtimeBus } from '../realtimeBus';
 import { redactSecrets } from '../security';
 import type { CommandCenterStore } from '../store';
 import { retrieveScopedMemory, selectBestAgentForVertical } from './engine';
-import { buildClaudeLaunchArgs } from './launchPolicy';
+import { type ProtectedGuardConfig, verifyProtectedGuardConfig, writeProtectedGuardConfig } from '../integrations/protectedGuardConfig';
+import { proofLabelForSession, remoteProofInstructions } from '../integrations/remoteProof';
+import { buildClaudeLaunchArgs, verticalIsReview, verticalNeedsRemoteProof } from './launchPolicy';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -140,7 +142,12 @@ export async function dispatchPlanSteps(
         // Proceed with direct prompt if directory is read-only
       }
 
+      const needsRemoteProof = profile?.binary === 'claude' && verticalNeedsRemoteProof(step.verticalId);
+      const remoteProofLabel = needsRemoteProof ? proofLabelForSession(sessionId) : undefined;
+      if (remoteProofLabel) promptText += remoteProofInstructions(remoteProofLabel, workingDirectory);
+
       let protectedMcp: ProtectedMcpConfig | undefined;
+      let protectedGuard: ProtectedGuardConfig | undefined;
       let mcpConfigError: string | undefined;
       try {
         protectedMcp = writeProtectedMcpConfig(sessionId, buildApprovedMcpServers(enabledMcps));
@@ -149,6 +156,19 @@ export async function dispatchPlanSteps(
       }
       if (protectedMcp && !verifyProtectedMcpConfig(protectedMcp)) {
         mcpConfigError = 'The protected MCP config changed before launch; the pane was not started.';
+      }
+      // A Claude pane starts only with its command guard in place (C-KILL): no guard, no pane.
+      if (profile?.binary === 'claude' && !mcpConfigError) {
+        try {
+          protectedGuard = writeProtectedGuardConfig(sessionId, {
+            worktree: workingDirectory,
+            review: verticalIsReview(step.verticalId),
+            remoteHeavy: needsRemoteProof,
+          });
+          if (!verifyProtectedGuardConfig(protectedGuard)) mcpConfigError = 'The command guard changed before launch; the pane was not started.';
+        } catch (error) {
+          mcpConfigError = `Could not write the command guard: ${error instanceof Error ? error.message : 'unknown error'}`;
+        }
       }
 
       const requestedPaneId = `kepler-${sessionId.slice(-6)}`;
@@ -160,7 +180,7 @@ export async function dispatchPlanSteps(
         workingDirectory,
         initialPrompt: promptText,
         machineLabel,
-        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, agent?.model, protectedMcp?.path) : undefined,
+        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, agent?.model, protectedMcp?.path, protectedGuard?.settingsPath) : undefined,
       });
       const resolvedPaneId = launch.nativePaneId || requestedPaneId;
 
@@ -178,6 +198,7 @@ export async function dispatchPlanSteps(
         branchName,
         baseCommitSha,
         baseBranch,
+        remoteProofLabel,
         briefPath,
         planId: plan.id,
         stepId: step.id,

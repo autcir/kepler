@@ -1755,6 +1755,8 @@ export interface HerdrSession {
   branchName?: string;
   baseCommitSha?: string;
   baseBranch?: string;
+  /** Label of the proof on soliso this session must pass (green on its last commit) before its plan step is done. */
+  remoteProofLabel?: string;
   worktreeClosedAt?: string;
   briefPath?: string;
   verticalId?: string;

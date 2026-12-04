@@ -102,6 +102,16 @@ export function hasCommitsSince(workingDirectory: string, baseCommitSha: string)
   }
 }
 
+/** Full SHA of the commit the checkout is on, or undefined when it cannot be read. */
+export function headCommitSha(workingDirectory: string): string | undefined {
+  try {
+    const sha = git(workingDirectory, ['rev-parse', '--verify', 'HEAD^{commit}']);
+    return /^[0-9a-f]{40,64}$/i.test(sha) ? sha : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function removeCleanMissionWorktree(workingDirectory: string, baseCommitSha: string): void {
   const checkout = assertMissionWorktreeBoundary(workingDirectory);
   const status = inspectMissionDiff(checkout, baseCommitSha);

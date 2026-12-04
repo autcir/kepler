@@ -20,7 +20,8 @@ import {
   parseHerdrOsc7501Events,
   stopHerdrPane,
 } from './herdr';
-import { hasCommitsSince } from './missionWorktree';
+import { hasCommitsSince, headCommitSha } from './missionWorktree';
+import { resolveWorktreeStep } from './remoteProof';
 import { dispatchOperationalAlert, emitOtelSpan } from './telemetryAndAlerts';
 
 function nowIso(): string {
@@ -562,14 +563,21 @@ export class HerdrLiveMonitor {
     const hasWorktree = Boolean(session.baseCommitSha && session.branchName);
     const committed = hasWorktree && hasCommitsSince(session.workingDirectory, session.baseCommitSha ?? '');
     const errorsInText = evidence.errorsDetected.length;
+    // A vertical that proves on soliso closes only with a commit and a green proof on that exact commit.
+    const headSha = committed && session.remoteProofLabel ? headCommitSha(session.workingDirectory) : undefined;
+    const resolved = resolveWorktreeStep({ committed, errorsInText, proofLabel: session.remoteProofLabel, headSha });
+    const proof = resolved.proof;
     if (hasWorktree) {
-      step.status = committed ? 'completed' : errorsInText > 0 ? 'failed' : 'review_required';
+      step.status = resolved.status;
     } else {
       step.status = errorsInText > 0 ? 'failed' : 'completed';
     }
     step.completedAt = step.status === 'completed' ? ts : undefined;
-    step.outputSummary =
-      step.status === 'review_required'
+    step.outputSummary = proof && step.status !== 'completed'
+      ? `Herdr ${session.cliName} (${session.paneId}) committed, but the step is not done: ${proof.summary}`
+      : proof
+        ? `Herdr ${session.cliName} (${session.paneId}) finished with a commit and ${proof.summary}`
+        : step.status === 'review_required'
         ? `Herdr ${session.cliName} (${session.paneId}) finished but the worktree has no commit since ${session.baseCommitSha?.slice(0, 12)}: review before the step counts as done.`
         : `Herdr ${session.cliName} (${session.paneId}) finished${committed ? ' with a commit in the worktree' : ''}: ${evidence.summary}`;
 

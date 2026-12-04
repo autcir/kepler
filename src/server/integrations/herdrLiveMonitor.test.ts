@@ -142,4 +142,40 @@ describe('HerdrLiveMonitor step advance', () => {
     expect(launch.cliArgs?.join(' ')).not.toContain('enableAllProjectMcpServers');
     expect(launch.cliArgs).toContain('--strict-mcp-config');
   });
+
+  it('closes a proof step only after a green proof on the exact commit', async () => {
+    spawnHerdrPane.mockClear();
+    const { repoDir, plan, session, advance } = setup('proof');
+    writeFileSync(join(repoDir, 'd.txt'), 'd\n');
+    git(repoDir, 'add', 'd.txt');
+    git(repoDir, 'commit', '-q', '-m', 'work');
+    const head = git(repoDir, 'rev-parse', 'HEAD');
+    session.remoteProofLabel = 'kep-proof1';
+
+    await advance(session, new Date().toISOString());
+    expect(plan.steps[0].status).toBe('review_required');
+    expect(plan.steps[0].outputSummary).toContain('No proof on soliso');
+    expect(plan.steps[1].status).toBe('pending');
+    expect(spawnHerdrPane).not.toHaveBeenCalled();
+
+    const registry = join(process.env.HOME as string, '.cache', 'er0s-coda');
+    const logDir = join(process.env.HOME as string, '.cache', 'prova-soliso', `kep-proof1-${head.slice(0, 12)}`);
+    mkdirSync(registry, { recursive: true });
+    mkdirSync(logDir, { recursive: true });
+    writeFileSync(join(logDir, 'out.log'), `revision ${head}\n`);
+    writeFileSync(join(registry, 'turno-soliso.md'), `- 22:00 CET claude prova kep-proof1 fine ${head.slice(0, 8)}, uscita 1, log ${join(logDir, 'out.log')}\n`);
+    await advance(session, new Date().toISOString());
+    expect(plan.steps[0].status).toBe('failed');
+    expect(plan.steps[0].outputSummary).toContain('red');
+
+    writeFileSync(join(registry, 'turno-soliso.md'), `- 22:05 CET claude prova kep-proof1 fine ${head.slice(0, 8)}, uscita 0, log ${join(logDir, 'out.log')}\n`);
+    plan.steps[0].status = 'running';
+    await advance(session, new Date().toISOString());
+    expect(plan.steps[0].status).toBe('completed');
+    expect(plan.steps[0].outputSummary).toContain('green');
+    expect(plan.steps[1].status).toBe('running');
+    const launch = (spawnHerdrPane.mock.calls[0] as unknown as [{ cliArgs?: string[]; initialPrompt?: string }])[0];
+    expect(launch.cliArgs).toContain('--settings');
+    expect(launch.initialPrompt).toContain('prova-soliso.sh');
+  });
 });

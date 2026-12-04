@@ -1,0 +1,455 @@
+#!/usr/bin/env node
+// C-KILL: PreToolUse(Bash) filter for the Claude panes Kepler launches.
+// Kepler copies this file next to the pane's protected settings (outside the worktree) and registers it as a hook.
+// It guards against the mistakes agents made (killing processes by name, deleting outside the worktree, switching
+// branches in a review pane), not against someone trying to bypass it.
+// Usage as a hook: node commandGuard.mjs --worktree <dir> [--review] [--remote-heavy] [--mcp-root <dir>]
+// Reads the hook JSON on stdin; exit 2 plus a reason on stderr blocks the command.
+import { execFileSync } from 'node:child_process';
+import { existsSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const OPERATORS = new Set([';', '&&', '||', '|', '&', '(', ')', '{', '}', '\n']);
+const WRAPPERS = new Set(['nice', 'ionice', 'nohup', 'time', 'env', 'command', 'exec', 'timeout', 'stdbuf', 'setsid']);
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash']);
+const ROOT_TOOLS = new Set(['sudo', 'doas', 'su', 'pkexec', 'ufw', 'iptables', 'ip6tables', 'nft', 'nftables']);
+const KILL_BY_NAME = new Set(['pkill', 'killall', 'killall5']);
+const HEAVY_TOOLS = new Set(['cargo', 'rustc', 'rustfmt', 'clippy-driver', 'tsc', 'vitest', 'eslint', 'next']);
+const HEAVY_SCRIPTS = new Set(['gate.sh', 'test-db.sh', 'prova-mirata.sh']);
+const REVIEW_BLOCKED_GIT = new Set(['checkout', 'switch', 'reset', 'restore', 'stash', 'clean', 'rebase', 'merge', 'pull', 'cherry-pick', 'revert']);
+const GIT_VALUE_OPTS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path']);
+const PUSH_VALUE_OPTS = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec']);
+const READ_TOOLS = new Set(['ls', 'cat', 'head']);
+const PROOF_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/;
+const MAX_DEPTH = 6;
+
+/** Splits a command line into simple commands (arrays of words), honoring quotes and shell operators. */
+export function splitCommands(text) {
+  const commands = [];
+  let words = [];
+  let word = '';
+  let started = false;
+  let quote = '';
+  const endWord = () => {
+    if (started) words.push(word);
+    word = '';
+    started = false;
+  };
+  const endCommand = () => {
+    endWord();
+    if (words.length) commands.push(words);
+    words = [];
+  };
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote === "'") {
+      if (ch === "'") quote = '';
+      else word += ch;
+    } else if (quote === '"') {
+      if (ch === '"') quote = '';
+      else if (ch === '\\' && i + 1 < text.length) word += text[++i];
+      else word += ch;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      started = true;
+    } else if (ch === '\\' && i + 1 < text.length) {
+      word += text[++i];
+      started = true;
+    } else if (ch === '$' && text[i + 1] === '(') {
+      // Keep a command substitution inside its word; its content is checked separately.
+      let depth = 0;
+      let j = i;
+      for (; j < text.length; j += 1) {
+        if (text[j] === '(') depth += 1;
+        if (text[j] === ')') {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+      }
+      word += text.slice(i, j + 1);
+      started = true;
+      i = j;
+    } else if (/\s/.test(ch) && ch !== '\n') {
+      endWord();
+    } else if (ch === '\n' || ch === ';' || ch === '&' || ch === '|' || ch === '(' || ch === ')' || ch === '{' || ch === '}') {
+      if ((ch === '{' || ch === '}') && (started || word)) {
+        word += ch;
+        continue;
+      }
+      endCommand();
+    } else {
+      word += ch;
+      started = true;
+    }
+  }
+  endCommand();
+  return commands;
+}
+
+/** Contents of every `$(...)` and backtick substitution in the text, so they are judged as commands too. */
+export function substitutions(text) {
+  const found = [];
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '$' && text[i + 1] === '(') {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < text.length; j += 1) {
+        if (text[j] === '(') depth += 1;
+        if (text[j] === ')') {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+      }
+      found.push(text.slice(i + 2, j));
+    } else if (text[i] === '`') {
+      const end = text.indexOf('`', i + 1);
+      if (end > i) {
+        found.push(text.slice(i + 1, end));
+        i = end;
+      }
+    }
+  }
+  return found;
+}
+
+function stripPrefix(words) {
+  let rest = words;
+  while (rest.length) {
+    const head = rest[0];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(head)) {
+      rest = rest.slice(1);
+    } else if (WRAPPERS.has(basename(head))) {
+      const wrapper = basename(head);
+      rest = rest.slice(1);
+      while (rest.length && (rest[0].startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(rest[0]))) {
+        const flag = rest[0];
+        const takesValue = ['-n', '-c', '-s', '-k', '-u'].includes(flag) && rest.length > 1;
+        rest = rest.slice(takesValue ? 2 : 1);
+      }
+      if (wrapper === 'timeout' && rest.length && /^\d+[smhd]?$/.test(rest[0])) rest = rest.slice(1);
+    } else {
+      break;
+    }
+  }
+  return rest;
+}
+
+function realPath(path) {
+  let current = resolve(path);
+  const tail = [];
+  while (!existsSync(current) && dirname(current) !== current) {
+    tail.unshift(basename(current));
+    current = dirname(current);
+  }
+  try {
+    return join(realpathSync(current), ...tail);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function expand(arg, cwd, home) {
+  let value = arg;
+  if (value === '~' || value.startsWith('~/')) value = home + value.slice(1);
+  value = value.replace(/^\$\{?HOME\}?(?=\/|$)/, home);
+  if (/[$`]/.test(value)) return null;
+  return realPath(resolve(cwd, value));
+}
+
+function inside(path, root) {
+  return Boolean(root) && (path === root || path.startsWith(root + sep));
+}
+
+function hasGlob(value) {
+  return /[*?[]/.test(value);
+}
+
+/** Directory a glob target lists: the longest prefix before the first glob character. */
+function globBase(value) {
+  const cut = value.search(/[*?[]/);
+  const prefix = value.slice(0, cut);
+  return prefix.endsWith('/') ? prefix : dirname(prefix) || '.';
+}
+
+/** Current branch of the checkout at `cwd`, or '' when it cannot be read (then a bare push is refused). */
+function currentBranch(cwd) {
+  try {
+    return execFileSync('git', ['-C', cwd, 'symbolic-ref', '--short', '-q', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000,
+    }).trim();
+  } catch {
+    return '';
+  }
+}
+
+function pushToMain(args, branch) {
+  if (args.some((a) => a === '--all' || a === '--mirror' || a === '--branches')) return true;
+  const positional = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (PUSH_VALUE_OPTS.has(args[i])) i += 1;
+    else if (!args[i].startsWith('-')) positional.push(args[i]);
+  }
+  const refspecs = positional.slice(1);
+  if (!refspecs.length) return branch === 'main' || branch === '';
+  for (const raw of refspecs) {
+    const spec = raw.replace(/^\+/, '');
+    if (/[*?[$`]/.test(spec)) return true;
+    let dst = spec.includes(':') ? spec.split(':', 2)[1] : spec;
+    if (dst === 'HEAD' || dst === '@') dst = branch;
+    if (dst.replace(/^refs\//, '').replace(/^heads\//, '') === 'main') return true;
+    if (dst === '' && branch === 'main') return true;
+  }
+  return false;
+}
+
+function splitGit(args) {
+  let rest = [...args];
+  let dir = '';
+  while (rest.length && rest[0].startsWith('-')) {
+    if (GIT_VALUE_OPTS.has(rest[0]) && rest.length > 1) {
+      if (rest[0] === '-C') dir = rest[1];
+      rest = rest.slice(2);
+    } else {
+      rest = rest.slice(1);
+    }
+  }
+  return { sub: rest[0] ?? '', opts: rest.slice(1), dir };
+}
+
+function checkGit(args, ctx) {
+  const { sub, opts } = splitGit(args);
+  if (ctx.review && REVIEW_BLOCKED_GIT.has(sub)) {
+    return `git ${sub} in a review pane: a reviewer reads with "git show <rev>:<file>" and never moves the branch (lesson 1/12).`;
+  }
+  if (sub === 'pull' && opts.some((o) => o === '--rebase' || o === '-r' || o.startsWith('--rebase='))) {
+    return 'git pull --rebase rewrites the local branch; fetch and merge fast-forward only (lesson 30/11).';
+  }
+  if (sub === 'add' && opts.some((o) => ['-A', '--all', '.', ':/', '*'].includes(o))) {
+    return 'git add -A / . commits files of other agents; add each file by name (git add <file>).';
+  }
+  if (sub === 'push' && pushToMain(opts, ctx.branch ?? currentBranch(ctx.cwd))) {
+    return 'git push towards main: only the integration queue moves main; push your own work branch and open a pull request.';
+  }
+  return null;
+}
+
+function checkRm(args, ctx) {
+  const flags = args.filter((a) => a.startsWith('-') && !a.startsWith('--')).join('');
+  const recursive = /[rR]/.test(flags) || args.includes('--recursive');
+  const targets = args.filter((a) => !a.startsWith('-'));
+  if (ctx.remote && recursive) return 'rm -r is not allowed in a command that runs on the proof host.';
+  for (const target of targets) {
+    if (hasGlob(target) && !recursive) {
+      const base = expand(globBase(target), ctx.cwd, ctx.home);
+      if (base === null || !inside(base, ctx.worktree)) return `rm with a glob outside the worktree (${target}): delete only a file you named.`;
+    }
+    if (!recursive) continue;
+    const path = expand(hasGlob(target) ? globBase(target) : target, ctx.cwd, ctx.home);
+    if (path === null) return `rm -r on a path with a variable or substitution (${target}) cannot be checked: write the path.`;
+    if (!inside(path, ctx.worktree) || (path === ctx.worktree && !hasGlob(target))) {
+      return `rm -r outside the worktree (${target}): it deleted the whole home on 30/11.`;
+    }
+  }
+  return null;
+}
+
+function checkFind(args, ctx) {
+  if (!args.includes('-delete') && !(args.includes('-exec') && args.some((a) => ['rm', '/usr/bin/rm'].includes(a)))) return null;
+  const roots = [];
+  for (const arg of args) {
+    if (arg.startsWith('-') || arg === '!' || arg === '(') break;
+    roots.push(arg);
+  }
+  for (const root of roots.length ? roots : ['.']) {
+    const path = expand(root, ctx.cwd, ctx.home);
+    if (path === null || !inside(path, ctx.worktree)) return `find that deletes outside the worktree (${root}).`;
+  }
+  return null;
+}
+
+function checkReadTool(cmd, args, ctx) {
+  // `head -n 5 file`: the number after -n or -c is an option value, not a path.
+  const targets = args.filter((a, i) => !a.startsWith('-') && !(i > 0 && ['-n', '-c'].includes(args[i - 1])));
+  if (!ctx.mcpRoot || !targets.length) return null;
+  const resolved = targets.map((t) => expand(hasGlob(t) ? globBase(t) : t, ctx.cwd, ctx.home));
+  const touches = (arg) => /(^|\/)mcp(\/|$)/.test(arg);
+  if (!targets.some(touches)) return null;
+  if (resolved.some((p) => p === null || !inside(p, ctx.mcpRoot))) {
+    return `${cmd} on the mcp mount must list only paths inside ${ctx.mcpRoot}.`;
+  }
+  return null;
+}
+
+function checkKill(args) {
+  const hint = 'kill only with a PID read from ps or from the PID file of your own start: kill <pid> or kill $(cat file.pid).';
+  let rest = [...args];
+  if (rest[0] === '-s' && rest.length > 1) rest = rest.slice(2);
+  else if (/^-(\d+|[A-Za-z]+)$/.test(rest[0] ?? '')) rest = rest.slice(1);
+  if (!rest.length) return hint;
+  const pidOk = (a) => (/^\d+$/.test(a) && Number(a) > 1) || /^\$\(cat\s+[^)|;&\s]+\)$/.test(a);
+  return rest.every(pidOk) ? null : hint;
+}
+
+function checkProofRunner(args, ctx, depth) {
+  const [checkout, revision, label, ...tail] = args;
+  if (!checkout || !revision || !label || tail[0] !== '--' || tail.length < 2) {
+    return 'prova-soliso.sh <worktree> <rev> <label> -- <command>: all five parts are required.';
+  }
+  const path = expand(checkout, ctx.cwd, ctx.home);
+  if (path === null || !inside(path, ctx.worktree)) return 'prova-soliso.sh runs only a checkout inside your own worktree.';
+  if (!PROOF_LABEL.test(label)) return 'prova-soliso.sh label: letters, digits, dot, dash; at most 48 characters.';
+  return checkText(tail.slice(1).join(' '), { ...ctx, remote: true, remoteHeavy: false }, depth + 1);
+}
+
+function checkHeavy(cmd, args, ctx) {
+  if (!ctx.remoteHeavy) return null;
+  const script = basename(cmd);
+  const bun = script === 'bun' && ['test', 'build'].includes(args[0]);
+  const npx = ['npx', 'pnpm', 'npm'].includes(script) && args.some((a) => HEAVY_TOOLS.has(a) || a === 'test');
+  if (HEAVY_TOOLS.has(script) || HEAVY_SCRIPTS.has(script) || bun || npx) {
+    return `${script} does not compile on the PC for this vertical: run it on soliso with ~/.cache/er0s-coda/prova-soliso.sh <worktree> HEAD <label> -- <command>.`;
+  }
+  return null;
+}
+
+function checkSimple(words, ctx, depth) {
+  const tokens = stripPrefix(words);
+  if (!tokens.length) return null;
+  const cmd = basename(tokens[0]);
+  const args = tokens.slice(1);
+  if (ROOT_TOOLS.has(cmd)) return `${cmd} is not for agents: root, firewall and kernel changes belong to the owner (lessons 30/11, 29/11).`;
+  if (KILL_BY_NAME.has(cmd)) return `${cmd} kills by name and takes other agents' processes (lessons 21/11, 4/12): read the PID from ps or the PID file and run kill <pid>.`;
+  if (cmd === 'pgrep' && args.some((a) => a === '-f' || (/^-[a-zA-Z]+$/.test(a) && a.includes('f')) || a === '--full')) {
+    return 'pgrep -f matches its own shell (lessons 22/11): use pgrep -x <name> or the PID file.';
+  }
+  if (cmd === 'kill') return checkKill(args);
+  if (SHELLS.has(cmd)) {
+    const flag = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
+    if (flag >= 0) return checkText(args[flag + 1] ?? '', ctx, depth + 1);
+    return null;
+  }
+  if (cmd === 'eval') return checkText(args.join(' '), ctx, depth + 1);
+  if (cmd === 'ssh') {
+    const words = args.filter((a) => !a.startsWith('-'));
+    for (let i = 0; i < words.length; i += 1) {
+      const reason = checkText(words[i], ctx, depth + 1) ?? checkText(words.slice(i).join(' '), ctx, depth + 1);
+      if (reason) return reason;
+    }
+    return null;
+  }
+  if (cmd === 'xargs') {
+    const rest = args.filter((a) => !a.startsWith('-'));
+    return rest.length ? checkSimple(rest, ctx, depth + 1) : null;
+  }
+  if (cmd === 'rm') return checkRm(args, ctx);
+  if (cmd === 'find') return checkFind(args, ctx);
+  if (cmd === 'git') return checkGit(args, ctx);
+  if (cmd === 'prova-soliso.sh') return checkProofRunner(args, ctx, depth);
+  if (cmd === 'pesante.sh') {
+    return checkSimple(args, ctx, depth + 1);
+  }
+  if (READ_TOOLS.has(cmd)) return checkReadTool(cmd, args, ctx);
+  return checkHeavy(cmd, args, ctx);
+}
+
+function checkText(text, ctx, depth = 0) {
+  if (depth > MAX_DEPTH) return 'command nested too deeply to be checked.';
+  for (const inner of substitutions(text)) {
+    const reason = checkText(inner, ctx, depth + 1);
+    if (reason) return reason;
+  }
+  let cwd = ctx.cwd;
+  for (const words of splitCommands(text)) {
+    if (words[0] === 'cd' && words.length > 1) {
+      const next = expand(words[1], cwd, ctx.home);
+      cwd = next ?? '/nonexistent-unresolved';
+      continue;
+    }
+    const reason = checkSimple(words, { ...ctx, cwd }, depth);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+/** True when commit.sh / commit-from-copy.sh is the command whose output goes into a pipe. */
+function commitScriptPiped(text) {
+  for (const piece of text.split(/&&|\|\||;|\n/)) {
+    if (!piece.includes('|')) continue;
+    const head = stripPrefix(piece.split('|')[0].trim().split(/\s+/).filter(Boolean));
+    if (head.length && /(^|\/)commit(-from-copy)?\.sh$/.test(head[0])) return true;
+  }
+  return false;
+}
+
+/**
+ * Judges one Bash command. Returns the reason to block it, or null when it may run.
+ * @param {string} command
+ * @param {{ cwd?: string, worktree?: string, review?: boolean, remoteHeavy?: boolean, mcpRoot?: string, home?: string, branch?: string }} options
+ */
+export function checkCommand(command, options = {}) {
+  const home = options.home ?? homedir();
+  const ctx = {
+    cwd: options.cwd ?? options.worktree ?? process.cwd(),
+    worktree: options.worktree ? realPath(options.worktree) : '',
+    review: Boolean(options.review),
+    remoteHeavy: Boolean(options.remoteHeavy),
+    remote: false,
+    mcpRoot: options.mcpRoot ? realPath(options.mcpRoot) : '',
+    home,
+    branch: options.branch,
+  };
+  if (commitScriptPiped(command)) {
+    return 'commit.sh in a pipe loses its exit code (28/11: four failed commits looked fine): run it alone and read the result.';
+  }
+  return checkText(command, ctx);
+}
+
+function parseArgs(argv) {
+  const out = { review: false, remoteHeavy: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--worktree') out.worktree = argv[++i];
+    else if (argv[i] === '--mcp-root') out.mcpRoot = argv[++i];
+    else if (argv[i] === '--review') out.review = true;
+    else if (argv[i] === '--remote-heavy') out.remoteHeavy = true;
+  }
+  return out;
+}
+
+async function readStdin() {
+  let text = '';
+  for await (const chunk of process.stdin) text += chunk;
+  return text;
+}
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2));
+  let input;
+  try {
+    input = JSON.parse(await readStdin());
+  } catch {
+    process.stderr.write('Blocked by Kepler command guard: the hook input is not readable.\n');
+    return 2;
+  }
+  const command = input?.tool_input?.command;
+  if (typeof command !== 'string') return 0;
+  const reason = checkCommand(command, { ...options, cwd: input.cwd });
+  if (reason) {
+    process.stderr.write(`Blocked by Kepler command guard: ${reason}\n`);
+    return 2;
+  }
+  return 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().then(
+    (code) => process.exit(code),
+    () => {
+      process.stderr.write('Blocked by Kepler command guard: internal error (fail closed).\n');
+      process.exit(2);
+    },
+  );
+}
