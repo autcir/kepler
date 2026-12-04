@@ -30,8 +30,8 @@ export function remoteProofInstructions(label: string, worktree: string): string
     '',
     'Remote proof (Kepler checks it before the step counts as done):',
     '- This vertical does not compile on the PC. Never run cargo, rustc or the gate here.',
-    `- Commit first, then run: ${runner} ${worktree} HEAD ${label} -- ${DEFAULT_PROOF_COMMAND}`,
-    '- Run more checks the same way when the task needs them (same label, same command form).',
+    `- Commit first, then run, alone on the line (no pipe, no redirect, no && or ;): ${runner} ${worktree} HEAD ${label} -- ${DEFAULT_PROOF_COMMAND}`,
+    '- Only these commands run on soliso: "cargo fmt --all -- --check", "cargo clippy --locked [-p <crate>] -- -D warnings", "scripts/test-db.sh [--locked] -p <crate> [--test <name>]", "cd ui && ./node_modules/.bin/tsc --noEmit", "cd ui && ./node_modules/.bin/eslint src/", "cd ui && bun test [path]". Anything else is refused.',
     '- If the proof is red, fix it, commit again and run it again on the new HEAD. The step is done only with a commit and a green proof on that exact commit.',
   ].join('\n');
 }

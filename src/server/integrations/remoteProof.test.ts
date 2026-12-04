@@ -68,6 +68,7 @@ describe('remote proof outcome', () => {
   it('tells the pane the exact runner command', () => {
     const text = remoteProofInstructions('kep-5', '/w/repo');
     expect(text).toContain('prova-soliso.sh /w/repo HEAD kep-5 -- cargo fmt --all -- --check');
+    expect(text).toContain('alone on the line');
   });
 });
 

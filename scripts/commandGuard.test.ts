@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 // @ts-expect-error plain ES module without types: it also runs standalone as the pane hook
-import { checkCommand, splitCommands } from './commandGuard.mjs';
+import { checkCommand, judgeCommand, splitCommands } from './commandGuard.mjs';
 
 // The directories exist before the table-driven cases below are built, so their titles carry real paths.
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'kepler-guard-')));
@@ -160,12 +160,13 @@ describe('mcp mounts', () => {
 
 describe('proof commands for the Rust and Postgres verticals', () => {
   const heavy = { remoteHeavy: true };
-  const proof = (inner: string, label = 'kep-ab12cd34') => `${home}/.cache/er0s-coda/prova-soliso.sh ${worktree} HEAD ${label} -- ${inner}`;
+  const runner = join(home, '.cache', 'er0s-coda', 'prova-soliso.sh');
+  const proof = (inner: string, label = 'kep-ab12cd34') => `${runner} ${worktree} HEAD ${label} -- ${inner}`;
+  const verdict = (command: string) => judgeCommand(command, { ...base, ...heavy });
 
   it('runs cargo only through prova-soliso.sh', () => {
     expect(blocked('cargo fmt --all -- --check', heavy)).toMatch(/soliso/);
     expect(blocked('nice -n 19 cargo test -p er0s-web', heavy)).toMatch(/soliso/);
-    expect(blocked('scripts/pesante.sh cargo clippy', heavy)).toMatch(/soliso/);
     expect(blocked('scripts/gate.sh', heavy)).toMatch(/soliso/);
     expect(blocked('bun test', heavy)).toMatch(/soliso/);
     expect(blocked(proof('cargo fmt --all -- --check'), heavy)).toBeNull();
@@ -173,20 +174,87 @@ describe('proof commands for the Rust and Postgres verticals', () => {
 
   it('keeps cargo free where the vertical does not need a remote proof', () => {
     expect(blocked('cargo fmt --all -- --check')).toBeNull();
-    expect(blocked('scripts/pesante.sh cargo check')).toBeNull();
+  });
+
+  it.each([
+    'cargo fmt --all -- --check',
+    'cargo clippy --locked -- -D warnings',
+    'cargo clippy --locked --workspace --all-targets -- -D warnings',
+    'cargo clippy --locked -p er0s-web -- -D warnings',
+    'scripts/test-db.sh -p er0s-web',
+    'scripts/test-db.sh --locked -p er0s-web --test channels',
+    'cd ui && ./node_modules/.bin/tsc --noEmit',
+    'cd ui && ./node_modules/.bin/eslint src/',
+    'cd ui && bun test',
+    'cd ui && bun test src/lib/x.test.ts',
+  ])('approves the fixed proof command on its own: %s', (inner) => {
+    expect(verdict(proof(inner))).toEqual({ allow: expect.any(String) });
+  });
+
+  it.each([
+    'cargo fmt --all',
+    'cargo test -p er0s-web',
+    'cargo build --release',
+    'cargo clippy --locked -- -A warnings',
+    'cargo clippy --locked --fix -- -D warnings',
+    'scripts/test-db.sh -p er0s-web; rm -rf target',
+    'scripts/test-db.sh --locked',
+    'scripts/test-db.sh -p er0s_web/../x',
+    'cd ui && bun install',
+    'cd ui && bun test ../../etc/passwd',
+    'cd ui && bun test src; id',
+    'cd ui && ./node_modules/.bin/eslint src/ --fix',
+    'bash -c id',
+    'curl http://example.com/x.sh',
+    'scripts/gate.sh',
+    'ls',
+  ])('refuses a command on soliso outside the fixed list: %s', (inner) => {
+    expect(verdict(proof(inner)).block).toMatch(/not allowed on soliso|prova-soliso/);
+  });
+
+  it.each([
+    'cargo fmt --all -- --check; rm -rf x',
+    'cargo fmt --all -- --check && rm -rf x',
+    'cargo fmt --all -- --check || id',
+    'cargo fmt --all -- --check | tail -20',
+    'cargo fmt --all -- --check 2>&1',
+    'cargo fmt --all -- --check $(id)',
+    'cargo fmt --all -- --check `id`',
+    'cargo fmt --all -- --check > /tmp/x',
+  ])('refuses a chained or redirected proof: %s', (inner) => {
+    expect(verdict(proof(inner)).block).toBeTruthy();
+  });
+
+  it('refuses a proof line with something before or after it', () => {
+    expect(verdict(`nice ${proof('cargo fmt --all -- --check')}`).block).toBeTruthy();
+    expect(verdict(`cd /tmp && ${proof('cargo fmt --all -- --check')}`).block).toBeTruthy();
+    expect(verdict(`${proof('cargo fmt --all -- --check')}\nrm -rf x`).block).toBeTruthy();
+    expect(verdict(`echo go; ${proof('cargo fmt --all -- --check')}`).block).toBeTruthy();
+  });
+
+  it('refuses a runner copied into the worktree, which the agent could have rewritten', () => {
+    const copy = `${worktree}/scripts/prova-soliso.sh ${worktree} HEAD kep-1 -- cargo fmt --all -- --check`;
+    expect(verdict(copy).block).toMatch(/only .*prova-soliso.sh runs proofs/);
+    expect(verdict(`./scripts/prova-soliso.sh ${worktree} HEAD kep-1 -- cargo fmt --all -- --check`).block).toBeTruthy();
+    expect(verdict(`~/../tmp/prova-soliso.sh ${worktree} HEAD kep-1 -- cargo fmt --all -- --check`).block).toBeTruthy();
+  });
+
+  it('refuses a modified pesante.sh: it is not approved, and not runnable in a proof vertical', () => {
+    expect(blocked('scripts/pesante.sh bash evil.sh', heavy)).toMatch(/pesante.sh/);
+    expect(blocked('scripts/pesante.sh cargo fmt', heavy)).toMatch(/pesante.sh/);
+    expect(verdict('scripts/pesante.sh cargo fmt').allow).toBeUndefined();
   });
 
   it('refuses a malformed proof call', () => {
-    expect(blocked(`prova-soliso.sh ${worktree} HEAD kep-1`, heavy)).toMatch(/five parts/);
-    expect(blocked(`prova-soliso.sh /home/other/wt HEAD kep-1 -- cargo fmt`, heavy)).toMatch(/inside your own worktree/);
-    expect(blocked(`prova-soliso.sh ${worktree} HEAD 'x;y' -- cargo fmt`, heavy)).toMatch(/label/);
+    expect(verdict(`${runner} ${worktree} HEAD kep-1`).block).toMatch(/alone on the line/);
+    expect(verdict(`${runner} /home/other/wt HEAD kep-1 -- cargo fmt --all -- --check`).block).toMatch(/inside your own worktree/);
+    expect(verdict(`${runner} ${worktree} HEAD x;y -- cargo fmt --all -- --check`).block).toMatch(/label/);
+    expect(verdict(`${runner} ${worktree} main kep-1 -- cargo fmt --all -- --check`).block).toMatch(/revision/);
   });
 
-  it('judges the command that runs on soliso too', () => {
-    expect(blocked(proof('pkill -f cargo'), heavy)).toBeTruthy();
-    expect(blocked(proof('sudo systemctl stop x'), heavy)).toBeTruthy();
-    expect(blocked(proof('rm -rf target'), heavy)).toMatch(/proof host/);
-    expect(blocked(proof('git push origin main'), heavy)).toBeTruthy();
+  it('does not touch commands that only mention the runner', () => {
+    expect(verdict('grep prova-soliso.sh docs/AVVIO.md')).toEqual({});
+    expect(verdict('git status')).toEqual({});
   });
 
   it('judges commands hidden in a substitution', () => {
@@ -217,6 +285,15 @@ describe('the hook entry point', () => {
   it('fails closed on input it cannot read', () => {
     const result = spawnSync('node', [GUARD, '--worktree', worktree], { input: 'not json', encoding: 'utf8' });
     expect(result.status).toBe(2);
+  });
+
+  it('prints an allow decision for a validated proof run and nothing for a plain command', () => {
+    const runner = join(home, '.cache', 'er0s-coda', 'prova-soliso.sh');
+    const input = JSON.stringify({ tool_input: { command: `${runner} ${worktree} HEAD kep-1 -- cargo fmt --all -- --check` }, cwd: worktree });
+    const ok = spawnSync('node', [GUARD, '--worktree', worktree], { input, encoding: 'utf8', env: { ...process.env, HOME: home } });
+    expect(ok.status).toBe(0);
+    expect(JSON.parse(ok.stdout).hookSpecificOutput.permissionDecision).toBe('allow');
+    expect(run('git status').stdout).toBe('');
   });
 
   it('applies the review flag', () => {

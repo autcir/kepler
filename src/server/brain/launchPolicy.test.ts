@@ -53,22 +53,20 @@ describe('command guard and approved commands', () => {
   });
 
   it('lets every vertical read the mcpfs mounts with ls, cat and head', () => {
-    const rules = approvedCommandRules('v11-documentation', '/home/u');
+    const rules = approvedCommandRules('/home/u');
     for (const tool of ['ls', 'cat', 'head']) {
       expect(rules).toContain(`Bash(${tool} ~/mcp:*)`);
       expect(rules).toContain(`Bash(${tool} /home/u/mcp:*)`);
     }
-    expect(rules.join(' ')).not.toContain('prova-soliso');
-    expect(rules.join(' ')).not.toContain('pesante');
   });
 
-  it('adds the er0s proof commands only to the Rust and Postgres verticals', () => {
+  it('pre-approves no script: the worktree script is rewritable and the proof runner is approved only by the guard', () => {
+    for (const id of ['v02-backend', 'v06-database', 'v07-qa', 'v03-frontend']) {
+      const joined = buildClaudeLaunchArgs({ id }).join(' ');
+      expect(joined).not.toMatch(/pesante|prova-soliso|\.sh/);
+    }
     expect(verticalNeedsRemoteProof('v02-backend')).toBe(true);
     expect(verticalNeedsRemoteProof('v06-database')).toBe(true);
     expect(verticalNeedsRemoteProof('v03-frontend')).toBe(false);
-    const rules = approvedCommandRules('v02-backend', '/home/u');
-    expect(rules).toContain('Bash(scripts/pesante.sh:*)');
-    expect(rules).toContain('Bash(/home/u/.cache/er0s-coda/prova-soliso.sh:*)');
-    expect(buildClaudeLaunchArgs({ id: 'v02-backend' })).toContain('Bash(scripts/pesante.sh:*)');
   });
 });

@@ -241,7 +241,6 @@ function checkRm(args, ctx) {
   const flags = args.filter((a) => a.startsWith('-') && !a.startsWith('--')).join('');
   const recursive = /[rR]/.test(flags) || args.includes('--recursive');
   const targets = args.filter((a) => !a.startsWith('-'));
-  if (ctx.remote && recursive) return 'rm -r is not allowed in a command that runs on the proof host.';
   for (const target of targets) {
     if (hasGlob(target) && !recursive) {
       const base = expand(globBase(target), ctx.cwd, ctx.home);
@@ -294,15 +293,47 @@ function checkKill(args) {
   return rest.every(pidOk) ? null : hint;
 }
 
-function checkProofRunner(args, ctx, depth) {
-  const [checkout, revision, label, ...tail] = args;
-  if (!checkout || !revision || !label || tail[0] !== '--' || tail.length < 2) {
-    return 'prova-soliso.sh <worktree> <rev> <label> -- <command>: all five parts are required.';
-  }
+// The only commands prova-soliso.sh may run on soliso, matched against the whole inner string: no shell
+// operator, substitution, pipe or redirect can sit in any of these forms (the single `&&` is part of the console form).
+const PACKAGE = '[a-z][a-z0-9_-]{0,63}';
+const PROOF_COMMANDS = [
+  /^cargo fmt --all -- --check$/,
+  new RegExp(`^cargo clippy --locked(?: --workspace| --all-targets| --all-features| (?:-p|--package) ${PACKAGE})* -- -D warnings$`),
+  new RegExp(`^scripts/test-db\\.sh(?: --locked)? -p ${PACKAGE}(?: --test [a-z][a-z0-9_]{0,63})?(?: --no-fail-fast)?$`),
+  /^cd ui && \.\/node_modules\/\.bin\/tsc --noEmit$/,
+  /^cd ui && \.\/node_modules\/\.bin\/eslint src\/$/,
+  /^cd ui && bun test(?: [A-Za-z0-9_][A-Za-z0-9_./-]*)?$/,
+];
+const PROOF_RUNNER_LINE = /^(\S+) (\S+) (\S+) (\S+) -- (.+)$/;
+const PROOF_ALLOWED_TEXT =
+  'allowed on soliso: "cargo fmt --all -- --check", "cargo clippy --locked [-p <crate>] -- -D warnings", ' +
+  '"scripts/test-db.sh [--locked] -p <crate> [--test <name>]", "cd ui && ./node_modules/.bin/tsc --noEmit", ' +
+  '"cd ui && ./node_modules/.bin/eslint src/", "cd ui && bun test [path]".';
+
+/** True when a command of the line (after env and nice-style wrappers) is a script called prova-soliso.sh. */
+function namesProofRunner(text) {
+  return splitCommands(text).some((words) => basename(stripPrefix(words)[0] ?? '') === 'prova-soliso.sh');
+}
+
+/**
+ * Judges a command line that names prova-soliso.sh. It must be exactly
+ * `<home>/.cache/er0s-coda/prova-soliso.sh <worktree> <HEAD|sha> <label> -- <one allowed command>`, alone on the line.
+ * Returns { block } or { allow }; the allow decision lets the hook approve it without a generic permission rule.
+ */
+function judgeProofRunner(text, ctx) {
+  const line = PROOF_RUNNER_LINE.exec(text.trim());
+  if (!line) return { block: `prova-soliso.sh <worktree> HEAD <label> -- <command>, alone on the line, with no pipe, redirect or chained command. ${PROOF_ALLOWED_TEXT}` };
+  const [, runner, checkout, revision, label, inner] = line;
+  const wanted = join(ctx.home, '.cache', 'er0s-coda', 'prova-soliso.sh');
+  if (expand(runner, ctx.cwd, ctx.home) !== wanted) return { block: `only ${wanted} runs proofs: a script inside the worktree can be rewritten by the agent.` };
   const path = expand(checkout, ctx.cwd, ctx.home);
-  if (path === null || !inside(path, ctx.worktree)) return 'prova-soliso.sh runs only a checkout inside your own worktree.';
-  if (!PROOF_LABEL.test(label)) return 'prova-soliso.sh label: letters, digits, dot, dash; at most 48 characters.';
-  return checkText(tail.slice(1).join(' '), { ...ctx, remote: true, remoteHeavy: false }, depth + 1);
+  if (path === null || !inside(path, ctx.worktree)) return { block: 'prova-soliso.sh runs only a checkout inside your own worktree.' };
+  if (revision !== 'HEAD' && !/^[0-9a-f]{7,40}$/.test(revision)) return { block: 'prova-soliso.sh revision: HEAD or a commit hash.' };
+  if (!PROOF_LABEL.test(label)) return { block: 'prova-soliso.sh label: letters, digits, dot, dash; at most 48 characters.' };
+  if (!PROOF_COMMANDS.some((pattern) => pattern.test(inner.trim()))) {
+    return { block: `command not allowed on soliso: ${inner.trim().slice(0, 80)}. ${PROOF_ALLOWED_TEXT}` };
+  }
+  return { allow: 'proof command on soliso within the fixed list' };
 }
 
 function checkHeavy(cmd, args, ctx) {
@@ -348,9 +379,9 @@ function checkSimple(words, ctx, depth) {
   if (cmd === 'rm') return checkRm(args, ctx);
   if (cmd === 'find') return checkFind(args, ctx);
   if (cmd === 'git') return checkGit(args, ctx);
-  if (cmd === 'prova-soliso.sh') return checkProofRunner(args, ctx, depth);
-  if (cmd === 'pesante.sh') {
-    return checkSimple(args, ctx, depth + 1);
+  if (cmd === 'prova-soliso.sh') return judgeProofRunner(tokens.join(' '), ctx).block ?? null;
+  if (cmd === 'pesante.sh' && ctx.remoteHeavy) {
+    return 'pesante.sh runs a script of the worktree, which the agent can rewrite, and this vertical proves on soliso: use prova-soliso.sh.';
   }
   if (READ_TOOLS.has(cmd)) return checkReadTool(cmd, args, ctx);
   return checkHeavy(cmd, args, ctx);
@@ -386,22 +417,36 @@ function commitScriptPiped(text) {
 }
 
 /**
- * Judges one Bash command. Returns the reason to block it, or null when it may run.
+ * Judges one Bash command: { block: reason } when it must not run, { allow } when it is one of the few commands the
+ * guard approves by itself (a validated proof run), {} when the normal permission rules decide.
  * @param {string} command
  * @param {{ cwd?: string, worktree?: string, review?: boolean, remoteHeavy?: boolean, mcpRoot?: string, home?: string, branch?: string }} options
  */
-export function checkCommand(command, options = {}) {
+export function judgeCommand(command, options = {}) {
+  const block = checkCommand(command, options);
+  if (block) return { block };
+  if (!namesProofRunner(command)) return {};
+  const ctx = contextFor(options);
+  return judgeProofRunner(command, ctx);
+}
+
+function contextFor(options) {
   const home = options.home ?? homedir();
-  const ctx = {
+  return {
     cwd: options.cwd ?? options.worktree ?? process.cwd(),
     worktree: options.worktree ? realPath(options.worktree) : '',
     review: Boolean(options.review),
     remoteHeavy: Boolean(options.remoteHeavy),
-    remote: false,
     mcpRoot: options.mcpRoot ? realPath(options.mcpRoot) : '',
     home,
     branch: options.branch,
   };
+}
+
+/** Reason to block one Bash command, or null when it may run (same options as judgeCommand). */
+export function checkCommand(command, options = {}) {
+  const ctx = contextFor(options);
+  if (namesProofRunner(command)) return judgeProofRunner(command, ctx).block ?? null;
   if (commitScriptPiped(command)) {
     return 'commit.sh in a pipe loses its exit code (28/11: four failed commits looked fine): run it alone and read the result.';
   }
@@ -436,10 +481,15 @@ async function main() {
   }
   const command = input?.tool_input?.command;
   if (typeof command !== 'string') return 0;
-  const reason = checkCommand(command, { ...options, cwd: input.cwd });
-  if (reason) {
-    process.stderr.write(`Blocked by Kepler command guard: ${reason}\n`);
+  const verdict = judgeCommand(command, { ...options, cwd: input.cwd });
+  if (verdict.block) {
+    process.stderr.write(`Blocked by Kepler command guard: ${verdict.block}\n`);
     return 2;
+  }
+  if (verdict.allow) {
+    process.stdout.write(
+      `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: verdict.allow } })}\n`,
+    );
   }
   return 0;
 }

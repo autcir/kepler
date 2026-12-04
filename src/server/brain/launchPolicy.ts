@@ -36,19 +36,13 @@ export function selectClaudeModel(verticalId: string | undefined, requested?: st
 }
 
 /**
- * Commands a pane may run without asking, besides plain git: reading the mcpfs mounts, and for the verticals that
- * need a remote proof the er0s proof commands. The command guard (`scripts/commandGuard.mjs`) still judges each one.
+ * Commands a pane may run without asking, besides plain git: reading the mcpfs mounts with ls, cat and head
+ * (the command guard checks every path stays inside the mount).
+ * No generic rule for a script: pesante.sh lives in the worktree, which the agent can rewrite, and prova-soliso.sh
+ * is approved only by the command guard, line by line, for the fixed proof commands (`scripts/commandGuard.mjs`).
  */
-export function approvedCommandRules(verticalId: string | undefined, home = homedir()): string[] {
-  const mounts = ['ls', 'cat', 'head'].flatMap((tool) => [`Bash(${tool} ~/mcp:*)`, `Bash(${tool} ${home}/mcp:*)`]);
-  if (!verticalNeedsRemoteProof(verticalId)) return mounts;
-  return [
-    ...mounts,
-    'Bash(scripts/pesante.sh:*)',
-    'Bash(./scripts/pesante.sh:*)',
-    'Bash(~/.cache/er0s-coda/prova-soliso.sh:*)',
-    `Bash(${home}/.cache/er0s-coda/prova-soliso.sh:*)`,
-  ];
+export function approvedCommandRules(home = homedir()): string[] {
+  return ['ls', 'cat', 'head'].flatMap((tool) => [`Bash(${tool} ~/mcp:*)`, `Bash(${tool} ${home}/mcp:*)`]);
 }
 
 /**
@@ -79,6 +73,6 @@ export function buildClaudeLaunchArgs(
     'Bash(git add:*)',
     'Bash(git commit:*)',
     'Bash(git log:*)',
-    ...approvedCommandRules(vertical?.id),
+    ...approvedCommandRules(),
   ];
 }
