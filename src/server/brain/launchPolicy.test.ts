@@ -25,7 +25,23 @@ describe('buildClaudeLaunchArgs', () => {
   it('pins the model and pre-approves only file edits and plain git', () => {
     const args = buildClaudeLaunchArgs({ id: 'v02-backend' });
     expect(args.slice(0, 4)).toEqual(['--model', 'sonnet', '--permission-mode', 'acceptEdits']);
-    expect(args).toContain('--settings');
+    expect(args).toContain('--strict-mcp-config');
+    expect(args).not.toContain('--settings');
     expect(args.join(' ')).not.toMatch(/dangerously|\brm\b|sudo/);
+  });
+
+  it('loads MCP servers only from the protected file and never auto-approves project ones', () => {
+    const args = buildClaudeLaunchArgs({ id: 'v02-backend' }, undefined, '/home/u/.vdo/mcp/hsess-1/mcp.json');
+    const joined = args.join(' ');
+    expect(joined).not.toContain('enableAllProjectMcpServers');
+    expect(joined).not.toContain('.mcp.json');
+    expect(args[args.indexOf('--mcp-config') + 1]).toBe('/home/u/.vdo/mcp/hsess-1/mcp.json');
+    expect(args).toContain('--strict-mcp-config');
+  });
+
+  it('still passes strict mode with no file, so a worktree .mcp.json is ignored', () => {
+    const args = buildClaudeLaunchArgs({ id: 'v02-backend' });
+    expect(args).toContain('--strict-mcp-config');
+    expect(args).not.toContain('--mcp-config');
   });
 });

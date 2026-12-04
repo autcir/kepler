@@ -138,5 +138,8 @@ describe('HerdrLiveMonitor step advance', () => {
     expect(plan.steps[0].status).toBe('completed');
     expect(plan.steps[1].status).toBe('running');
     expect(spawnHerdrPane).toHaveBeenCalledTimes(1);
+    const launch = (spawnHerdrPane.mock.calls[0] as unknown as [{ cliArgs?: string[] }])[0];
+    expect(launch.cliArgs?.join(' ')).not.toContain('enableAllProjectMcpServers');
+    expect(launch.cliArgs).toContain('--strict-mcp-config');
   });
 });

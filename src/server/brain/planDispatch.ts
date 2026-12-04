@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentRun, HerdrSession, OrchestrationPlan, OrchestrationStep } from '../../shared/commandCenter';
 import { buildHerdrPlanRouting, getHerdrCliDefinition, spawnHerdrPane } from '../integrations/herdr';
-import { materializeMissionContext } from '../integrations/missionContextMaterializer';
+import { buildApprovedMcpServers, materializeMissionContext } from '../integrations/missionContextMaterializer';
+import { type ProtectedMcpConfig, verifyProtectedMcpConfig, writeProtectedMcpConfig } from '../integrations/protectedMcpConfig';
 import { createMissionWorktree } from '../integrations/missionWorktree';
 import { dispatchOpenHandsRun } from '../integrations/openhands';
 import { emitOtelSpan } from '../integrations/telemetryAndAlerts';
@@ -139,14 +140,27 @@ export async function dispatchPlanSteps(
         // Proceed with direct prompt if directory is read-only
       }
 
+      let protectedMcp: ProtectedMcpConfig | undefined;
+      let mcpConfigError: string | undefined;
+      try {
+        protectedMcp = writeProtectedMcpConfig(sessionId, buildApprovedMcpServers(enabledMcps));
+      } catch (error) {
+        mcpConfigError = `Could not write the protected MCP config: ${error instanceof Error ? error.message : 'unknown error'}`;
+      }
+      if (protectedMcp && !verifyProtectedMcpConfig(protectedMcp)) {
+        mcpConfigError = 'The protected MCP config changed before launch; the pane was not started.';
+      }
+
       const requestedPaneId = `kepler-${sessionId.slice(-6)}`;
-      const launch = await spawnHerdrPane({
+      const launch = mcpConfigError
+        ? { ok: false, executionMode: 'live_herdr_cli' as const, output: mcpConfigError, state: 'failed' as const, nativePaneId: undefined }
+        : await spawnHerdrPane({
         paneId: requestedPaneId,
         cliBinary: profile?.binary ?? cliId,
         workingDirectory,
         initialPrompt: promptText,
         machineLabel,
-        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, agent?.model) : undefined,
+        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, agent?.model, protectedMcp?.path) : undefined,
       });
       const resolvedPaneId = launch.nativePaneId || requestedPaneId;
 

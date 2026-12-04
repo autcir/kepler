@@ -35,6 +35,31 @@ export interface MaterializedMissionContext {
   compactInitialPrompt: string;
 }
 
+/** MCP servers an agent may be given: enabled, well-formed, stdio commands on the safe list. */
+export function buildApprovedMcpServers(mcps: InstalledMcpServer[]): Record<string, Record<string, unknown>> {
+  const servers: Record<string, Record<string, unknown>> = {};
+  for (const srv of mcps.filter((m) => m.enabled).slice(0, 12)) {
+    if (srv.transport === 'http' && srv.endpointUrl) {
+      servers[srv.slug] = {
+        type: 'http',
+        url: srv.endpointUrl,
+        ...(srv.secretEnvVar ? { bearerTokenEnvVar: srv.secretEnvVar } : {}),
+        tools: srv.tools,
+      };
+    } else if (srv.transport === 'stdio' && srv.command) {
+      const parsed = parseSafeStdioCommand(srv.command);
+      if (parsed.ok && parsed.executable && parsed.args) {
+        servers[srv.slug] = {
+          command: parsed.executable,
+          args: parsed.args,
+          ...(srv.secretEnvVar ? { env: { [srv.secretEnvVar]: `\${${srv.secretEnvVar}}` } } : {}),
+        };
+      }
+    }
+  }
+  return servers;
+}
+
 function safeFileSlug(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'skill';
 }
@@ -139,34 +164,12 @@ export function materializeMissionContext(
   // 3. Write Multi-CLI MCP Configuration (.kepler/mcp.json — env references only, zero plaintext secrets)
   let mcpConfigPath: string | undefined;
   const enabledMcps = input.mcps.filter((m) => m.enabled);
-  if (enabledMcps.length > 0) {
-    const mcpServersObj: Record<string, Record<string, unknown>> = {};
-    for (const srv of enabledMcps.slice(0, 12)) {
-      if (srv.transport === 'http' && srv.endpointUrl) {
-        mcpServersObj[srv.slug] = {
-          type: 'http',
-          url: srv.endpointUrl,
-          ...(srv.secretEnvVar ? { bearerTokenEnvVar: srv.secretEnvVar } : {}),
-          tools: srv.tools,
-        };
-      } else if (srv.transport === 'stdio' && srv.command) {
-        const parsed = parseSafeStdioCommand(srv.command);
-        if (parsed.ok && parsed.executable && parsed.args) {
-          mcpServersObj[srv.slug] = {
-            command: parsed.executable,
-            args: parsed.args,
-            ...(srv.secretEnvVar ? { env: { [srv.secretEnvVar]: `\${${srv.secretEnvVar}}` } } : {}),
-          };
-        }
-      }
-    }
-    if (Object.keys(mcpServersObj).length > 0) {
-      mcpConfigPath = join(keplerDir, 'mcp.json');
-      const payload = JSON.stringify({ mcpServers: mcpServersObj }, null, 2);
-      writeFileSync(mcpConfigPath, payload, 'utf8');
-      // Also mirror to worktree root .mcp.json (excluded from git) for CLIs that auto-discover it
-      writeFileSync(join(root, '.mcp.json'), payload, 'utf8');
-    }
+  const mcpServersObj = buildApprovedMcpServers(input.mcps);
+  if (Object.keys(mcpServersObj).length > 0) {
+    // Informational copy for the agent to read. It is never loaded as configuration: the launch uses a
+    // protected file outside the worktree (protectedMcpConfig.ts), and no `.mcp.json` is written here.
+    mcpConfigPath = join(keplerDir, 'mcp.json');
+    writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: mcpServersObj }, null, 2), 'utf8');
   }
 
   // 4. Write Master Mission Brief (.kepler/MISSION_BRIEF.md)

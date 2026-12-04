@@ -25,16 +25,20 @@ export function selectClaudeModel(verticalId: string | undefined, requested?: st
  * Claude panes run unattended inside a mission worktree: file edits and plain git are pre-approved,
  * everything else still asks, so a stuck pane shows up as awaiting input instead of acting freely.
  */
-export function buildClaudeLaunchArgs(vertical: Pick<EngineeringVertical, 'id'> | undefined, requestedModel?: string): string[] {
+export function buildClaudeLaunchArgs(
+  vertical: Pick<EngineeringVertical, 'id'> | undefined,
+  requestedModel?: string,
+  mcpConfigPath?: string,
+): string[] {
   return [
     '--model',
     selectClaudeModel(vertical?.id, requestedModel),
     '--permission-mode',
     'acceptEdits',
-    // The project MCP servers were written by Kepler from the agent's approved list; without this the
-    // pane waits on an approval dialog nobody sees and the start times out.
-    '--settings',
-    '{"enableAllProjectMcpServers":true}',
+    // Only the servers in Kepler's protected file load; a `.mcp.json` the agent (or the repo) carries is ignored,
+    // so nothing is auto-approved and no approval dialog blocks the pane.
+    ...(mcpConfigPath ? ['--mcp-config', mcpConfigPath] : []),
+    '--strict-mcp-config',
     '--allowedTools',
     'Bash(git status:*)',
     'Bash(git diff:*)',
