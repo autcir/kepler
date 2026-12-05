@@ -251,7 +251,7 @@ begin;
 
 Gli identificatori passano da `%I` o da `QuoteIdentifier`, i valori da `%L` o da `$1`. Una stringa che arriva da fuori non si incolla mai nella query.
 
-Chi lo fa: `pgmq` (le query sulle code usano `FORMAT` con `%I` e `%L`; restano tre `EXECUTE` con `||` nella funzione di partizionamento, `pgmq-extension/sql/pgmq.sql:1736`, `:1747` e `:1748`: i pezzi sono già quotati con `%I`, ma la concatenazione resta), `pgroll` (`pq.QuoteIdentifier` in `pkg/backfill/trigger.go` e query con `$1`), `graphile-worker` (`$1::text` in `src/sql/getJobs.ts`), `postgres` (i test di `format`).
+Chi lo fa: `pgmq` (le query sulle code usano `FORMAT` con `%I` e `%L`; restano tre `EXECUTE` con `||` nella funzione di partizionamento, `pgmq-extension/sql/pgmq.sql:1736`, `:1747` e `:1748`: il nome della tabella arriva dal chiamante, passa da un controllo dei caratteri ma non è sempre quotato con `%I`), `pgroll` (`pq.QuoteIdentifier` in `pkg/backfill/trigger.go` e query con `$1`), `graphile-worker` (`$1::text` in `src/sql/getJobs.ts`), `postgres` (i test di `format`).
 
 **Esempio** `pgmq` `pgmq-extension/sql/pgmq.sql:386-399` (PostgreSQL)
 ```sql
@@ -271,7 +271,7 @@ Chi lo fa: `pgmq` (le query sulle code usano `FORMAT` con `%I` e `%L`; restano t
         )
 ```
 
-**Perché:** è l'unico modo che non lascia spazio all'iniezione. `pgmq` non è un esempio perfetto: le tre righe di partizionamento concatenano identificatori già quotati. La regola per noi non cambia: i valori esterni passano da `%L` o `$1`.
+**Perché:** è l'unico modo che non lascia spazio all'iniezione. `pgmq` non è un esempio perfetto: le tre righe di partizionamento concatenano un nome che arriva dal chiamante. La regola per noi non cambia: i valori esterni passano da `%L` o `$1`, gli identificatori da `%I`.
 
 ### P11. Le operazioni lente hanno una versione sicura scritta (3/10)
 
