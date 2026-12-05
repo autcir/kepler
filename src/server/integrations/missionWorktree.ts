@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, rmdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -109,6 +109,51 @@ export function headCommitSha(workingDirectory: string): string | undefined {
     return /^[0-9a-f]{40,64}$/i.test(sha) ? sha : undefined;
   } catch {
     return undefined;
+  }
+}
+
+export interface MissionWorktreeCleanup {
+  removed: boolean;
+  detail: string;
+}
+
+/**
+ * Removes a mission worktree once its step is finished. The step's commit lives in its branch, so the
+ * checkout is no longer needed; a worktree with uncommitted files is kept so no work is lost.
+ * Outside `~/.vdo/worktrees` nothing is touched.
+ */
+export function cleanupMissionWorktree(workingDirectory: string): MissionWorktreeCleanup {
+  let checkout: string;
+  try {
+    checkout = assertMissionWorktreeBoundary(workingDirectory);
+  } catch {
+    return { removed: false, detail: 'Not a Kepler mission worktree; nothing to clean.' };
+  }
+  try {
+    const status = git(checkout, ['status', '--porcelain=v1', '--untracked-files=normal'])
+      .split('\n')
+      .filter((line) => line.trim().length > 0);
+    const keplerOwned = (line: string) => {
+      const path = line.slice(3).trim();
+      return path === '.kepler/' || path === '.kepler' || path === '.mcp.json';
+    };
+    if (status.length > 0 && !status.every(keplerOwned)) {
+      return { removed: false, detail: 'The worktree has uncommitted files and is kept for review.' };
+    }
+    // Kepler's own materialized context (`.kepler/`, `.mcp.json`) is disposable once the step closes.
+    for (const path of ['.kepler', '.mcp.json']) rmSync(join(checkout, path), { recursive: true, force: true });
+    git(checkout, ['worktree', 'remove', '--', checkout]);
+    try {
+      rmdirSync(dirname(checkout));
+    } catch {
+      /* Leave any unrelated files in the parent intact. */
+    }
+    return { removed: true, detail: 'Removed the finished mission worktree.' };
+  } catch (error) {
+    return {
+      removed: false,
+      detail: `Could not remove the mission worktree: ${error instanceof Error ? error.message : 'unknown error'}`,
+    };
   }
 }
 
