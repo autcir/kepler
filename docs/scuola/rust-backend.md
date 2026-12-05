@@ -29,7 +29,7 @@ I numeri sono presi con `gh api` il 4/12/2026. «Produzione» dice perché è co
 | `astral-sh/uv` | 93.0k | 4/12 | Apache-2.0 o MIT | Gestore pacchetti Python, release 0.13.13 (4/12) | circa 90 crate piccoli, enum di errori con `thiserror`, `AGENTS.md` scritto per gli agenti |
 | `qdrant/qdrant` | 35.9k | 4/12 | Apache-2.0 | Database vettoriale in produzione, release 1.20.3 (1/12) | Server vero: REST e gRPC, cancellazione dei task, regole ast-grep in CI, `CLAUDE.md` |
 
-Nota onesta sul metodo: le misure sono fatte con `grep` e due piccoli script Python sul codice di produzione (si taglia ogni file al primo `#[cfg(test)]` e si saltano `tests/`, `benches/`, `examples/`). Sono stime buone per confrontare, non numeri da citare a terzi. Il conteggio «N/10» dice in quanti dei dieci repo si trova il pattern.
+Nota onesta sul metodo: le misure sono fatte con `grep` e piccoli script Python sul codice di produzione (si taglia ogni file al primo `#[cfg(test)]` e si saltano `tests/`, `benches/`, `examples/`, `target/`, `generated/` e i file chiamati `tests.rs`). Sono stime buone per confrontare, non numeri da citare a terzi. Il conteggio «N/10» dice in quanti dei dieci repo si trova il pattern.
 
 ## 3. I pattern
 
@@ -113,7 +113,7 @@ Perché: gli `allow` vecchi non marciscono. Il compilatore ti avvisa quando l'ec
 
 Regola: tutto è privato di partenza. Si espone con `pub use` solo il tipo che serve a chi chiama, e il resto sta in `pub(crate)`. Dove c'è un trait che nessuno deve implementare fuori, si usa un modulo `sealed` o `private`.
 
-Chi lo fa: `pub(crate)` in tutti e 10 (da 106 usi in axum a 2529 in rust-analyzer, contati nel codice di produzione). Moduli o trait sigillati in 7 (tokio, axum, hyper, tracing, rust-analyzer, uv, qdrant); cargo non ne ha. Il lint `unreachable_pub` è acceso in 6 (tokio, axum, hyper, tracing, rust-analyzer, uv).
+Chi lo fa: `pub(crate)` in tutti e 10 (da 106 usi in axum a 2425 in rust-analyzer, contati nel codice di produzione). Moduli o trait sigillati in 7 (tokio, axum, hyper, tracing, rust-analyzer, uv, qdrant); cargo non ne ha. Il lint `unreachable_pub` è acceso in 6 (tokio, axum, hyper, tracing, rust-analyzer, uv).
 
 **Esempio**: `hyper` `src/lib.rs:125-141` (MIT)
 
@@ -195,22 +195,24 @@ Perché: un log che dice solo «No such file or directory» costa un'ora. Con il
 
 ### P7. `unwrap` e `panic`: nessun lint li vieta (0/10), due repo scrivono la regola (2/10)
 
-Qui conviene essere onesti. Nessuno dei dieci accende `clippy::unwrap_used`. Hyper scrive `expect_used = "allow" # expect is self-documenting`. Ma il codice di produzione ne usa poco, e la differenza la fa il messaggio.
+Qui conviene essere onesti. Nessuno dei dieci accende `clippy::unwrap_used`. Hyper scrive `expect_used = "allow" # expect is self-documenting`. Ne usa poco comunque: da 0,1 a 6,7 `unwrap()` ogni 1000 righe, sotto l'1% delle righe, e la differenza la fa il messaggio.
+
+Criterio: file `.rs` fuori da `tests/`, `benches/`, `examples/`, `target/` e `generated/`, senza i file chiamati `tests.rs`, tagliati al primo `#[cfg(test)]`; occorrenze di `.unwrap()` e `.expect(` ogni 1000 righe rimaste.
 
 | Repo | `unwrap()` ogni 1000 righe | `expect(` ogni 1000 righe |
 |---|---|---|
-| hyper | 0.0 | 3.1 |
-| tracing | 1.2 | 0.8 |
-| uv | 1.4 | 1.3 |
-| axum | 1.5 | 0.4 |
-| qdrant | 1.6 | 0.8 |
-| tokio | 1.7 | 0.8 |
-| sqlx | 2.6 | 1.5 |
-| rust-analyzer | 2.6 | 0.8 |
-| ripgrep | 2.7 | 0.3 |
-| cargo | 5.2 | 1.5 |
+| hyper | 0.1 | 3.1 |
+| uv | 1.5 | 1.3 |
+| tracing | 2.1 | 1.4 |
+| qdrant | 2.6 | 0.8 |
+| sqlx | 2.8 | 1.8 |
+| ripgrep | 3.0 | 0.3 |
+| axum | 3.1 | 0.5 |
+| rust-analyzer | 3.4 | 1.0 |
+| cargo | 5.3 | 1.6 |
+| tokio | 6.7 | 1.2 |
 
-Dove ci sono, i casi sono questi: un `Mutex` avvelenato (`.lock().unwrap()`, 35 in tokio, 76 in qdrant), un invariante che il tipo non dice, un punto raggiunto solo con un bug. Due repo scrivono la regola nero su bianco: uv e rust-analyzer.
+Dove ci sono, i casi sono questi: un `Mutex` avvelenato (`.lock().unwrap()`, 33 righe in tokio, 11 in qdrant), un invariante che il tipo non dice, un punto raggiunto solo con un bug. Due repo scrivono la regola nero su bianco: uv (niente `unwrap` né `panic`) e rust-analyzer (un errore dell'utente non fa andare in panico il server).
 
 **Esempio**: `uv` `AGENTS.md:22-25` (Apache-2.0 o MIT)
 
@@ -296,7 +298,7 @@ Perché: un pool senza limite o una chiamata senza timeout sono la causa più co
 
 Regola: un task che dura si avvia con un `CancellationToken` o con una chiusura ordinata (`with_graceful_shutdown`). Il lavoro bloccante o pesante va in `spawn_blocking`. Nella documentazione di una funzione async si scrive se è sicura da annullare («cancel safety»). Il lock non si tiene attraverso un `.await`.
 
-Chi lo fa: un `CancellationToken` in tokio (`tokio-util`, 97 righe nel codice di produzione), axum (`tower-serve`, 2) e qdrant (43); una cancellazione cooperativa in rust-analyzer (la `Cancelled` di salsa, 28 righe); chiusura ordinata con `with_graceful_shutdown` in axum (6, l'unico dei dieci). `spawn_blocking` per il lavoro bloccante: tokio (186), qdrant (75), uv (34), sqlx (21). La cancel safety è scritta nella documentazione in tokio (249 righe), qdrant (260), sqlx (7), hyper (4) e axum (2). Il lint `await_holding_lock` è acceso in axum, e qdrant vieta in `clippy.toml` tipi precisi tenuti sopra un `.await`.
+Chi lo fa: un `CancellationToken` in tokio (`tokio-util`, 97 righe nel codice di produzione), axum (`tower-serve`, 2) e qdrant (39); una cancellazione cooperativa in rust-analyzer (la `Cancelled` di salsa, 28 righe); chiusura ordinata con `with_graceful_shutdown` in axum (6, l'unico dei dieci). `spawn_blocking` per il lavoro bloccante: tokio (186), qdrant (73), uv (34), sqlx (21). La cancel safety è scritta nella documentazione in tokio (249 righe), qdrant (260), sqlx (7), hyper (4) e axum (2). Il lint `await_holding_lock` è acceso in axum, e qdrant vieta in `clippy.toml` tipi precisi tenuti sopra un `.await`.
 
 **Esempio**: `qdrant` `lib/collection/src/common/stoppable_task_async.rs:9-15` (Apache-2.0)
 
@@ -412,9 +414,9 @@ pub fn filled(&self) -> &[u8] {
 
 Perché: l'invariante scritto è quello che si controlla alla prossima modifica.
 
-### P16. I commenti spiegano il perché; non raccontano la storia né i passi (regola scritta in 2/10, banner misurati)
+### P16. I commenti spiegano il perché; non raccontano la storia né i passi (1/10 lo scrive, banner misurati)
 
-Regola: un commento di codice dice la ragione, un invariante o un vincolo che il codice non mostra. Non descrive cosa fa la riga, non numera i passi, non racconta chi lo ha chiesto o cosa c'era prima. Due guide dei dieci repo lo scrivono; nextest, fuori dai dieci, dice lo stesso.
+Regola: un commento di codice dice la ragione, un invariante o un vincolo che il codice non mostra. Non descrive cosa fa la riga, non numera i passi, non racconta chi lo ha chiesto o cosa c'era prima. Una guida dei dieci repo lo scrive (uv); nextest, fuori dai dieci, dice lo stesso.
 
 - nextest (`AGENTS.md`): «Don't add narrative comments in function bodies. Only add a comment if what you're doing is non-obvious or special in some way, or if something needs a deeper "why" explanation.»
 - uv (`AGENTS.md:44-48`): niente storia della conversazione nei commenti, niente frasi come «preserve the existing behavior», si spiega il vincolo vero.
@@ -426,7 +428,7 @@ Regola: un commento di codice dice la ragione, un invariante o un vincolo che il
 // Lock highest and cutoff maps separately to avoid deadlocks
 ```
 
-Banner come `// ======` si trovano in 6 dei dieci repo (tokio 90, hyper 45, tracing 38, rust-analyzer 24, qdrant 10, cargo 7), spesso sopra un blocco `impl`. Sono radi, con l'eccezione di hyper: da 0,0 a 0,8 ogni 1000 righe negli altri cinque, 2,7 in hyper (45 in 16,9k righe di produzione). I passi numerati («// 1. ...») compaiono soprattutto nei test e nelle guide in `///`.
+Banner come `// ======` si trovano in 6 dei dieci repo (tokio 86, hyper 45, tracing 38, rust-analyzer 24, qdrant 6, cargo 7): in tokio, hyper e tracing segnano un blocco `impl`, negli altri separano sezioni di un file. Sono radi, con l'eccezione di hyper: da 0,0 a 0,8 ogni 1000 righe negli altri cinque, 2,7 in hyper (45 in 16,6k righe di produzione). I passi numerati («// 1. ...») compaiono soprattutto nei test e nelle guide in `///`.
 
 Perché: un commento che ripete il codice invecchia e mente. Un commento sul perché è l'unico che non si ricava dal codice.
 
@@ -614,7 +616,7 @@ Le soglie «a trinquetto» sono un conteggio salvato nel repo: può solo scender
 
 Misurato il 4/12/2026 su `/home/autcir/Work/er0s_harness/crates/` (nessuna scrittura, niente compilazione, `runtime/crates/` escluso). Letto prima `AGENTS.md` di er0s: sono già regola niente `unwrap`/`expect`/`panic` in produzione, codice e commenti in inglese, `Pool::scoped`, `await_holding_lock`. Le differenze qui sotto non ripetono quelle regole, a meno che non siano violate.
 
-Cosa er0s fa già meglio della scuola: zero `unwrap` in produzione (la scuola va da 0 a 5 ogni 1000 righe), `await_holding_lock` e `dbg_macro` in `deny`, test con nomi lunghi che descrivono il comportamento (stile della scuola). Il resto sono le differenze.
+Cosa er0s fa già meglio della scuola: zero `unwrap` in produzione (la scuola va da 0,1 a 6,7 ogni 1000 righe), `await_holding_lock` e `dbg_macro` in `deny`, test con nomi lunghi che descrivono il comportamento (stile della scuola). Il resto sono le differenze.
 
 **Le 7 differenze più grandi**
 
