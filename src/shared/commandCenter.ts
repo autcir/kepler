@@ -708,6 +708,10 @@ export interface OrchestrationStep {
   nextRetryAt?: string;
   /** The machine was too busy to start this step (load, disk, swap or too many heavy panes): the monitor retries it. */
   waitingForMachine?: boolean;
+  /** When the step first joined the single proof queue, so a class of work stays first in, first out inside it. */
+  waitingSince?: string;
+  /** Last activity timestamp a stall warning was raised for (C-SVEGLIA): one warning per activity window. */
+  stallWarnedForActivityAt?: string;
   contextPackage?: ContextPackage;
   evidence: EvidenceReference[];
   outputSummary?: string;

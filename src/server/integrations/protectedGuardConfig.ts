@@ -73,6 +73,13 @@ export function writeProtectedGuardConfig(
   return { settingsPath, scriptPath, sha256: digest(readFileSync(scriptPath), settings) };
 }
 
+/** Deletes the per-session guard folder once the pane it filtered has finished. */
+export function removeProtectedGuardConfig(sessionId: string, baseDir = join(homedir(), '.vdo', 'guard')): boolean {
+  if (!SAFE_ID.test(sessionId)) throw new Error('Invalid session id for the command guard.');
+  rmSync(join(baseDir, sessionId), { recursive: true, force: true });
+  return true;
+}
+
 /** True only when both files on disk are byte-identical to what Kepler wrote. */
 export function verifyProtectedGuardConfig(config: ProtectedGuardConfig): boolean {
   try {
