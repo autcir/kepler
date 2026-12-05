@@ -3,6 +3,7 @@ import type {
   HerdrReconcileResult,
   HerdrSession,
   HerdrTerminalLine,
+  OrchestrationPlan,
   OrchestrationStep,
 } from '../../shared/commandCenter';
 import { dispatchPlanSteps } from '../brain/planDispatch';
@@ -20,7 +21,9 @@ import {
   parseHerdrOsc7501Events,
   stopHerdrPane,
 } from './herdr';
-import { hasCommitsSince, headCommitSha } from './missionWorktree';
+import { hasCommitsSince, headCommitSha, cleanupMissionWorktree } from './missionWorktree';
+import { removeProtectedMcpConfig } from './protectedMcpConfig';
+import { removeProtectedGuardConfig } from './protectedGuardConfig';
 import { resolveWorktreeStep } from './remoteProof';
 import { dispatchOperationalAlert, emitOtelSpan } from './telemetryAndAlerts';
 
@@ -262,6 +265,54 @@ export function evaluateHerdrKillSwitch(
 }
 
 /**
+ * Minutes without activity after which a running plan step raises its stall warning (C-SVEGLIA).
+ * The announced deadline is the step's own last activity, so the warning fires on the same clock.
+ */
+export const DEFAULT_STALL_MINUTES = 15;
+
+export interface StalledStep {
+  plan: OrchestrationPlan;
+  step: OrchestrationStep;
+  session?: HerdrSession;
+  lastActivityAt: string;
+  idleMinutes: number;
+}
+
+/**
+ * Running steps whose linked pane (or start time when no pane is linked) has not moved for
+ * `stallMinutes`. One warning is raised per activity window: once `stallWarnedForActivityAt`
+ * equals the current last activity, the stall is already known.
+ */
+export function findStalledSteps(
+  plans: OrchestrationPlan[],
+  sessions: HerdrSession[],
+  nowMs: number,
+  stallMinutes: number,
+): StalledStep[] {
+  if (!Number.isFinite(stallMinutes) || stallMinutes <= 0) return [];
+  const stalled: StalledStep[] = [];
+  for (const plan of plans) {
+    for (const step of plan.steps) {
+      if (step.status !== 'running') continue;
+      const session = sessions.find(
+        (s) =>
+          s.planId === plan.id &&
+          s.stepId === step.id &&
+          (s.state === 'running' || s.state === 'awaiting_input' || s.state === 'idle'),
+      );
+      const lastActivityAt = session?.lastActivityAt ?? step.startedAt;
+      if (!lastActivityAt) continue;
+      const lastMs = Date.parse(lastActivityAt);
+      if (!Number.isFinite(lastMs)) continue;
+      if (step.stallWarnedForActivityAt === lastActivityAt) continue;
+      const idleMinutes = (nowMs - lastMs) / 60_000;
+      if (idleMinutes >= stallMinutes) stalled.push({ plan, step, session, lastActivityAt, idleMinutes });
+    }
+  }
+  return stalled;
+}
+
+/**
  * Lightweight asynchronous background monitor that streams Herdr terminal deltas,
  * detects native `working` / `blocked` / `done` transitions over SSE (`realtimeBus`),
  * updates real token/cost telemetry, and enforces budget/idle kill-switches.
@@ -272,7 +323,11 @@ export class HerdrLiveMonitor {
   private readonly lastTailBySession = new Map<string, string>();
   private readonly intervalMs: number;
 
-  constructor(private readonly store: CommandCenterStore, intervalMs = 4500) {
+  constructor(
+    private readonly store: CommandCenterStore,
+    intervalMs = 4500,
+    private readonly stallMinutes = DEFAULT_STALL_MINUTES,
+  ) {
     this.intervalMs = Math.max(2000, intervalMs);
   }
 
@@ -317,9 +372,57 @@ export class HerdrLiveMonitor {
             (s.state === 'running' || s.state === 'awaiting_input' || s.state === 'idle'),
         );
       await Promise.all(activeSessions.slice(0, 8).map((session) => this.pollSession(session)));
+      this.warnStalledSteps();
     } finally {
       this.ticking = false;
     }
+  }
+
+  /**
+   * C-SVEGLIA + C-VISTA-SESSIONI: a running step with no activity for N minutes raises one visible
+   * warning per activity window, recorded on the plan, the pane terminal and the session list.
+   */
+  private warnStalledSteps(nowMs = Date.now()): void {
+    const state = this.store.getState();
+    const stalled = findStalledSteps(state.orchestrationPlans, state.herdrSessions, nowMs, this.stallMinutes);
+    if (stalled.length === 0) return;
+    for (const { plan, step, session, idleMinutes, lastActivityAt } of stalled) {
+      const ts = nowIso();
+      const minutes = Math.round(idleMinutes);
+      step.stallWarnedForActivityAt = lastActivityAt;
+      this.store.addNotification({
+        source: 'agent',
+        severity: 'warning',
+        title: `Passo fermo da ${minutes} minuti: ${step.title}`.slice(0, 160),
+        body: `Il passo "${step.title}" del piano ${plan.id} non si muove da ${minutes} minuti (soglia ${this.stallMinutes}). ${
+          session ? `Pannello ${session.paneId} (${session.cliName}), stato ${session.state}.` : 'Nessun pannello collegato.'
+        }`,
+        projectId: plan.projectId,
+        entityType: 'run',
+        entityId: session?.id,
+        mentionedUserIds: [],
+      });
+      if (session) {
+        this.store.appendHerdrTerminalLines(session, [
+          {
+            timestamp: ts,
+            stream: 'system',
+            text: `[Stall Watch] Step "${step.title}" has not moved for ${minutes}m (limit ${this.stallMinutes}m); a warning was raised.`,
+          },
+        ]);
+        realtimeBus.publish('herdr:updated', session.id, {
+          sessionId: session.id,
+          state: session.state,
+          stalled: true,
+        });
+      }
+      realtimeBus.publish('brain:updated', plan.sessionId, {
+        planId: plan.id,
+        stalledStepId: step.id,
+        idleMinutes: minutes,
+      });
+    }
+    this.store.save();
   }
 
   private async pollSession(session: HerdrSession): Promise<void> {
@@ -585,6 +688,7 @@ export class HerdrLiveMonitor {
       step.status = errorsInText > 0 ? 'failed' : 'completed';
     }
     step.completedAt = step.status === 'completed' ? ts : undefined;
+    step.stallWarnedForActivityAt = undefined;
     step.outputSummary = proof && step.status !== 'completed'
       ? `Herdr ${session.cliName} (${session.paneId}) committed, but the step is not done: ${proof.summary}`
       : proof
@@ -592,6 +696,8 @@ export class HerdrLiveMonitor {
         : step.status === 'review_required'
         ? `Herdr ${session.cliName} (${session.paneId}) finished but the worktree has no commit since ${session.baseCommitSha?.slice(0, 12)}: review before the step counts as done.`
         : `Herdr ${session.cliName} (${session.paneId}) finished${committed ? ' with a commit in the worktree' : ''}: ${evidence.summary}`;
+
+    this.cleanupStepArtifacts(session);
 
     if (step.status === 'completed') {
       const completedIds = new Set(plan.steps.filter((s) => s.status === 'completed').map((s) => s.id));
@@ -625,5 +731,30 @@ export class HerdrLiveMonitor {
       completedStepId: step.id,
       stepStatus: step.status,
     });
+  }
+
+  /**
+   * End-of-step cleanup (roadmap Fase 1, punto 5). The pane is gone, so its per-session MCP and guard
+   * folders go at once; a step closed with a commit also releases its mission worktree. The commit
+   * stays on its branch, and a worktree with uncommitted files is kept for review.
+   */
+  private cleanupStepArtifacts(session: HerdrSession): void {
+    try {
+      removeProtectedMcpConfig(session.id);
+    } catch {
+      /* The folder was never written or is already gone. */
+    }
+    try {
+      removeProtectedGuardConfig(session.id);
+    } catch {
+      /* Same. */
+    }
+    if (!session.baseCommitSha || !session.branchName) return;
+    const result = cleanupMissionWorktree(session.workingDirectory);
+    if (result.removed) session.worktreeClosedAt = nowIso();
+    this.store.appendHerdrTerminalLines(session, [
+      { timestamp: nowIso(), stream: 'system', text: `[Cleanup] ${result.detail}` },
+    ]);
+    this.store.save();
   }
 }

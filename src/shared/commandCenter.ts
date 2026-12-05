@@ -708,6 +708,8 @@ export interface OrchestrationStep {
   nextRetryAt?: string;
   /** The machine was too busy to start this step (load, disk, swap or too many heavy panes): the monitor retries it. */
   waitingForMachine?: boolean;
+  /** Last activity timestamp a stall warning was raised for (C-SVEGLIA): one warning per activity window. */
+  stallWarnedForActivityAt?: string;
   contextPackage?: ContextPackage;
   evidence: EvidenceReference[];
   outputSummary?: string;

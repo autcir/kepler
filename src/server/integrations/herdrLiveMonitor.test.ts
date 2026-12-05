@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { HerdrSession, OrchestrationPlan, OrchestrationStep, Repository } from '../../shared/commandCenter';
 import { CommandCenterStore } from '../store';
+import { createMissionWorktree } from './missionWorktree';
+import { writeProtectedMcpConfig } from './protectedMcpConfig';
 
 const spawnHerdrPane = vi.hoisted(() =>
   vi.fn(async () => ({
@@ -227,5 +229,127 @@ describe('HerdrLiveMonitor step advance', () => {
     expect(plan.steps[1].waitingForMachine).toBe(true);
     expect(plan.steps[1].outputSummary).toContain('2 heavy panes already run');
     expect(spawnHerdrPane).not.toHaveBeenCalled();
+  });
+
+  it('removes the mission worktree and the per-step config folders when the step closes', async () => {
+    const repoDir = join(root, 'plan-cleanup');
+    mkdirSync(repoDir, { recursive: true });
+    git(repoDir, 'init', '-q', '-b', 'main');
+    writeFileSync(join(repoDir, 'a.txt'), 'a\n');
+    git(repoDir, 'add', 'a.txt');
+    git(repoDir, 'commit', '-q', '-m', 'base');
+    const wt = createMissionWorktree(repoDir, 'cleanup');
+    writeFileSync(join(wt.workingDirectory, 'b.txt'), 'b\n');
+    git(wt.workingDirectory, 'add', 'b.txt');
+    git(wt.workingDirectory, 'commit', '-q', '-m', 'work');
+    expect(writeProtectedMcpConfig('hsess-clean', { er0s: { command: 'node', args: ['server.js'] } })).toBeDefined();
+
+    const store = new CommandCenterStore(join(root, 'plan-cleanup.json'));
+    const state = store.getState();
+    const plan = {
+      id: 'plan-clean',
+      sessionId: 'ses-clean',
+      projectId: 'prj-1',
+      objective: 'Docs',
+      steps: [step('s1', 'running')],
+      evidence: [],
+      stage: 'execution',
+    } as unknown as OrchestrationPlan;
+    state.orchestrationPlans.push(plan);
+    state.repositories.push({ id: 'rep-clean', projectId: 'prj-1', localPath: repoDir } as unknown as Repository);
+    const session = {
+      id: 'hsess-clean',
+      paneId: 'w9:p7',
+      cliId: 'claude-code',
+      cliName: 'Claude Code',
+      workingDirectory: wt.workingDirectory,
+      branchName: wt.branchName,
+      baseCommitSha: wt.baseCommitSha,
+      planId: plan.id,
+      stepId: 's1',
+      terminalBuffer: [],
+      state: 'completed',
+    } as unknown as HerdrSession;
+    const monitor = new HerdrLiveMonitor(store);
+    const advance = (monitor as unknown as {
+      advanceLinkedPlanStepAndAutoLearn(s: HerdrSession, ts: string): Promise<void>;
+    }).advanceLinkedPlanStepAndAutoLearn.bind(monitor);
+
+    await advance(session, new Date().toISOString());
+
+    expect(plan.steps[0].status).toBe('completed');
+    expect(existsSync(wt.workingDirectory)).toBe(false);
+    expect(existsSync(join(process.env.HOME as string, '.vdo', 'mcp', 'hsess-clean'))).toBe(false);
+    expect(session.worktreeClosedAt).toBeTruthy();
+  });
+
+  it('leaves no mission worktree behind after a whole plan closes', async () => {
+    spawnHerdrPane.mockClear();
+    machine.reading = { load1: 1, diskUsedPct: 40, swapUsedMb: 0 };
+    const worktreesRoot = join(process.env.HOME as string, '.vdo', 'worktrees');
+    const before = new Set(existsSync(worktreesRoot) ? readdirSync(worktreesRoot) : []);
+    const repoDir = join(root, 'whole-plan');
+    mkdirSync(repoDir, { recursive: true });
+    git(repoDir, 'init', '-q', '-b', 'main');
+    writeFileSync(join(repoDir, 'a.txt'), 'a\n');
+    git(repoDir, 'add', 'a.txt');
+    git(repoDir, 'commit', '-q', '-m', 'base');
+
+    const store = new CommandCenterStore(join(root, 'whole-plan.json'));
+    const state = store.getState();
+    const plan = {
+      id: 'plan-whole',
+      sessionId: 'ses-whole',
+      projectId: 'prj-1',
+      objective: 'Docs',
+      steps: [
+        { ...step('s1', 'running'), verticalId: 'v10-documentation' },
+        { ...step('s2', 'pending', ['s1']), verticalId: 'v10-documentation' },
+      ],
+      evidence: [],
+      stage: 'execution',
+    } as unknown as OrchestrationPlan;
+    state.orchestrationPlans.push(plan);
+    state.repositories.push({ id: 'rep-whole', projectId: 'prj-1', localPath: repoDir } as unknown as Repository);
+    const monitor = new HerdrLiveMonitor(store);
+    const advance = (monitor as unknown as {
+      advanceLinkedPlanStepAndAutoLearn(s: HerdrSession, ts: string): Promise<void>;
+    }).advanceLinkedPlanStepAndAutoLearn.bind(monitor);
+
+    const first = createMissionWorktree(repoDir, 'first-step');
+    writeFileSync(join(first.workingDirectory, 'b.txt'), 'b\n');
+    git(first.workingDirectory, 'add', 'b.txt');
+    git(first.workingDirectory, 'commit', '-q', '-m', 'first');
+    const firstSession = {
+      id: 'hsess-first',
+      paneId: 'w9:p11',
+      cliId: 'claude-code',
+      cliName: 'Claude Code',
+      workingDirectory: first.workingDirectory,
+      branchName: first.branchName,
+      baseCommitSha: first.baseCommitSha,
+      planId: plan.id,
+      stepId: 's1',
+      terminalBuffer: [],
+      state: 'completed',
+    } as unknown as HerdrSession;
+
+    await advance(firstSession, new Date().toISOString());
+    expect(plan.steps[0].status).toBe('completed');
+    const secondSession = store
+      .getState()
+      .herdrSessions.find((candidate) => candidate.planId === plan.id && candidate.stepId === 's2');
+    expect(secondSession).toBeTruthy();
+    expect(existsSync(first.workingDirectory)).toBe(false);
+
+    writeFileSync(join(secondSession!.workingDirectory, 'c.txt'), 'c\n');
+    git(secondSession!.workingDirectory, 'add', 'c.txt');
+    git(secondSession!.workingDirectory, 'commit', '-q', '-m', 'second');
+    secondSession!.state = 'completed';
+    await advance(secondSession!, new Date().toISOString());
+
+    expect(plan.steps.every((entry) => entry.status === 'completed')).toBe(true);
+    expect(existsSync(secondSession!.workingDirectory)).toBe(false);
+    expect(readdirSync(worktreesRoot).filter((dir) => !before.has(dir))).toEqual([]);
   });
 });
