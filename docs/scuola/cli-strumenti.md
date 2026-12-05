@@ -25,8 +25,6 @@ Versione breve. Studio fatto il 4/12/2026 sui sorgenti veri (cloni `--depth 1` i
 | `nextest-rs/nextest` | 3.4k | 4/12/2026 | 0.9.152 (13/11) | MIT o Apache-2.0 | Codici di uscita documentati come contratto; `AGENTS.md` lungo (320 righe) per chi scrive codice con un LLM. |
 | `oclif/core` | 0.3k | 2/12/2026 | 5.1.15 (2/12) | MIT | Il framework TS dietro le CLI di Salesforce e Heroku: errore con codice di uscita, `strict` e `exactOptionalPropertyTypes`. |
 
-Nota onesta: `oclif/core` ha poche stelle perché è un framework dietro prodotti grandi. Lo teniamo come unico esempio TypeScript. Per `cargo` le release escono con Rust, non dal repo.
-
 ## 3. I pattern
 
 ### P1. Il codice di uscita è un contratto: un tipo, un solo punto di decisione (8/10)
@@ -107,9 +105,9 @@ export class ExitError extends CLIError implements OclifError {
   }
 ```
 
-### P2. Una pipe chiusa non è un errore: si esce in silenzio (6/10)
+### P2. Una pipe chiusa non è un errore: si esce in silenzio (8/10)
 
-Usano il pattern: ripgrep, fd, bat, uv, jj, just. Il caso è `tool | head`: chi legge chiude e la scrittura fallisce con `BrokenPipe`. Lo strumento esce con 0 (o con un codice proprio) e non scrive niente su stderr. bat ha anche un test dedicato (P5).
+Usano il pattern: ripgrep, fd, bat, uv, jj, just, nextest e oclif/core. Il caso è `tool | head`: chi legge chiude e la scrittura fallisce con `BrokenPipe`. Lo strumento esce con 0 (o con un codice proprio) e non scrive niente su stderr. bat ha anche un test dedicato (P5). clap fa la stessa cosa ma solo sull'uscita degli errori, quindi non lo contiamo.
 
 **Esempio**: `ripgrep` `crates/core/main.rs:47-61` (Unlicense OR MIT)
 ```rust
@@ -208,7 +206,7 @@ fn auxiliary_output_does_not_panic_on_closed_stdout() {
 
 ### P6. I commenti spiegano il perché e rimandano al problema (8/10)
 
-Almeno 10 righe di commento con un link a un issue o a una pull request in: ripgrep (232), uv (383), cargo (203), jj (80), nextest (20), clap (17), bat (15), fd (10). Il commento dice perché la scelta è strana. Non racconta cosa fa la riga sotto.
+Criterio: righe di commento (`//`, `#`, `--`, `<!--`) nei file di codice (`.rs`, `Cargo.toml`, `clippy.toml`, `.clippy.toml`, `Cross.toml`) che citano un issue o una pull request, con il link completo o con `#<numero>`. Almeno 10 in: ripgrep (234), uv (399), cargo (274), jj (102), bat (30), nextest (23), clap (19), fd (18). Il commento dice perché la scelta è strana. Non racconta cosa fa la riga sotto.
 
 **Esempio**: `ripgrep` `crates/core/messages.rs:45-56` (Unlicense OR MIT)
 ```rust
@@ -226,9 +224,9 @@ Almeno 10 righe di commento con un link a un issue o a una pull request in: ripg
             // See: https://github.com/BurntSushi/ripgrep/issues/1966
 ```
 
-### P7. I lint hanno un motivo scritto, e vietano per nome le cose rischiose (4/10)
+### P7. I lint hanno un motivo scritto, e vietano per nome le cose rischiose (5/10)
 
-`clap`, `uv`, `cargo` e `jj` hanno lint di workspace in `Cargo.toml`. `clap`, `cargo` e `uv` hanno anche `disallowed-methods` e `disallowed-types` in `clippy.toml`, con `reason` e a volte `replacement`. Chi rompe la regola vede perché. Gli errori nei test sono permessi (`allow-unwrap-in-tests`, `allow-print-in-tests`).
+`clap`, `uv`, `cargo`, `jj` e `nextest` hanno lint di workspace in `Cargo.toml`. `clap`, `cargo` e `uv` hanno anche `disallowed-methods` e `disallowed-types` in `clippy.toml`, con `reason` e a volte `replacement`. Chi rompe la regola vede perché. Gli errori nei test sono permessi (`allow-unwrap-in-tests`, `allow-print-in-tests`).
 
 **Esempio**: `cargo` `clippy.toml:1-6` (MIT OR Apache-2.0)
 ```toml
@@ -252,7 +250,7 @@ disallowed-methods = [
     { path = "std::result::Result::map_or", reason = "prefer `map(..).unwrap_or(..)` for legibility" },
 ```
 
-Attenzione, onestà sui dati: nessuno dei dieci vieta `unwrap_used` con il lint. Lo evitano per convenzione (`AGENTS.md` di uv: «AVOID `panic!`, `unreachable!`, `.unwrap()`»). Per er0s resta una regola nostra, più severa della scuola.
+Nessuno dei dieci vieta `unwrap_used` con il lint; uv lo vieta per convenzione nel suo `AGENTS.md` («AVOID `panic!`, `unreachable!`, `.unwrap()`»). Per er0s la regola resta più severa della scuola.
 
 ### P8. La configurazione ha una cartella standard e un override da ambiente (6/10)
 
@@ -286,19 +284,19 @@ ripgrep, clap e jj hanno `AI_POLICY.md`. uv e nextest hanno `AGENTS.md` con rego
 - ALWAYS check if a new or modified test needs a `#[cfg(feature = "test-...")]` gate
 ```
 
-**Esempio**: `nextest` `AGENTS.md:15-20` (MIT OR Apache-2.0)
+**Esempio**: `nextest` `AGENTS.md:22-27` (MIT OR Apache-2.0)
 ```markdown
-### Correctness over convenience
+### User experience as a primary driver
 
-- Model the full error space—no shortcuts or simplified error handling.
-- Handle all edge cases, including race conditions, signal timing, and platform differences.
-- Use the type system to encode correctness constraints.
-- Prefer compile-time guarantees over runtime checks where possible.
+- Provide structured, helpful error messages using `miette` for rich diagnostics.
+- Make progress reporting responsive and informative.
+- Maintain consistency across platforms even when underlying OS capabilities differ. Use OS-native logic rather than trying to emulate Unix on Windows (or vice versa).
+- Write user-facing messages in clear, present tense: "Nextest now supports..." not "Nextest now supported..."
 ```
 
-### P10. Il segnale Ctrl+C finisce con 130 e senza pasticci (5/10)
+### P10. Il segnale Ctrl+C finisce con 130 e senza pasticci (6/10)
 
-fd, uv, jj, cargo e just gestiscono SIGINT in modo esplicito. fd, in `src/exit_codes.rs`, ripristina il comportamento di default e rilancia il segnale, così la shell vede la morte per SIGINT.
+fd, uv, jj, cargo, just e nextest gestiscono SIGINT in modo esplicito. fd, in `src/exit_codes.rs`, ripristina il comportamento di default e rilancia il segnale, così la shell vede la morte per SIGINT.
 
 ## 4. Anti-pattern: come non si scrive
 

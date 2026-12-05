@@ -10,15 +10,15 @@ Source of the rules and the examples with file and line: `docs/scuola/cli-strume
 ## Rules
 
 1. Exit codes are a contract (8/10). Define them once as an enum or constants with a doc comment per value. Functions return a typed error with `?`. Only `main` maps the error to a number and a message. Never call `process::exit` or `process.exit` elsewhere.
-2. Document the codes next to the command help. Unknown failures are 1, usage errors are 2, a signal death keeps the signal code (SIGINT is 130).
-3. A closed pipe is not an error (6/10). `tool | head -n 0` exits quietly, with no stderr output and no panic. Handle `BrokenPipe` in `main` and in the print helper.
+2. Document the codes next to the command help. Unknown failures are 1, usage errors are 2, a signal death keeps the signal code (SIGINT is 130; 6/10 handle it explicitly).
+3. A closed pipe is not an error (8/10). `tool | head -n 0` exits quietly, with no stderr output and no panic. Handle `BrokenPipe` in `main` and in the print helper.
 4. All output goes through one object or macro (5/10). Data on stdout, messages and errors on stderr. Raw `println!` and `console.log` are forbidden outside that module. Keep `--quiet` and `--verbose` levels in the same place.
 5. Declare arguments with derive and doc comments (5/10). The field comment is the `--help` text. Every flag has a help line. Every error says what failed, on which input, and what to do (`hint:`).
 6. Colors only when stdout is a terminal and `NO_COLOR` is unset. Offer `--color=auto|always|never`.
 7. Config lives in the platform folder (XDG, Windows known folders) and can be forced with an environment variable (6/10). Read environment variables in one function only.
 8. Tests live in `tests/`, run the real program, and compare the whole output: stdout, stderr and exit status (9/9 have a `tests/` folder, 5/9 snapshot). A regression test says in its comment which bug it prevents and links the issue.
 9. Comments explain why and link the issue or pull request (8/10). No step narration, no mention of the conversation or of earlier versions of the code.
-10. Lints carry a reason (4/10). Put dangerous calls in `disallowed-methods` with `reason` and `replacement`. Allow print, dbg and unwrap only in tests (`allow-*-in-tests`).
+10. Lints carry a reason (5/10). Put dangerous calls in `disallowed-methods` with `reason` and `replacement`. Allow print, dbg and unwrap only in tests (`allow-*-in-tests`).
 11. Keep `CONTRIBUTING.md`, `CHANGELOG.md` and an `AGENTS.md` with the exact test commands in the repo (AGENTS or an AI policy: 5/10).
 
 ## Before you hand in
