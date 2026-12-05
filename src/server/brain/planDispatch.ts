@@ -3,7 +3,7 @@ import type { AgentRun, HerdrSession, OrchestrationPlan, OrchestrationStep } fro
 import { buildHerdrPlanRouting, getHerdrCliDefinition, spawnHerdrPane } from '../integrations/herdr';
 import { buildApprovedMcpServers, materializeMissionContext } from '../integrations/missionContextMaterializer';
 import { type ProtectedMcpConfig, verifyProtectedMcpConfig, writeProtectedMcpConfig } from '../integrations/protectedMcpConfig';
-import { machineWaitReason, readMachine } from '../integrations/machineLoad';
+import { machineWaitReason, readMachine, runningHeavyPanes } from '../integrations/machineLoad';
 import { createMissionWorktree } from '../integrations/missionWorktree';
 import { dispatchOpenHandsRun } from '../integrations/openhands';
 import { emitOtelSpan } from '../integrations/telemetryAndAlerts';
@@ -13,7 +13,8 @@ import type { CommandCenterStore } from '../store';
 import { retrieveScopedMemory, selectBestAgentForVertical } from './engine';
 import { type ProtectedGuardConfig, verifyProtectedGuardConfig, writeProtectedGuardConfig } from '../integrations/protectedGuardConfig';
 import { proofLabelForSession, remoteProofInstructions } from '../integrations/remoteProof';
-import { buildClaudeLaunchArgs, verticalIsReview, verticalNeedsRemoteProof } from './launchPolicy';
+import { buildClaudeLaunchArgs, verticalIsHeavy, verticalIsReview, verticalNeedsRemoteProof } from './launchPolicy';
+import { PROOF_QUEUE_RANK, proofQueueClassOf, proofQueueLineForStep } from './proofQueue';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -71,7 +72,12 @@ export async function dispatchPlanSteps(
     }
   }
 
-  for (const step of steps) {
+  // The single queue decides who starts when a slot is free: a release, then a correction, then normal work.
+  const orderedSteps = [...steps].sort(
+    (a, b) => PROOF_QUEUE_RANK[proofQueueClassOf(a)] - PROOF_QUEUE_RANK[proofQueueClassOf(b)],
+  );
+
+  for (const step of orderedSteps) {
     const agent =
       (step.assignedAgentId
         ? state.agents.find((a) => a.id === step.assignedAgentId)
@@ -88,18 +94,23 @@ export async function dispatchPlanSteps(
         'claude-code';
       const profile = getHerdrCliDefinition(cliId);
       // C-CARICO, C-DISCO, C-CODA-PESANTE: a heavy pane waits while the machine is busy; the monitor retries it.
-      if (profile?.binary === 'claude' && verticalNeedsRemoteProof(step.verticalId)) {
-        const heavyRunning = state.herdrSessions.filter((s) => s.remoteProofLabel && (s.state === 'running' || s.state === 'awaiting_input')).length;
+      if (profile?.binary === 'claude' && verticalIsHeavy(step.verticalId)) {
+        const heavyRunning = runningHeavyPanes(state.herdrSessions, verticalIsHeavy);
         const wait = machineWaitReason(readMachine(), heavyRunning);
         if (wait) {
           step.status = 'ready';
           step.waitingForMachine = true;
-          step.outputSummary = `Waiting to start: ${wait}. Kepler retries by itself.`;
+          step.waitingSince ??= ts;
+          // The single queue decides who runs next: a release passes corrections and normal work.
+          step.outputSummary =
+            proofQueueLineForStep(state.orchestrationPlans, step.id, { proofsRunning: heavyRunning, reason: wait }) ??
+            `Waiting to start: ${wait}. Kepler retries by itself.`;
           runtimeNotice = step.outputSummary;
           continue;
         }
       }
       step.waitingForMachine = undefined;
+      step.waitingSince = undefined;
       const stepStarted = Date.now();
       const sessionId = `hsess-${randomUUID().slice(0, 8)}`;
 

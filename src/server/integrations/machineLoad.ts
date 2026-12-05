@@ -55,3 +55,13 @@ export function machineWaitReason(reading: MachineReading, heavyPanesRunning: nu
   if (heavyPanesRunning >= limits.maxHeavyPanes) return `${heavyPanesRunning} heavy panes already run (limit ${limits.maxHeavyPanes})`;
   return undefined;
 }
+
+/** Heavy panes (soliso proofs and release panes) running now: they already occupy the queue's first slots. */
+export function runningHeavyPanes(
+  sessions: { remoteProofLabel?: string; verticalId?: string; state?: string }[],
+  isHeavyVertical: (verticalId: string | undefined) => boolean,
+): number {
+  return sessions.filter(
+    (s) => (s.remoteProofLabel || isHeavyVertical(s.verticalId)) && (s.state === 'running' || s.state === 'awaiting_input'),
+  ).length;
+}

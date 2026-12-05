@@ -6,6 +6,8 @@ import type {
   OrchestrationStep,
 } from '../../shared/commandCenter';
 import { dispatchPlanSteps } from '../brain/planDispatch';
+import { verticalIsHeavy } from '../brain/launchPolicy';
+import { applyProofQueuePositions } from '../brain/proofQueue';
 import { realtimeBus } from '../realtimeBus';
 import { redactSecrets } from '../security';
 import type { CommandCenterStore } from '../store';
@@ -20,6 +22,7 @@ import {
   parseHerdrOsc7501Events,
   stopHerdrPane,
 } from './herdr';
+import { machineWaitReason, readMachine, runningHeavyPanes } from './machineLoad';
 import { hasCommitsSince, headCommitSha } from './missionWorktree';
 import { resolveWorktreeStep } from './remoteProof';
 import { dispatchOperationalAlert, emitOtelSpan } from './telemetryAndAlerts';
@@ -292,9 +295,25 @@ export class HerdrLiveMonitor {
 
   /** Starts the steps that waited for a quieter machine; dispatch checks the machine again before each launch. */
   private async retryWaitingSteps(): Promise<void> {
-    for (const plan of this.store.getState().orchestrationPlans) {
-      const waiting = plan.steps.filter((s) => s.waitingForMachine && s.status === 'ready');
-      if (waiting.length === 0) continue;
+    const state = this.store.getState();
+    const someoneWaits = state.orchestrationPlans.some((p) => p.steps.some((s) => s.waitingForMachine && s.status === 'ready'));
+    if (!someoneWaits) return;
+    const heavyRunning = runningHeavyPanes(state.herdrSessions, verticalIsHeavy);
+    const reason = machineWaitReason(readMachine(), heavyRunning);
+    // One queue across every plan: refresh each waiting step with its place and estimate, then start
+    // them in that order, so a release passes corrections and normal work wherever they are.
+    const positions = applyProofQueuePositions(state.orchestrationPlans, { proofsRunning: heavyRunning, reason });
+    const rank = new Map(positions.map((p) => [p.stepId, p.position]));
+    const byPlan = state.orchestrationPlans
+      .map((plan) => ({
+        plan,
+        waiting: plan.steps
+          .filter((s) => s.waitingForMachine && s.status === 'ready')
+          .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0)),
+      }))
+      .filter((entry) => entry.waiting.length > 0)
+      .sort((a, b) => (rank.get(a.waiting[0]!.id) ?? 0) - (rank.get(b.waiting[0]!.id) ?? 0));
+    for (const { plan, waiting } of byPlan) {
       try {
         await dispatchPlanSteps(this.store, plan, waiting, { email: 'herdr-monitor@kepler.local' });
       } catch {

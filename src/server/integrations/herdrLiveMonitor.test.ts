@@ -228,4 +228,68 @@ describe('HerdrLiveMonitor step advance', () => {
     expect(plan.steps[1].outputSummary).toContain('2 heavy panes already run');
     expect(spawnHerdrPane).not.toHaveBeenCalled();
   });
+
+  it('runs a release waiting step before a normal one, whichever plan it is in', async () => {
+    spawnHerdrPane.mockClear();
+    machine.reading = { load1: 1, diskUsedPct: 40, swapUsedMb: 0 };
+    const { plan, session, monitor } = setup('ordered-queue');
+    const state = (monitor as unknown as { store: CommandCenterStore }).store.getState();
+
+    // The normal step is in the first plan; the release step arrived later, in a second plan.
+    plan.steps = [
+      {
+        id: 's-normal',
+        order: 1,
+        title: 'normal proof',
+        verticalId: 'v02-backend',
+        dependsOnStepIds: [],
+        status: 'ready',
+        waitingForMachine: true,
+        waitingSince: '2026-12-05T09:00:00.000Z',
+        evidence: [],
+      },
+    ];
+    const releasePlan = {
+      id: 'plan-release',
+      sessionId: 'ses-2',
+      projectId: 'prj-1',
+      objective: 'Release',
+      steps: [
+        {
+          id: 's-release',
+          order: 1,
+          title: 'release proof',
+          verticalId: 'v12-release',
+          dependsOnStepIds: [],
+          status: 'ready',
+          waitingForMachine: true,
+          waitingSince: '2026-12-05T09:59:00.000Z',
+          evidence: [],
+        },
+      ],
+      evidence: [],
+      stage: 'execution',
+    } as unknown as OrchestrationPlan;
+    state.orchestrationPlans.push(releasePlan);
+
+    // One heavy pane already runs, so the machine has a single free slot for the two waiting steps.
+    state.herdrSessions.push({
+      ...session,
+      id: 'hsess-busy',
+      paneId: 'busy',
+      state: 'running',
+      remoteProofLabel: 'kep-busy',
+      planId: undefined,
+      stepId: undefined,
+    } as unknown as HerdrSession);
+
+    await monitor.tick();
+
+    // The release took the free slot; the normal step kept waiting and shows its place.
+    expect(releasePlan.steps[0].status).toBe('running');
+    expect(plan.steps[0].status).toBe('ready');
+    expect(plan.steps[0].waitingForMachine).toBe(true);
+    expect(plan.steps[0].outputSummary).toContain('normal work');
+    expect(spawnHerdrPane).toHaveBeenCalledTimes(1);
+  });
 });
