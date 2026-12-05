@@ -343,7 +343,7 @@ export function HerdrSetupBanner({
               {showAddMachine && canGovern && (
                 <form
                   onSubmit={(e) => void handleAddMachine(e)}
-                  style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr 0.9fr 72px auto', gap: 6, alignItems: 'center' }}
+                  className="kp-ssh-form-grid"
                 >
                   <input
                     aria-label="Remote machine label"

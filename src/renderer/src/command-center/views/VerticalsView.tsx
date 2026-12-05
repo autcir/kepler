@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from 'react';
 import { Plus, Save, Search, ShieldAlert, Trash2 } from 'lucide-react';
 import type {
   Agent,
@@ -96,6 +96,12 @@ export function VerticalsView({
     setEditMaxCost(String(v.operationalLimits.maxCostPerRunUsd));
     setEditStatus(v.status);
   }
+
+  useEffect(() => {
+    if (detailTab === 'config' && active && editDraftId !== active.id) {
+      loadEditDraft(active);
+    }
+  }, [detailTab, active, editDraftId]);
 
   async function handleCreateVertical(e: FormEvent): Promise<void> {
     e.preventDefault();
@@ -248,7 +254,7 @@ export function VerticalsView({
             <label className="cc-label">Routing Keywords (comma separated)</label>
             <input className="cc-input" placeholder="finops, billing, cost, metrics" value={newKeywords} onChange={(e) => setNewKeywords(e.target.value)} />
           </div>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, minHeight: 40, cursor: 'pointer' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, minHeight: 'var(--cc-touch-min)', cursor: 'pointer' }}>
             <input type="checkbox" checked={newCanBlock} onChange={(e) => setNewCanBlock(e.target.checked)} />
             Grant blocking authority on high-risk operations (Security Gate)
           </label>
@@ -259,7 +265,7 @@ export function VerticalsView({
         </form>
       </SideSheet>
 
-      <div className="cc-grid-main-side" style={{ gridTemplateColumns: 'minmax(280px, 0.9fr) minmax(0, 1.5fr)' }}>
+      <div className="cc-grid-main-side">
         <div className="cc-panel">
           <div className="cc-panel-head">
             <h2 className="cc-panel-title">Verticals ({filtered.length})</h2>
@@ -497,7 +503,6 @@ export function VerticalsView({
 
                 {detailTab === 'config' && (
                   <form onSubmit={handleSaveConfig}>
-                    {editDraftId !== active.id && (() => { loadEditDraft(active); return null; })()}
                     <div className="cc-grid-2">
                       <div className="cc-field">
                         <label className="cc-label">Operational Status</label>

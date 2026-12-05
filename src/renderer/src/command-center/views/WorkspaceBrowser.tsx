@@ -324,7 +324,7 @@ export function WorkspaceBrowser({ width, obscured, sessionLabel, sessionId, bas
               >
                 <input
                   className="cc-input"
-                  style={{ height: 28, fontSize: 11.5 }}
+                  style={{ fontSize: 11.5 }}
                   placeholder="Element or area (e.g. header CTA, login card, mobile drawer)…"
                   value={fixTargetHint}
                   onChange={(e) => setFixTargetHint(e.target.value)}
@@ -332,7 +332,7 @@ export function WorkspaceBrowser({ width, obscured, sessionLabel, sessionId, bas
                 <div className="vdo-browser-row">
                   <input
                     className="cc-input"
-                    style={{ height: 28, fontSize: 11.5 }}
+                    style={{ fontSize: 11.5 }}
                     placeholder="Describe the visual or UX fix for the agent…"
                     required
                     value={fixNote}

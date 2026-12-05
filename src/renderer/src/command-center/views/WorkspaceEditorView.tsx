@@ -174,7 +174,7 @@ function CodeSurface({ file, projectId, onEdit, jump, onDefinition }: {
                 <input
                   aria-label="Lookup workspace symbol"
                   className="cc-input cc-mono"
-                  style={{ height: 26, fontSize: 11.5, width: 170 }}
+                  style={{ fontSize: 11.5, width: 170 }}
                   placeholder="Lookup symbol…"
                   value={symbolQuery}
                   onChange={(e) => setSymbolQuery(e.target.value)}
@@ -260,6 +260,7 @@ interface WorkspaceEditorProps {
   onAskAboutFolder?: (root: string) => Promise<void>;
   onToggleTasks?: () => void;
   onOpenPreview?: (url: string, root: string) => void;
+  active?: boolean;
 }
 
 function buildDirectoryEntries(allPaths: string[], currentDir: string): WorkspaceEntry[] {
@@ -297,6 +298,7 @@ export function WorkspaceEditorView({
   folderRequest = 0,
   onAskAboutFolder,
   onOpenPreview,
+  active: isViewActive = true,
 }: WorkspaceEditorProps) {
   const bridge = window.yoji?.workspaceEditor;
   const [root, setRoot] = useState('');
@@ -696,7 +698,11 @@ export function WorkspaceEditorView({
       }
     }}>
       <header className="vdo-workspace-actions">
-        <h1 className="kp-editor-heading">Editor</h1>
+        {isViewActive ? (
+          <h1 className="kp-editor-heading">Editor</h1>
+        ) : (
+          <span className="kp-editor-heading" aria-hidden="true">Editor</span>
+        )}
         {bridge ? (
           <button type="button" className="cc-btn cc-btn-primary kp-touch-btn" disabled={busy} onClick={() => void run(openFolder)}>
             {directoryHint && root !== directoryHint ? 'Open mission folder' : 'Open folder'}

@@ -319,7 +319,7 @@ export function OverviewView({
               onAction={() => onNavigate('governance')}
             />
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(195px, 100%), 1fr))' }}>
               {(overview?.integrations ?? []).map((item) => (
                 <div
                   key={item.id}

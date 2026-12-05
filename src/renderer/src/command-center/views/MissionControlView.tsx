@@ -115,6 +115,8 @@ import {
   LEFT_WIDTH_MIN,
   RIGHT_WIDTH_MAX,
   RIGHT_WIDTH_MIN,
+  TERMINAL_HEIGHT_MAX,
+  TERMINAL_HEIGHT_MIN,
   clampLeftWidth,
   clampRightWidth,
   clampTerminalHeight,
@@ -345,6 +347,27 @@ export function MissionControlView({
     }
   }, [layoutPrefs]);
 
+  useEffect(() => {
+    const leftMq = window.matchMedia('(max-width: 819px)');
+    const rightMq = window.matchMedia('(max-width: 1019px)');
+    const onLeftChange = (e: MediaQueryListEvent) => {
+      if (e.matches) {
+        setLayoutPrefs((prev) => (prev.leftOpen ? { ...prev, leftOpen: false } : prev));
+      }
+    };
+    const onRightChange = (e: MediaQueryListEvent) => {
+      if (e.matches) {
+        setLayoutPrefs((prev) => (prev.rightOpen ? { ...prev, rightOpen: false } : prev));
+      }
+    };
+    leftMq.addEventListener('change', onLeftChange);
+    rightMq.addEventListener('change', onRightChange);
+    return () => {
+      leftMq.removeEventListener('change', onLeftChange);
+      rightMq.removeEventListener('change', onRightChange);
+    };
+  }, []);
+
   const sidebarOpen = layoutPrefs.leftOpen;
   const leftWidth = layoutPrefs.leftWidth;
   const rightOpen = layoutPrefs.rightOpen;
@@ -411,6 +434,9 @@ export function MissionControlView({
     if (requestedView === 'workflows') {
       setWorkflowsOpened(true);
       setLayoutPrefs((prev) => ({ ...prev, rightTab: 'inspector' }));
+    }
+    if (window.matchMedia('(max-width: 819px)').matches) {
+      setLayoutPrefs((prev) => (prev.leftOpen ? { ...prev, leftOpen: false } : prev));
     }
   }, [requestedView, navigationRevision]);
 
@@ -665,11 +691,18 @@ export function MissionControlView({
         setSelectedWorkflowId(null);
         setSelectedPlanId(null);
         setCenterMode('agent_thread');
+      } else if (e.key === 'Escape') {
+        if (window.matchMedia('(max-width: 819px)').matches && sidebarOpen) {
+          setSidebarOpen(false);
+        } else if (window.matchMedia('(max-width: 1019px)').matches && rightOpen) {
+          setBrowserOpen(false);
+          setRightOpen(false);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setSidebarOpen, setRightOpen, setTerminalOpen]);
+  }, [setSidebarOpen, setRightOpen, setTerminalOpen, sidebarOpen, rightOpen]);
 
   // Split Pane Drag Handlers
   const startLeftResize = (e: ReactMouseEvent) => {
@@ -2217,6 +2250,7 @@ export function MissionControlView({
           } else {
             setCenterMode(mode);
           }
+          if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
         }}
         onStartNewMission={(projectId, repoId) => {
           if (projectId !== undefined) handleSelectProjectContext(projectId || null);
@@ -2225,24 +2259,38 @@ export function MissionControlView({
           setSelectedWorkflowId(null);
           setSelectedPlanId(null);
           setCenterMode('agent_thread');
+          if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
         }}
-        onOpenMission={openMissionItem}
+        onOpenMission={(kind, id) => {
+          openMissionItem(kind, id);
+          if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
+        }}
         onFocusSession={(session) => {
           setSelectedSessionId(session.id);
           setRightTab('herdr');
           setTerminalOpen(true);
         }}
-        onOpenProjectSpace={onOpenProjectSpace}
+        onOpenProjectSpace={(projectId) => {
+          onOpenProjectSpace(projectId);
+          if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
+        }}
         onSelectVertical={(verticalId) => {
           setSelectedVerticalId(verticalId);
           setCenterMode('agent_thread');
+          if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
         }}
         onBindVerticalCli={(verticalId, cliId) => void handleBindVerticalCli(verticalId, cliId)}
         onQuickLaunchVertical={(vertical) => void handleQuickLaunchVertical(vertical)}
         onQuickLaunchAgent={(agent) => void handleQuickLaunchAgent(agent)}
         onSpawnSquad={() => void handleSpawnParallelSquad()}
-        onOpenAgentStudio={openAgentStudio}
-        onOpenWorkspaceOnboarding={() => setOnboardingOpen(true)}
+        onOpenAgentStudio={(mode) => {
+          openAgentStudio(mode);
+          if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
+        }}
+        onOpenWorkspaceOnboarding={() => {
+          setOnboardingOpen(true);
+          if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
+        }}
         pinnedSessionIds={pinnedSessionIds}
         onRenameConversation={handleRenameConversation}
         onPinConversation={handlePinConversation}
@@ -2294,7 +2342,7 @@ export function MissionControlView({
           activeCliLabel={boundProfile?.name || dockCliId}
           activePtyCount={activePtyCount}
           onExpandLeft={() => {
-            if (window.matchMedia('(max-width: 960px)').matches) {
+            if (window.matchMedia('(max-width: 1019px)').matches) {
               setBrowserOpen(false);
               setRightOpen(false);
             }
@@ -2306,7 +2354,7 @@ export function MissionControlView({
               setRightOpen(true);
             } else {
               const next = !rightOpen;
-              if (next && window.matchMedia('(max-width: 960px)').matches) {
+              if (next && window.matchMedia('(max-width: 1019px)').matches) {
                 setSidebarOpen(false);
               }
               setRightOpen(next);
@@ -2318,7 +2366,7 @@ export function MissionControlView({
             setBrowserOpen((prev) => {
               const next = !prev;
               if (next) {
-                if (window.matchMedia('(max-width: 960px)').matches) setSidebarOpen(false);
+                if (window.matchMedia('(max-width: 1019px)').matches) setSidebarOpen(false);
                 setRightOpen(true);
               }
               return next;
@@ -2356,6 +2404,7 @@ export function MissionControlView({
                   propertiesHost={workflowPropertiesHost}
                   onBrain={onWorkflowBrain}
                   initialBrief={workflowBrief}
+                  active={centerMode === 'workflows'}
                 />
               </div>
             )}
@@ -2415,6 +2464,7 @@ export function MissionControlView({
                     setTasksOpen(terminalOpen || !tasksOpen);
                     setTerminalOpen(false);
                   }}
+                  active={centerMode === 'editor'}
                 />
               </div>
             )}
@@ -2846,8 +2896,9 @@ export function MissionControlView({
                                           {step.title}
                                         </span>
                                       </span>
-                                      <span className="ag-mission-sub cc-mono" style={{ flexShrink: 0 }}>
-                                        {cliProfile?.name || boundCliId} · {step.status}
+                                      <span className="ag-mission-sub cc-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                                        <span>{cliProfile?.name || boundCliId}</span>
+                                        <StepStateBadge status={step.status} />
                                       </span>
                                     </button>
                                     {isOpen && (
@@ -3409,9 +3460,28 @@ export function MissionControlView({
 
             {/* Unified IDE Store Themes is rendered inside SkillsMarketplaceView above when centerMode === 'themes' */}
 
-            {centerMode === 'editor' && tasksOpen && !terminalOpen &&
-              <div className="ag-resizer-h" role="separator" aria-orientation="horizontal"
-                aria-label="Resize task output" onMouseDown={startTerminalResize} />}
+            {centerMode === 'editor' && tasksOpen && !terminalOpen && (
+              <div
+                className="ag-resizer-h"
+                role="separator"
+                tabIndex={0}
+                aria-orientation="horizontal"
+                aria-label="Resize task output"
+                aria-valuemin={TERMINAL_HEIGHT_MIN}
+                aria-valuemax={TERMINAL_HEIGHT_MAX}
+                aria-valuenow={terminalHeight}
+                onMouseDown={startTerminalResize}
+                onKeyDown={(event) => {
+                  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown' && event.key !== 'Home' && event.key !== 'End') return;
+                  event.preventDefault();
+                  setTerminalHeight((h) => {
+                    if (event.key === 'Home') return TERMINAL_HEIGHT_MIN;
+                    if (event.key === 'End') return TERMINAL_HEIGHT_MAX;
+                    return h + (event.key === 'ArrowUp' ? 8 : -8);
+                  });
+                }}
+              />
+            )}
             <div className="vdo-task-dock" ref={setTaskHost} style={{ height: terminalHeight }}
               hidden={centerMode !== 'editor' || !tasksOpen || terminalOpen} />
 
@@ -3421,9 +3491,22 @@ export function MissionControlView({
                 <div
                   className="ag-resizer-h"
                   role="separator"
+                  tabIndex={0}
                   aria-orientation="horizontal"
                   aria-label="Resize terminal height"
+                  aria-valuemin={TERMINAL_HEIGHT_MIN}
+                  aria-valuemax={TERMINAL_HEIGHT_MAX}
+                  aria-valuenow={terminalHeight}
                   onMouseDown={startTerminalResize}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown' && event.key !== 'Home' && event.key !== 'End') return;
+                    event.preventDefault();
+                    setTerminalHeight((h) => {
+                      if (event.key === 'Home') return TERMINAL_HEIGHT_MIN;
+                      if (event.key === 'End') return TERMINAL_HEIGHT_MAX;
+                      return h + (event.key === 'ArrowUp' ? 8 : -8);
+                    });
+                  }}
                 />
                 <section
                   className="ag-terminal-drawer"
@@ -3603,7 +3686,7 @@ export function MissionControlView({
                           <input
                             aria-label="Worktree commit message"
                             className="cc-input"
-                            style={{ height: 26, fontSize: 11.5, flex: 1 }}
+                            style={{ fontSize: 12, flex: 1 }}
                             placeholder="feat: commit isolated agent worktree changes..."
                             value={herdrCommitMsg}
                             onChange={(e) => setHerdrCommitMsg(e.target.value)}
@@ -3791,7 +3874,7 @@ export function MissionControlView({
                 key={JSON.stringify([previewSession?.id, editorPreview?.url, editorPreview?.root])}
                 initialUrl={editorPreview?.url}
                 width={inspectorWidth}
-                obscured={paletteOpen || (sidebarOpen && window.matchMedia('(max-width: 820px)').matches)}
+                obscured={paletteOpen || (sidebarOpen && window.matchMedia('(max-width: 819px)').matches)}
                 sessionId={previewSession?.id}
                 baseCommitSha={previewSession?.baseCommitSha}
                 onEvidenceSaved={() => setBrowserEvidenceRevision((revision) => revision + 1)}

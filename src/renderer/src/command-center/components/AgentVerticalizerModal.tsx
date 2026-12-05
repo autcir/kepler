@@ -487,7 +487,7 @@ export function AgentVerticalizerModal({
                     <button
                       type="button"
                       className="kp-gold-cta"
-                      style={{ height: 28, fontSize: 11.5 }}
+                      style={{ fontSize: 11.5 }}
                       disabled={submitting || !yamlDraft.trim()}
                       onClick={() => void handleImportAgentYaml()}
                     >
@@ -1009,7 +1009,7 @@ export function AgentVerticalizerModal({
                 <button
                   type="button"
                   className="cc-btn"
-                  style={{ marginRight: 'auto', color: 'var(--cc-err)' }}
+                  style={{ marginRight: 'auto', color: 'var(--cc-danger)' }}
                   disabled={submitting}
                   onClick={() => void handleDeleteVertical(editingVerticalObj)}
                 >

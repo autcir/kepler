@@ -316,11 +316,11 @@ export function CommandCenterApp(): ReactElement {
 
   if (authError) {
     return (
-      <div className="cc-auth-page" data-cc-theme={themeId}>
+      <div className="cc-auth-page" data-cc-theme={themeId} data-cc-mode={activeTheme.mode}>
         <div className="cc-auth-card">
           <h1 className="cc-auth-title">Cannot connect to the Kepler workspace</h1>
           <p className="cc-auth-sub">{authError}</p>
-          <button type="button" className="cc-btn cc-btn-primary" onClick={() => void loadAuthStatus()}>
+          <button type="button" className="cc-btn cc-btn-primary kp-touch-btn" onClick={() => void loadAuthStatus()}>
             Retry Connection
           </button>
         </div>
@@ -330,7 +330,7 @@ export function CommandCenterApp(): ReactElement {
 
   if (!authStatus) {
     return (
-      <div className="cc-auth-page" data-cc-theme={themeId}>
+      <div className="cc-auth-page" data-cc-theme={themeId} data-cc-mode={activeTheme.mode}>
         <div className="cc-auth-card" role="status">
           <img width="42" height="42" src={keplerSymbol} alt="" />
           <h1 className="cc-auth-title">Kepler</h1>

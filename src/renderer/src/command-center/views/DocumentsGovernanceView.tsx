@@ -1082,7 +1082,7 @@ export function DocumentsGovernanceView({
               {modelRoutes.map((r) => <option key={r.id} value={r.id}>{r.name} ({r.modelId})</option>)}
             </select>
           </div>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, minHeight: 36, cursor: 'pointer' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, minHeight: 'var(--cc-touch-min)', cursor: 'pointer' }}>
             <input type="checkbox" checked={rtConfigured} onChange={(e) => setRtConfigured(e.target.checked)} />
             Provider credentials are configured in backend runtime
           </label>
@@ -1126,7 +1126,7 @@ export function DocumentsGovernanceView({
       </SideSheet>
 
       {govTab === 'integrations' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(340px, 100%), 1fr))', gap: 14 }}>
           {integrations.map((item) => {
             const draft = intEdits[item.id] ?? { endpointUrl: item.endpointUrl ?? '', secret: '' };
             const isNotImpl = item.status === 'not_implemented';
@@ -1208,42 +1208,44 @@ export function DocumentsGovernanceView({
                 <Shield size={13} aria-hidden="true" /> Add Team Member
               </button>
             </div>
-            <table className="cc-table">
-              <thead>
-                <tr>
-                  <th>Member</th>
-                  <th>Role (RBAC)</th>
-                  <th>Status</th>
-                  <th>Last Login</th>
-                </tr>
-              </thead>
-              <tbody>
-                {members.map((m) => (
-                  <tr key={m.id}>
-                    <td>
-                      <div style={{ fontWeight: 500 }}>{m.name}</div>
-                      <div className="cc-row-meta">{m.email}</div>
-                    </td>
-                    <td>
-                      <select
-                        className="cc-select"
-                        style={{ width: 135, padding: '3px 6px' }}
-                        value={m.role}
-                        disabled={m.id === currentUser.id}
-                        onChange={(e) => void handleRoleChange(m.id, e.target.value as Role)}
-                        aria-label={`Role for ${m.name}`}
-                      >
-                        {ROLES.map((r) => (
-                          <option key={r} value={r}>{r}</option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>{m.status}</td>
-                    <td className="cc-row-meta">{m.lastLoginAt ? new Date(m.lastLoginAt).toLocaleString() : 'Never'}</td>
+            <div className="kp-table-wrap">
+              <table className="cc-table">
+                <thead>
+                  <tr>
+                    <th>Member</th>
+                    <th>Role (RBAC)</th>
+                    <th>Status</th>
+                    <th>Last Login</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {members.map((m) => (
+                    <tr key={m.id}>
+                      <td>
+                        <div style={{ fontWeight: 500 }}>{m.name}</div>
+                        <div className="cc-row-meta">{m.email}</div>
+                      </td>
+                      <td>
+                        <select
+                          className="cc-select"
+                          style={{ width: 135, padding: '3px 6px' }}
+                          value={m.role}
+                          disabled={m.id === currentUser.id}
+                          onChange={(e) => void handleRoleChange(m.id, e.target.value as Role)}
+                          aria-label={`Role for ${m.name}`}
+                        >
+                          {ROLES.map((r) => (
+                            <option key={r} value={r}>{r}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>{m.status}</td>
+                      <td className="cc-row-meta">{m.lastLoginAt ? new Date(m.lastLoginAt).toLocaleString() : 'Never'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           <div className="cc-panel">
@@ -1312,43 +1314,45 @@ export function DocumentsGovernanceView({
               )}
 
               {invites.length > 0 && (
-                <table className="cc-table">
-                  <thead>
-                    <tr>
-                      <th>Email</th>
-                      <th>Role</th>
-                      <th>Status</th>
-                      <th>Expires</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {invites.map((inv) => (
-                      <tr key={inv.id}>
-                        <td className="cc-mono">{inv.email}</td>
-                        <td>{inv.role}</td>
-                        <td>
-                          <span className={`cc-status ${inv.status === 'pending' ? 'warn' : inv.status === 'accepted' ? 'ok' : 'danger'}`}>
-                            <span className="cc-status-dot" />
-                            {inv.status}
-                          </span>
-                        </td>
-                        <td className="cc-row-meta">{new Date(inv.expiresAt).toLocaleString()}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className="cc-btn cc-btn-sm cc-btn-ghost"
-                            disabled={busy}
-                            aria-label={`Revoke invite for ${inv.email}`}
-                            onClick={() => void handleRevokeInvite(inv)}
-                          >
-                            <Trash2 size={12} /> Revoke
-                          </button>
-                        </td>
+                <div className="kp-table-wrap">
+                  <table className="cc-table">
+                    <thead>
+                      <tr>
+                        <th>Email</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th>Expires</th>
+                        <th>Actions</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {invites.map((inv) => (
+                        <tr key={inv.id}>
+                          <td className="cc-mono">{inv.email}</td>
+                          <td>{inv.role}</td>
+                          <td>
+                            <span className={`cc-status ${inv.status === 'pending' ? 'warn' : inv.status === 'accepted' ? 'ok' : 'danger'}`}>
+                              <span className="cc-status-dot" />
+                              {inv.status}
+                            </span>
+                          </td>
+                          <td className="cc-row-meta">{new Date(inv.expiresAt).toLocaleString()}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="cc-btn cc-btn-sm cc-btn-ghost"
+                              disabled={busy}
+                              aria-label={`Revoke invite for ${inv.email}`}
+                              onClick={() => void handleRevokeInvite(inv)}
+                            >
+                              <Trash2 size={12} /> Revoke
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
           </div>
@@ -1389,47 +1393,49 @@ export function DocumentsGovernanceView({
               onAction={() => setShowAddRouteSheet(true)}
             />
           ) : (
-            <table className="cc-table">
-              <thead>
-                <tr>
-                  <th>Route</th>
-                  <th>Provider / Model</th>
-                  <th>Profile</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {modelRoutes.map((rt) => (
-                  <tr key={rt.id}>
-                    <td>
-                      <div style={{ fontWeight: 500 }}>{rt.name}</div>
-                      <div className="cc-row-meta cc-mono">Priority {rt.priority} · {rt.totalRequests} reqs</div>
-                    </td>
-                    <td className="cc-mono">{rt.provider} / {rt.modelId}</td>
-                    <td className="cc-row-meta">
-                      {rt.complexity} · cost:{rt.costTier} · {rt.latencyTier}
-                    </td>
-                    <td>
-                      <StepStateBadge
-                        status={rt.enabled && rt.configured ? 'ready' : 'waiting'}
-                        detail={rt.enabled ? (rt.configured ? 'active' : 'unconfigured') : 'disabled'}
-                      />
-                    </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button type="button" className="cc-btn cc-btn-sm" onClick={() => void handleToggleRoute(rt)}>
-                          {rt.enabled ? 'Disable' : 'Enable'}
-                        </button>
-                        <button type="button" className="cc-btn cc-btn-sm cc-btn-ghost" onClick={() => void handleDeleteRoute(rt.id)} aria-label={`Delete route ${rt.name}`}>
-                          <Trash2 size={12} aria-hidden="true" />
-                        </button>
-                      </div>
-                    </td>
+            <div className="kp-table-wrap">
+              <table className="cc-table">
+                <thead>
+                  <tr>
+                    <th>Route</th>
+                    <th>Provider / Model</th>
+                    <th>Profile</th>
+                    <th>Status</th>
+                    <th>Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {modelRoutes.map((rt) => (
+                    <tr key={rt.id}>
+                      <td>
+                        <div style={{ fontWeight: 500 }}>{rt.name}</div>
+                        <div className="cc-row-meta cc-mono">Priority {rt.priority} · {rt.totalRequests} reqs</div>
+                      </td>
+                      <td className="cc-mono">{rt.provider} / {rt.modelId}</td>
+                      <td className="cc-row-meta">
+                        {rt.complexity} · cost:{rt.costTier} · {rt.latencyTier}
+                      </td>
+                      <td>
+                        <StepStateBadge
+                          status={rt.enabled && rt.configured ? 'ready' : 'waiting'}
+                          detail={rt.enabled ? (rt.configured ? 'active' : 'unconfigured') : 'disabled'}
+                        />
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button type="button" className="cc-btn cc-btn-sm" onClick={() => void handleToggleRoute(rt)}>
+                            {rt.enabled ? 'Disable' : 'Enable'}
+                          </button>
+                          <button type="button" className="cc-btn cc-btn-sm cc-btn-ghost" onClick={() => void handleDeleteRoute(rt.id)} aria-label={`Delete route ${rt.name}`}>
+                            <Trash2 size={12} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}
@@ -1582,33 +1588,35 @@ export function DocumentsGovernanceView({
               />
             ) : (
               <>
-                <table className="cc-table">
-                  <thead>
-                    <tr>
-                      <th>Timestamp</th>
-                      <th>Actor</th>
-                      <th>Action</th>
-                      <th>Outcome</th>
-                      <th>Details</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {auditSlice.visible.map((ev) => (
-                      <tr key={ev.id}>
-                        <td className="cc-mono" style={{ fontSize: 11 }}>{new Date(ev.timestamp).toLocaleString()}</td>
-                        <td>
-                          <div>{ev.actorEmail}</div>
-                          <div className="cc-row-meta">{ev.actorRole}</div>
-                        </td>
-                        <td className="cc-mono">{ev.action}</td>
-                        <td>
-                          <StepStateBadge status={ev.outcome === 'success' ? 'completed' : 'blocked'} detail={ev.outcome} />
-                        </td>
-                        <td style={{ color: 'var(--cc-text-2)' }}>{ev.details}</td>
+                <div className="kp-table-wrap">
+                  <table className="cc-table">
+                    <thead>
+                      <tr>
+                        <th>Timestamp</th>
+                        <th>Actor</th>
+                        <th>Action</th>
+                        <th>Outcome</th>
+                        <th>Details</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {auditSlice.visible.map((ev) => (
+                        <tr key={ev.id}>
+                          <td className="cc-mono" style={{ fontSize: 11 }}>{new Date(ev.timestamp).toLocaleString()}</td>
+                          <td>
+                            <div>{ev.actorEmail}</div>
+                            <div className="cc-row-meta">{ev.actorRole}</div>
+                          </td>
+                          <td className="cc-mono">{ev.action}</td>
+                          <td>
+                            <StepStateBadge status={ev.outcome === 'success' ? 'completed' : 'blocked'} detail={ev.outcome} />
+                          </td>
+                          <td style={{ color: 'var(--cc-text-2)' }}>{ev.details}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
                 {auditSlice.hasMore && (
                   <ListShowMore
                     remaining={auditSlice.remaining}

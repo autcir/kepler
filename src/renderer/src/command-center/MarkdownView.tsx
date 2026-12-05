@@ -53,9 +53,9 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ReactNode[] {
       case 'heading': {
         const h = token as Tokens.Heading;
         const content = renderInline(h.tokens, k);
-        if (h.depth === 1) return <h1 key={k}>{content}</h1>;
-        if (h.depth === 2) return <h2 key={k}>{content}</h2>;
-        return <h3 key={k}>{content}</h3>;
+        if (h.depth === 1) return <h2 key={k}>{content}</h2>;
+        if (h.depth === 2) return <h3 key={k}>{content}</h3>;
+        return <h4 key={k}>{content}</h4>;
       }
       case 'paragraph':
         return <p key={k}>{renderInline((token as Tokens.Paragraph).tokens, k)}</p>;

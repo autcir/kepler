@@ -1,3 +1,5 @@
+import type { AgentSkill, MemoryEntry, MemoryType } from './commandCenter';
+
 export type StoreCategory = 'themes' | 'skills' | 'mcp' | 'plugins' | 'policies';
 
 export interface InstalledMcpServer {
@@ -11,14 +13,25 @@ export interface InstalledMcpServer {
   category: 'code' | 'data' | 'browser' | 'ops' | 'docs' | 'memory';
   tools: string[];
   enabled: boolean;
-  status: 'installed' | 'connected' | 'error';
-  hasSecret?: boolean;
+  status?: 'installed' | 'connected' | 'error';
+  source: 'curated' | 'registry' | 'custom';
   secretEnvVar?: string;
+  hasSecret?: boolean;
   lastTestedAt?: string;
   lastError?: string;
-  source: 'curated' | 'registry' | 'custom';
   installedAt: string;
-  updatedAt: string;
+  updatedAt?: string;
+}
+
+export interface CuratedMcpCatalogItem {
+  slug: string;
+  name: string;
+  description: string;
+  transport: 'http' | 'stdio';
+  defaultEndpointUrl?: string;
+  defaultCommand?: string;
+  category: InstalledMcpServer['category'];
+  tools: string[];
 }
 
 export interface InstalledPlugin {
@@ -34,6 +47,16 @@ export interface InstalledPlugin {
   source: 'curated' | 'open_vsx' | 'custom';
   installedAt: string;
   updatedAt: string;
+}
+
+export interface CuratedPluginCatalogItem {
+  slug: string;
+  name: string;
+  publisher: string;
+  version: string;
+  description: string;
+  category: InstalledPlugin['category'];
+  capabilities: string[];
 }
 
 export interface RepoStudyInsightRecord {
@@ -62,255 +85,135 @@ export interface RepoStudyReportRecord {
   createdBy: string;
 }
 
-export interface CuratedMcpCatalogItem {
-  slug: string;
-  name: string;
-  description: string;
-  transport: 'http' | 'stdio';
-  defaultEndpointUrl?: string;
-  defaultCommand?: string;
-  category: InstalledMcpServer['category'];
-  tools: string[];
-}
-
-export interface CuratedPluginCatalogItem {
-  slug: string;
-  name: string;
-  publisher: string;
-  version: string;
-  description: string;
-  category: InstalledPlugin['category'];
-  capabilities: string[];
-}
-
-export interface DynamicModelOption {
+export const BUILTIN_DYNAMIC_MODELS: ReadonlyArray<{
   id: string;
   label: string;
   provider: string;
-  tier: 'fast' | 'balanced' | 'reasoning' | 'local';
-  routeId?: string;
   summary: string;
-}
-
-export const BUILTIN_DYNAMIC_MODELS: readonly DynamicModelOption[] = [
+}> = [
   {
     id: 'gemini-4-hydrogen',
     label: 'Gemini 4 Hydrogen',
-    provider: 'Google Gemini',
-    tier: 'balanced',
-    summary: 'Default agentic coding & multi-tool reasoning engine',
+    provider: 'google-genai',
+    summary: 'Primary reasoning and agentic tool-use model for complex engineering missions.',
   },
   {
     id: 'gemini-3.1-flash-lite',
     label: 'Gemini 3.1 Flash Lite',
-    provider: 'Google Gemini',
-    tier: 'fast',
-    summary: 'Low-latency iterations, quick diffs, and code explanations',
+    provider: 'google-genai',
+    summary: 'Low-latency synthesis model for fast iterations and inline code triage.',
   },
 ];
 
-export const CURATED_MCP_CATALOG: readonly CuratedMcpCatalogItem[] = [
+export const CURATED_MCP_CATALOG: CuratedMcpCatalogItem[] = [
   {
-    slug: 'github-mcp',
-    name: 'GitHub MCP',
-    description: 'Inspect pull requests, issues, diffs, Actions runs, and repository code search directly from agents.',
-    transport: 'http',
-    defaultEndpointUrl: 'https://api.githubcopilot.com/mcp/',
-    category: 'code',
-    tools: ['get_pull_request', 'list_issues', 'search_code', 'get_workflow_runs', 'create_issue_comment'],
-  },
-  {
-    slug: 'context7-docs',
-    name: 'Context7 Live Docs',
-    description: 'Fetches up-to-date, version-specific documentation and API references for npm, PyPI, Go, and Rust libraries.',
-    transport: 'http',
-    defaultEndpointUrl: 'https://mcp.context7.com/mcp',
-    category: 'docs',
-    tools: ['resolve_library_id', 'get_library_docs'],
-  },
-  {
-    slug: 'filesystem-workspace',
-    name: 'Workspace Filesystem MCP',
-    description: 'Sandboxed file tree traversal, multi-file AST grep, and atomic patch application inside attached repositories.',
+    slug: 'filesystem',
+    name: 'Filesystem MCP',
+    description: 'Scoped repository tree inspection, safe file reads, and pattern search inside the active worktree.',
     transport: 'stdio',
     defaultCommand: 'npx -y @modelcontextprotocol/server-filesystem .',
     category: 'code',
-    tools: ['read_file', 'write_file', 'search_files', 'directory_tree'],
+    tools: ['read_file', 'list_directory', 'search_files'],
   },
   {
-    slug: 'playwright-browser',
-    name: 'Playwright Browser QA',
-    description: 'Headless browser inspection, DOM assertions, console capture, and visual verification for web frontends.',
+    slug: 'github',
+    name: 'GitHub MCP',
+    description: 'Inspect pull requests, issues, diffs, check runs, and release metadata via GitHub API.',
+    transport: 'stdio',
+    defaultCommand: 'npx -y @modelcontextprotocol/server-github',
+    category: 'ops',
+    tools: ['get_pull_request', 'list_commits', 'get_issue', 'search_code'],
+  },
+  {
+    slug: 'playwright',
+    name: 'Playwright Browser MCP',
+    description: 'Drive headless browser verification, inspect DOM snapshots, and capture visual evidence.',
     transport: 'stdio',
     defaultCommand: 'npx -y @playwright/mcp@latest',
     category: 'browser',
-    tools: ['browser_navigate', 'browser_snapshot', 'browser_click', 'browser_console_messages'],
+    tools: ['browser_navigate', 'browser_snapshot', 'browser_click', 'browser_take_screenshot'],
   },
   {
-    slug: 'postgres-readonly',
-    name: 'PostgreSQL Schema & Query',
-    description: 'Inspect relational table schemas, indexes, EXPLAIN plans, and read-only diagnostic queries safely.',
+    slug: 'context7',
+    name: 'Context7 Docs MCP',
+    description: 'Fetch up-to-date framework and library documentation directly into mission context.',
     transport: 'stdio',
-    defaultCommand: 'npx -y @modelcontextprotocol/server-postgres',
-    category: 'data',
-    tools: ['list_tables', 'describe_table', 'query_readonly', 'explain_query'],
+    defaultCommand: 'npx -y @upstash/context7-mcp',
+    category: 'docs',
+    tools: ['resolve-library-id', 'get-library-docs'],
   },
   {
-    slug: 'memory-knowledge-graph',
-    name: 'Persistent Memory Graph',
-    description: 'Entity-relation memory store for cross-session architectural invariants, team conventions, and lessons.',
+    slug: 'memory',
+    name: 'Knowledge Graph Memory MCP',
+    description: 'Structured entity and relation memory graph for cross-session architectural notes.',
     transport: 'stdio',
     defaultCommand: 'npx -y @modelcontextprotocol/server-memory',
     category: 'memory',
-    tools: ['create_entities', 'create_relations', 'search_nodes', 'open_nodes'],
-  },
-  {
-    slug: 'sentry-diagnostics',
-    name: 'Sentry Error Diagnostics',
-    description: 'Pull stack traces, release regressions, and breadcrumbs from Sentry directly into debugging sessions.',
-    transport: 'http',
-    defaultEndpointUrl: 'https://mcp.sentry.dev/mcp',
-    category: 'ops',
-    tools: ['list_issues', 'get_issue_stacktrace', 'search_events'],
-  },
-  {
-    slug: 'docker-runtime',
-    name: 'Docker & Compose MCP',
-    description: 'Inspect running containers, compose services, health checks, and tail container logs without leaving chat.',
-    transport: 'stdio',
-    defaultCommand: 'npx -y @modelcontextprotocol/server-docker',
-    category: 'ops',
-    tools: ['list_containers', 'container_logs', 'compose_status'],
-  },
-  {
-    slug: 'linear-issues',
-    name: 'Linear Engineering Tracker',
-    description: 'Sync roadmap cycles, engineering issues, triage status, and link pull requests directly from agent threads.',
-    transport: 'http',
-    defaultEndpointUrl: 'https://mcp.linear.app/mcp',
-    category: 'ops',
-    tools: ['list_issues', 'get_issue', 'update_issue_state', 'create_issue'],
-  },
-  {
-    slug: 'web-fetch-docs',
-    name: 'Web Fetch & Markdown Reader',
-    description: 'Converts RFCs, API specs, and release changelogs into clean markdown for grounded agent reasoning.',
-    transport: 'stdio',
-    defaultCommand: 'uvx mcp-server-fetch',
-    category: 'docs',
-    tools: ['fetch_markdown', 'fetch_headers'],
+    tools: ['create_entities', 'search_nodes', 'open_nodes'],
   },
 ];
 
-export const CURATED_PLUGIN_CATALOG: readonly CuratedPluginCatalogItem[] = [
+export const CURATED_PLUGIN_CATALOG: CuratedPluginCatalogItem[] = [
   {
-    slug: 'typescript-strict-lsp',
-    name: 'TypeScript Strict LSP',
-    publisher: 'kepler.dev',
-    version: '2.4.0',
-    description: 'Real-time type diagnostics, jump-to-definition, unused symbol hints, and strict-null verification for agents.',
+    slug: 'typescript-language-pack',
+    name: 'TypeScript & TSX Intelligence',
+    publisher: 'kepler',
+    version: '1.2.0',
+    description: 'Type checking, symbol hover, definition lookup, and workspace diagnostics for TS/JS projects.',
     category: 'language',
-    capabilities: ['typecheck', 'symbol_hover', 'refactor_imports'],
+    capabilities: ['typecheck_workspace', 'symbol_hover', 'go_to_definition'],
   },
   {
-    slug: 'eslint-autofix-guard',
-    name: 'ESLint & Biome Autofix',
-    publisher: 'kepler.dev',
-    version: '1.9.2',
-    description: 'Enforces lint hygiene, React hook rules, and safe auto-fixes before any agent patch is accepted.',
+    slug: 'eslint-biome-guard',
+    name: 'ESLint & Biome Linter',
+    publisher: 'kepler',
+    version: '1.1.0',
+    description: 'Static code quality rules, unused import detection, and formatting checks on edited files.',
     category: 'lint',
-    capabilities: ['lint_file', 'autofix_patch', 'hook_rules'],
+    capabilities: ['lint_file', 'diagnostics'],
   },
   {
-    slug: 'vitest-runner-bridge',
-    name: 'Vitest & Node Test Runner',
-    publisher: 'kepler.dev',
-    version: '1.6.0',
-    description: 'Runs targeted unit and integration test files automatically after edits and attaches pass/fail evidence.',
+    slug: 'vitest-runner',
+    name: 'Vitest Continuous Test Runner',
+    publisher: 'kepler',
+    version: '1.0.4',
+    description: 'Run targeted unit and integration tests for active files and inspect pass/fail traces.',
     category: 'testing',
-    capabilities: ['run_focused_test', 'coverage_summary', 'watch_mode'],
+    capabilities: ['run_file_tests', 'coverage_trace'],
   },
   {
-    slug: 'gitlens-diff-inspector',
-    name: 'GitLens Blame & Diff Studio',
-    publisher: 'gitkraken.open',
-    version: '15.2.0',
-    description: 'Inline commit history, hunk-level blame context, and PR diff walkthroughs for code review agents.',
+    slug: 'git-lens-provenance',
+    name: 'Git Blame & Worktree Diff',
+    publisher: 'kepler',
+    version: '1.0.2',
+    description: 'Line-by-line commit provenance, worktree diff status, and branch safety inspections.',
     category: 'git',
-    capabilities: ['git_blame', 'hunk_diff', 'commit_graph'],
+    capabilities: ['git_blame_file', 'worktree_diff'],
   },
   {
-    slug: 'tailwind-token-intellisense',
-    name: 'Tailwind & CSS Token Inspector',
-    publisher: 'tailwindlabs.open',
-    version: '4.1.0',
-    description: 'Validates Tailwind v4 utility classes, design system tokens, and responsive breakpoints in frontend views.',
-    category: 'language',
-    capabilities: ['class_completion', 'token_audit', 'contrast_hint'],
-  },
-  {
-    slug: 'security-sast-scanner',
-    name: 'OWASP & Secret SAST Guard',
-    publisher: 'kepler.security',
-    version: '2.1.0',
-    description: 'Detects hardcoded secrets, SSRF sinks, path traversal, and unsafe HTML injection in generated diffs.',
+    slug: 'owasp-secret-audit',
+    name: 'Security & Secret Scanner',
+    publisher: 'kepler',
+    version: '1.0.0',
+    description: 'Scans open files for hardcoded secrets, unsafe HTML sinks, and path traversal risks.',
     category: 'security',
-    capabilities: ['secret_scan', 'ssrf_check', 'xss_audit'],
-  },
-  {
-    slug: 'sqlite-schema-explorer',
-    name: 'SQLite & Drizzle Explorer',
-    publisher: 'kepler.data',
-    version: '1.4.1',
-    description: 'Visual table browser, migration diffing, and indexed query diagnostics for SQLite and PostgreSQL schemas.',
-    category: 'database',
-    capabilities: ['schema_inspect', 'migration_diff', 'query_runner'],
-  },
-  {
-    slug: 'rest-openapi-client',
-    name: 'REST & OpenAPI Studio',
-    publisher: 'kepler.api',
-    version: '1.8.0',
-    description: 'Executes HTTP route smoke tests, validates JSON response schemas, and inspects Express/OpenAPI contracts.',
-    category: 'api',
-    capabilities: ['http_probe', 'schema_validate', 'curl_export'],
-  },
-  {
-    slug: 'prettier-format-on-save',
-    name: 'Prettier Formatter',
-    publisher: 'esbenp.open',
-    version: '11.0.0',
-    description: 'Consistent code formatting across TypeScript, TSX, CSS, JSON, and Markdown edits.',
-    category: 'lint',
-    capabilities: ['format_document', 'format_diff'],
-  },
-  {
-    slug: 'docker-compose-toolkit',
-    name: 'Docker & Container Toolkit',
-    publisher: 'kepler.devops',
-    version: '1.5.0',
-    description: 'Dockerfile linting, multi-stage build optimization, and compose service topology checks.',
-    category: 'devops',
-    capabilities: ['dockerfile_lint', 'compose_validate', 'image_size_hint'],
+    capabilities: ['security_scan_file', 'secret_guard'],
   },
 ];
 
-export function filterCatalogItems<T extends { name: string; description: string; category?: string }>(
-  items: readonly T[],
-  query: string,
-  category = 'all',
-): T[] {
+export function filterCatalogItems<
+  T extends { name?: string; slug?: string; description?: string; category?: string },
+>(items: T[], query: string): T[] {
   const q = query.trim().toLowerCase();
-  return items.filter((item) => {
-    if (category !== 'all' && item.category !== category) return false;
-    if (!q) return true;
-    return `${item.name} ${item.description} ${item.category ?? ''}`.toLowerCase().includes(q);
-  });
+  if (!q) return items;
+  return items.filter((item) =>
+    `${item.name ?? ''} ${item.slug ?? ''} ${item.description ?? ''} ${item.category ?? ''}`
+      .toLowerCase()
+      .includes(q),
+  );
 }
 
-export function mapInsightCategoryToMemoryType(
-  category: RepoStudyInsightRecord['category'],
-): 'best_practice' | 'architecture' | 'lesson_learned' | 'security_guardrail' {
+export function mapInsightCategoryToMemoryType(category: RepoStudyInsightRecord['category']): MemoryType {
   if (category === 'best_practice') return 'best_practice';
   if (category === 'lesson') return 'lesson_learned';
   if (category === 'security') return 'security_guardrail';
@@ -318,56 +221,73 @@ export function mapInsightCategoryToMemoryType(
 }
 
 export function dedupeNewInsightsForMemory(
-  insights: readonly RepoStudyInsightRecord[],
-  existingTitles: ReadonlySet<string>,
+  insights: RepoStudyInsightRecord[],
+  existingTitles: Set<string> | string[],
 ): RepoStudyInsightRecord[] {
-  const seen = new Set<string>(Array.from(existingTitles, (t) => t.trim().toLowerCase()));
-  const out: RepoStudyInsightRecord[] = [];
-  for (const insight of insights) {
-    const key = insight.title.trim().toLowerCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(insight);
+  const seen = new Set(
+    (Array.isArray(existingTitles) ? existingTitles : Array.from(existingTitles)).map((t) =>
+      t.trim().toLowerCase(),
+    ),
+  );
+  const result: RepoStudyInsightRecord[] = [];
+  for (const item of insights) {
+    const normalized = item.title.trim().toLowerCase();
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(item);
   }
-  return out;
+  return result;
 }
 
 export function buildDynamicContextInjectionBlock(input: {
-  skills?: Array<{ slug: string; name: string; description: string; markdownBody?: string }>;
-  mcps?: Array<{ slug: string; name: string; transport: string; tools: string[]; endpointUrl?: string }>;
-  plugins?: Array<{ slug: string; name: string; capabilities: string[]; description: string }>;
-  bestPractices?: Array<{ type: string; title: string; content: string }>;
+  skills: AgentSkill[];
+  mcps: InstalledMcpServer[];
+  plugins: InstalledPlugin[];
+  bestPractices: MemoryEntry[];
 }): string {
   const sections: string[] = [];
 
-  if (input.skills && input.skills.length > 0) {
-    const lines = input.skills.slice(0, 8).map((s) => {
-      const bodySnippet = s.markdownBody ? s.markdownBody.replace(/\s+/g, ' ').trim().slice(0, 260) : s.description;
-      return `- [${s.slug}] ${s.name}: ${bodySnippet}`;
-    });
-    sections.push(`ACTIVE AGENT SKILLS (${input.skills.length}):\n${lines.join('\n')}`);
+  if (input.skills.length > 0) {
+    sections.push(
+      '### Active Agent Skills\n' +
+        input.skills
+          .slice(0, 8)
+          .map((s) => `- **${s.name}** (\`${s.slug}\`): ${s.description}\n  ${s.markdownBody.slice(0, 500)}`)
+          .join('\n'),
+    );
   }
 
-  if (input.mcps && input.mcps.length > 0) {
-    const lines = input.mcps.slice(0, 8).map((m) => {
-      const toolList = m.tools.length > 0 ? m.tools.slice(0, 6).join(', ') : 'standard tools';
-      return `- ${m.name} (${m.transport}): tools=[${toolList}]`;
-    });
-    sections.push(`ENABLED MCP SERVERS (${input.mcps.length}):\n${lines.join('\n')}`);
+  if (input.mcps.length > 0) {
+    sections.push(
+      '### Active MCP Servers\n' +
+        input.mcps
+          .slice(0, 8)
+          .map(
+            (m) =>
+              `- **${m.name}** (${m.transport}): tools=[${m.tools.slice(0, 8).join(', ')}] — ${m.description}`,
+          )
+          .join('\n'),
+    );
   }
 
-  if (input.plugins && input.plugins.length > 0) {
-    const lines = input.plugins.slice(0, 8).map((p) => {
-      return `- ${p.name}: ${p.capabilities.join(', ')} — ${p.description}`;
-    });
-    sections.push(`ACTIVE IDE PLUGINS (${input.plugins.length}):\n${lines.join('\n')}`);
+  if (input.plugins.length > 0) {
+    sections.push(
+      '### Enabled IDE Plugins\n' +
+        input.plugins
+          .slice(0, 8)
+          .map((p) => `- **${p.name}** (${p.category}): capabilities=[${p.capabilities.join(', ')}]`)
+          .join('\n'),
+    );
   }
 
-  if (input.bestPractices && input.bestPractices.length > 0) {
-    const lines = input.bestPractices.slice(0, 10).map((m) => {
-      return `- [${m.type}] ${m.title}: ${m.content.slice(0, 260)}`;
-    });
-    sections.push(`REPO BEST PRACTICES & LESSONS LEARNED (${input.bestPractices.length}):\n${lines.join('\n')}`);
+  if (input.bestPractices.length > 0) {
+    sections.push(
+      '### Central Brain Best Practices & Lessons\n' +
+        input.bestPractices
+          .slice(0, 10)
+          .map((b) => `- [${b.type}] **${b.title}**: ${b.content.slice(0, 400)}`)
+          .join('\n'),
+    );
   }
 
   return sections.join('\n\n');

@@ -292,7 +292,7 @@ export function AgentsRunsView({
               <label className="cc-label">Assigned Engineering Verticals</label>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
                 {verticals.map((v) => (
-                  <label key={v.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer', minHeight: 32 }}>
+                  <label key={v.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer', minHeight: 'var(--cc-touch-min)' }}>
                     <input
                       type="checkbox"
                       checked={agentVerticalIds.includes(v.id)}
@@ -335,41 +335,43 @@ export function AgentsRunsView({
               />
             ) : (
               <>
-                <table className="cc-table">
-                  <thead>
-                    <tr>
-                      <th>Agent</th>
-                      <th>Provider</th>
-                      <th>Adapter</th>
-                      <th>Status</th>
-                      <th>Runs</th>
-                      <th>Cost</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {agentSlice.visible.map((a) => (
-                      <tr
-                        key={a.id}
-                        onClick={() => setSelectedAgentId(a.id)}
-                        style={{ cursor: 'pointer', background: activeAgent?.id === a.id ? 'var(--cc-accent-subtle)' : undefined }}
-                      >
-                        <td>
-                          <div style={{ fontWeight: 500 }}>{a.name}</div>
-                          <div className="cc-row-meta">{a.type} · {a.model}</div>
-                        </td>
-                        <td className="cc-mono">{a.provider}</td>
-                        <td>
-                          <StepStateBadge status={a.adapterStatus} />
-                        </td>
-                        <td>
-                          <StepStateBadge status={a.status} />
-                        </td>
-                        <td className="cc-num">{a.totalRuns}</td>
-                        <td className="cc-mono">${a.totalCostUsd.toFixed(2)}</td>
+                <div className="kp-table-wrap">
+                  <table className="cc-table">
+                    <thead>
+                      <tr>
+                        <th>Agent</th>
+                        <th>Provider</th>
+                        <th>Adapter</th>
+                        <th>Status</th>
+                        <th>Runs</th>
+                        <th>Cost</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {agentSlice.visible.map((a) => (
+                        <tr
+                          key={a.id}
+                          onClick={() => setSelectedAgentId(a.id)}
+                          style={{ cursor: 'pointer', background: activeAgent?.id === a.id ? 'var(--cc-accent-subtle)' : undefined }}
+                        >
+                          <td>
+                            <div style={{ fontWeight: 500 }}>{a.name}</div>
+                            <div className="cc-row-meta">{a.type} · {a.model}</div>
+                          </td>
+                          <td className="cc-mono">{a.provider}</td>
+                          <td>
+                            <StepStateBadge status={a.adapterStatus} />
+                          </td>
+                          <td>
+                            <StepStateBadge status={a.status} />
+                          </td>
+                          <td className="cc-num">{a.totalRuns}</td>
+                          <td className="cc-mono">${a.totalCostUsd.toFixed(2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
                 {agentSlice.hasMore && (
                   <ListShowMore
                     remaining={agentSlice.remaining}
@@ -582,43 +584,45 @@ export function AgentsRunsView({
             />
           ) : (
             <>
-              <table className="cc-table">
-                <thead>
-                  <tr>
-                    <th>Run ID</th>
-                    <th>Objective</th>
-                    <th>Agent</th>
-                    <th>Status</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {runSlice.visible.map((r) => (
-                    <tr
-                      key={r.id}
-                      onClick={() => setSelectedRunId(r.id)}
-                      style={{ cursor: 'pointer', background: activeRun?.id === r.id ? 'var(--cc-accent-subtle)' : undefined }}
-                    >
-                      <td className="cc-mono">{r.id}</td>
-                      <td>
-                        <div style={{ fontWeight: 500 }}>{r.summary}</div>
-                        <div className="cc-row-meta">{projectName(r.projectId)} · {repoName(r.repositoryId)}{r.branch ? ` @ ${r.branch}` : ''}</div>
-                      </td>
-                      <td>{resolveAgentName(r.agentId)}</td>
-                      <td>
-                        <StepStateBadge status={r.status} />
-                      </td>
-                      <td onClick={(e) => e.stopPropagation()}>
-                        {(r.status === 'running' || r.status === 'queued' || r.status === 'awaiting_approval') && (
-                          <button type="button" className="cc-btn cc-btn-sm cc-btn-danger" onClick={() => void handleStopRun(r.id)}>
-                            <Square size={11} aria-hidden="true" /> Stop
-                          </button>
-                        )}
-                      </td>
+              <div className="kp-table-wrap">
+                <table className="cc-table">
+                  <thead>
+                    <tr>
+                      <th>Run ID</th>
+                      <th>Objective</th>
+                      <th>Agent</th>
+                      <th>Status</th>
+                      <th>Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {runSlice.visible.map((r) => (
+                      <tr
+                        key={r.id}
+                        onClick={() => setSelectedRunId(r.id)}
+                        style={{ cursor: 'pointer', background: activeRun?.id === r.id ? 'var(--cc-accent-subtle)' : undefined }}
+                      >
+                        <td className="cc-mono">{r.id}</td>
+                        <td>
+                          <div style={{ fontWeight: 500 }}>{r.summary}</div>
+                          <div className="cc-row-meta">{projectName(r.projectId)} · {repoName(r.repositoryId)}{r.branch ? ` @ ${r.branch}` : ''}</div>
+                        </td>
+                        <td>{resolveAgentName(r.agentId)}</td>
+                        <td>
+                          <StepStateBadge status={r.status} />
+                        </td>
+                        <td onClick={(e) => e.stopPropagation()}>
+                          {(r.status === 'running' || r.status === 'queued' || r.status === 'awaiting_approval') && (
+                            <button type="button" className="cc-btn cc-btn-sm cc-btn-danger" onClick={() => void handleStopRun(r.id)}>
+                              <Square size={11} aria-hidden="true" /> Stop
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
               {runSlice.hasMore && (
                 <ListShowMore
                   remaining={runSlice.remaining}

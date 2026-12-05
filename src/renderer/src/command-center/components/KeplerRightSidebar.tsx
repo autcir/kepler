@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
 import {
   Activity,
   Bot,
@@ -159,6 +159,7 @@ export function KeplerRightSidebar({
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const fullscreenBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open && isFullscreen) setIsFullscreen(false);
@@ -170,6 +171,7 @@ export function KeplerRightSidebar({
       if (e.key === 'Escape') {
         e.preventDefault();
         setIsFullscreen(false);
+        requestAnimationFrame(() => fullscreenBtnRef.current?.focus());
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -589,6 +591,7 @@ export function KeplerRightSidebar({
 
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
           <button
+            ref={fullscreenBtnRef}
             type="button"
             className="ag-icon-btn"
             onClick={() => setIsFullscreen((v) => !v)}
@@ -679,7 +682,7 @@ export function KeplerRightSidebar({
                   <select
                     aria-label="Vertical specialist to spawn"
                     className="cc-select"
-                    style={{ height: 29, fontSize: 11.5 }}
+                    style={{ fontSize: 11.5 }}
                     value={spawnVerticalId}
                     onChange={(e) => {
                       const nextV = e.target.value;
@@ -696,7 +699,7 @@ export function KeplerRightSidebar({
                   <select
                     aria-label="Herdr CLI engine to spawn"
                     className="cc-select cc-mono"
-                    style={{ height: 29, fontSize: 11 }}
+                    style={{ fontSize: 11 }}
                     value={spawnCliId}
                     onChange={(e) => setSpawnCliId(e.target.value)}
                   >
@@ -712,7 +715,7 @@ export function KeplerRightSidebar({
                     <select
                       aria-label="Target execution machine"
                       className="cc-select cc-mono"
-                      style={{ height: 28, fontSize: 11 }}
+                      style={{ fontSize: 11 }}
                       value={spawnMachineId}
                       onChange={(e) => setSpawnMachineId(e.target.value)}
                     >
@@ -726,7 +729,7 @@ export function KeplerRightSidebar({
                     <select
                       aria-label="Custom agent persona"
                       className="cc-select"
-                      style={{ height: 28, fontSize: 11 }}
+                      style={{ fontSize: 11 }}
                       value={spawnAgentId}
                       onChange={(e) => {
                         const nextId = e.target.value;
@@ -748,7 +751,7 @@ export function KeplerRightSidebar({
                   <input
                     aria-label="Initial prompt for Herdr agent pane"
                     className="cc-input"
-                    style={{ height: 29, fontSize: 12 }}
+                    style={{ fontSize: 12 }}
                     placeholder="Initial task instruction…"
                     value={spawnPrompt}
                     onChange={(e) => setSpawnPrompt(e.target.value)}
@@ -757,7 +760,7 @@ export function KeplerRightSidebar({
                   <button
                     type="submit"
                     className="kp-gold-cta"
-                    style={{ height: 29, padding: '0 10px', fontSize: 11.5 }}
+                    style={{ padding: '0 10px', fontSize: 11.5 }}
                     disabled={spawning || busy}
                   >
                     <Play size={11} />
@@ -874,7 +877,7 @@ export function KeplerRightSidebar({
                               <input
                                 aria-label={`Send follow-up to ${session.paneId}`}
                                 className="cc-input"
-                                style={{ height: 27, fontSize: 11.5 }}
+                                style={{ fontSize: 11.5 }}
                                 placeholder={`Message ${session.cliName}…`}
                                 value={paneInputs[session.id] || ''}
                                 onChange={(e) => setPaneInputs((prev) => ({ ...prev, [session.id]: e.target.value }))}
@@ -1114,7 +1117,7 @@ export function KeplerRightSidebar({
                     <input
                       aria-label="New isolated worktree branch name"
                       className="cc-input cc-mono"
-                      style={{ height: 28, fontSize: 11.5 }}
+                      style={{ fontSize: 11.5 }}
                       placeholder="feat/agent-task"
                       value={worktreeBranch}
                       onChange={(e) => setWorktreeBranch(e.target.value)}
@@ -1317,7 +1320,7 @@ export function KeplerRightSidebar({
                 <input
                   aria-label="Memory rule title"
                   className="cc-input"
-                  style={{ height: 29, fontSize: 12 }}
+                  style={{ fontSize: 12 }}
                   required
                   placeholder="Rule title (e.g. Idempotent Ledger Writes)"
                   value={memTitle}
@@ -1334,7 +1337,7 @@ export function KeplerRightSidebar({
                   value={memContent}
                   onChange={(e) => setMemContent(e.target.value)}
                 />
-                <button type="submit" className="kp-gold-cta" style={{ height: 28, fontSize: 11.5 }} disabled={savingMem}>
+                <button type="submit" className="kp-gold-cta" style={{ fontSize: 11.5 }} disabled={savingMem}>
                   <Check size={12} />
                   <span>{savingMem ? 'Storing…' : 'Store in Central Brain'}</span>
                 </button>
@@ -1400,7 +1403,7 @@ export function KeplerRightSidebar({
                 <input
                   aria-label="New engineering task title"
                   className="cc-input"
-                  style={{ height: 28, fontSize: 12 }}
+                  style={{ fontSize: 12 }}
                   placeholder="New task title…"
                   value={newTaskTitle}
                   onChange={(e) => setNewTaskTitle(e.target.value)}
@@ -1410,7 +1413,7 @@ export function KeplerRightSidebar({
                 <button
                   type="submit"
                   className="kp-gold-cta"
-                  style={{ height: 28, padding: '0 9px', fontSize: 11.5 }}
+                  style={{ padding: '0 9px', fontSize: 11.5 }}
                   disabled={savingTask || !newTaskTitle.trim()}
                 >
                   <Plus size={11} />
@@ -1759,7 +1762,7 @@ export function KeplerRightSidebar({
                 <input
                   aria-label="Search MCP server registry"
                   className="cc-input"
-                  style={{ height: 29, fontSize: 12 }}
+                  style={{ fontSize: 12 }}
                   placeholder="Search MCP (github, postgres, sentry)…"
                   value={mcpQuery}
                   onChange={(e) => setMcpQuery(e.target.value)}
@@ -1767,7 +1770,7 @@ export function KeplerRightSidebar({
                 <button
                   type="submit"
                   className="kp-gold-cta"
-                  style={{ height: 29, padding: '0 10px', fontSize: 11.5 }}
+                  style={{ padding: '0 10px', fontSize: 11.5 }}
                   disabled={mcpSearching}
                 >
                   <Search size={11} />

@@ -37,18 +37,18 @@ export function ThemeStudioView({ activeThemeId, onSelectTheme, embedded = false
   const activeTheme = getThemeById(activeThemeId);
 
   const counts = useMemo(() => {
-    const dark = AUTCIR_THEMES.filter((t) => t.tone === 'dark').length;
-    const light = AUTCIR_THEMES.filter((t) => t.tone === 'light').length;
-    const kepler = AUTCIR_THEMES.filter((t) => t.collection === 'kepler').length;
-    const omarchy = AUTCIR_THEMES.filter((t) => t.collection === 'omarchy').length;
-    const editorial = AUTCIR_THEMES.filter((t) => t.collection === 'editorial').length;
+    const dark = AUTCIR_THEMES.filter((t) => t.mode === 'dark').length;
+    const light = AUTCIR_THEMES.filter((t) => t.mode === 'light').length;
+    const kepler = AUTCIR_THEMES.filter((t) => t.family === 'Kepler' || t.family === 'Antigravity').length;
+    const omarchy = AUTCIR_THEMES.filter((t) => t.family === 'Omarchy').length;
+    const editorial = AUTCIR_THEMES.filter((t) => t.family === 'Design.md').length;
     return { all: AUTCIR_THEMES.length, dark, light, kepler, omarchy, editorial };
   }, []);
 
   const filtered = useMemo(() => {
     if (filterId === 'dark' || filterId === 'light') {
       const base = filterThemesByCollection('all', query);
-      return base.filter((t) => t.tone === filterId);
+      return base.filter((t) => t.mode === filterId);
     }
     return filterThemesByCollection(filterId, query);
   }, [filterId, query]);
@@ -71,7 +71,7 @@ export function ThemeStudioView({ activeThemeId, onSelectTheme, embedded = false
             <span className="ag-theme-active-label">Active theme</span>
             <strong className="ag-theme-active-name">{activeTheme.name}</strong>
             <span className="cc-row-meta">
-              {activeTheme.tone === 'light' ? 'Light' : 'Dark'} · {activeTheme.family} · {activeTheme.inspiration}
+              {activeTheme.mode === 'light' ? 'Light' : 'Dark'} · {activeTheme.family} · {activeTheme.inspiration}
             </span>
           </div>
         </header>
@@ -120,7 +120,7 @@ export function ThemeStudioView({ activeThemeId, onSelectTheme, embedded = false
         <div className="kp-theme-active-meta">
           <strong>{activeTheme.name}</strong>
           <span className="cc-row-meta">
-            {activeTheme.tone === 'light' ? 'Light' : 'Dark'} · {activeTheme.family} · {activeTheme.inspiration}
+            {activeTheme.mode === 'light' ? 'Light' : 'Dark'} · {activeTheme.family} · {activeTheme.inspiration}
           </span>
         </div>
         <div className="kp-theme-live-swatches">
@@ -221,7 +221,7 @@ function ThemeCard({
           <div className="kp-theme-card-heading">
             <div className="ag-theme-card-name">{theme.name}</div>
             <div className="ag-theme-card-meta">
-              {theme.tone === 'light' ? 'Light' : 'Dark'} · {theme.family} · {theme.inspiration}
+              {theme.mode === 'light' ? 'Light' : 'Dark'} · {theme.family} · {theme.inspiration}
             </div>
           </div>
           {active ? (

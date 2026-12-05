@@ -26,12 +26,12 @@
   background: var(--kw-space);
   border: 1px solid var(--kw-border);
   border-radius: 6px;
-  min-height: 34px;
+  min-height: var(--cc-touch-min);
   padding: 6px 9px;
   font: inherit;
 }
 .kw-workspace :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--kw-blue); outline-offset: 2px; }
-.kw-workspace .cc-btn { min-height: 34px; }
+.kw-workspace .cc-btn { min-height: var(--cc-touch-min); }
 .kw-workspace .cc-btn-primary { background: var(--kw-gold); color: var(--cc-primary-fg); }
 .kw-workspace .cc-btn-outline, .kw-workspace .cc-btn-ghost { color: var(--kw-text); border-color: var(--kw-border); }
 .kw-workspace button:disabled { opacity: 0.48; cursor: default; }
@@ -88,7 +88,7 @@
 .kw-console > p, .kw-console details { padding-inline: 14px; }
 .kw-console details { padding-block: 6px; border-bottom: 1px solid var(--kw-border); }
 .kw-console summary { cursor: pointer; }
-.kw-console pre, .kw-test textarea { font-family: 'Geist Mono', monospace; }
+.kw-console pre, .kw-test textarea { font-family: var(--cc-font-mono); }
 .kw-console pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--kw-blue); }
 .kw-error { padding: 10px 14px; background: var(--cc-danger-subtle); color: var(--cc-danger); }
 .kw-operation-panels {
@@ -105,6 +105,10 @@
 .kw-brain-messages { max-height: 140px; padding-inline: 14px; overflow: auto; white-space: pre-wrap; }
 .kw-prompt { display: flex; gap: 6px; }
 .kw-prompt input { flex: 1; }
+@media (max-width: 819px) {
+  .kw-editor { flex-direction: column; height: auto; min-height: 0; }
+  .kw-tile { width: 100%; max-width: 240px; }
+}
 @media (max-width: 700px) {
   .kw-operation-panels { grid-template-columns: 1fr; }
   .kw-console { border-left: 0; border-top: 1px solid var(--kw-border); }
@@ -133,14 +137,14 @@
   background: var(--kw-space);
   border: 1px solid var(--kw-border);
   border-radius: 6px;
-  min-height: 34px;
+  min-height: var(--cc-touch-min);
   width: 100%;
   padding: 6px 9px;
   font: inherit;
 }
 .kepler-properties-dock label { display: block; margin-bottom: 4px; color: var(--kw-muted); }
 .ag-resizer-v:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
-@media (min-width: 1121px) {
+@media (min-width: 1020px) {
   .kepler-properties-dock { max-width: 36vw; }
 }
 .kepler-context-content { padding: 0 15px; font-size: 13px; overflow-wrap: anywhere; }

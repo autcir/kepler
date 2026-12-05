@@ -20,7 +20,6 @@ import {
   ShieldCheck,
   Terminal,
   Wrench,
-  X,
 } from 'lucide-react';
 import type {
   AutonomousMandate,
@@ -351,15 +350,6 @@ export function AgentManagerInspector(props: Props): ReactElement {
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          className="ag-icon-btn"
-          onClick={onClose}
-          aria-label="Close review panel"
-          title="Close review panel (Cmd+.)"
-        >
-          <X size={14} />
-        </button>
       </div>
 
       {/* Antigravity Split Artifact Document Sub-Tabs */}
@@ -408,9 +398,13 @@ export function AgentManagerInspector(props: Props): ReactElement {
             </button>
           </div>
 
-          {/* Unified Artifact Header Bar: Title, Version, Copy, Download, Close */}
+          {/* Unified Artifact Header Bar: Title, Version, Copy, Download */}
           <div className="kp-artifact-header">
             <div className="kp-artifact-title-wrap">
+              {artifactTab === 'plan' && <FileCode2 size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} aria-hidden="true" />}
+              {artifactTab === 'tasks' && <ListChecks size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} aria-hidden="true" />}
+              {artifactTab === 'evidence' && <Terminal size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} aria-hidden="true" />}
+              {artifactTab === 'gate' && <ShieldCheck size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} aria-hidden="true" />}
               <strong className="kp-artifact-title cc-mono">{artifactMeta.title}</strong>
               {artifactMeta.versions.length > 1 ? (
                 <select
@@ -454,15 +448,6 @@ export function AgentManagerInspector(props: Props): ReactElement {
               >
                 <Download size={13} aria-hidden="true" />
                 <span>Download</span>
-              </button>
-              <button
-                type="button"
-                className="kp-artifact-tool-btn"
-                onClick={onClose}
-                aria-label="Close artifact"
-                title="Close artifact panel"
-              >
-                <X size={13} aria-hidden="true" />
               </button>
             </div>
           </div>

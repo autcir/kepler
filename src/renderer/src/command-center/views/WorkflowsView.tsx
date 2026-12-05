@@ -49,7 +49,7 @@ function canConnect(graph: WorkflowGraph, { source, target }: WorkflowGraph['edg
   return true;
 }
 
-export function WorkflowsView({ projects, missions, focusedProjectId, libraryHost, propertiesHost, onBrain, initialBrief }: { projects: Project[]; missions: { id: string; projectId?: string; title: string; paneId: string; state: string; worktreeClosedAt?: string }[]; focusedProjectId?: string; libraryHost: HTMLElement | null; propertiesHost: HTMLElement | null; onBrain: (projectId: string, sessionId?: string) => void; initialBrief?: { projectId: string; text: string } }) {
+export function WorkflowsView({ projects, missions, focusedProjectId, libraryHost, propertiesHost, onBrain, initialBrief, active = true }: { projects: Project[]; missions: { id: string; projectId?: string; title: string; paneId: string; state: string; worktreeClosedAt?: string }[]; focusedProjectId?: string; libraryHost: HTMLElement | null; propertiesHost: HTMLElement | null; onBrain: (projectId: string, sessionId?: string) => void; initialBrief?: { projectId: string; text: string }; active?: boolean }) {
   const [n8nBindings, setN8nBindings] = useState<{ key: string; label?: string; testAvailable: boolean }[]>([]);
   const [n8nAuthoring, setN8nAuthoring] = useState(false);
   const [n8nGeneration, setN8nGeneration] = useState(false);
@@ -452,7 +452,11 @@ ${description}`,
       {libraryHost && activeProject && createPortal(library, libraryHost)}
       {propertiesHost && activeProject && createPortal(inspector, propertiesHost)}
       <header className="kp-workflow-head">
-        <h1 className="kp-editor-heading">Workflows</h1>
+        {active ? (
+          <h1 className="kp-editor-heading">Workflows</h1>
+        ) : (
+          <span className="kp-editor-heading" aria-hidden="true">Workflows</span>
+        )}
         <span className="kw-version">{dirty ? 'Unsaved changes' : version ? `Published v${version}` : definition ? 'Draft saved' : 'New draft'}</span>
       </header>
       <fieldset className="kw-command" disabled={busy || !ready}>

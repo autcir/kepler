@@ -394,56 +394,58 @@ export function TasksView({
               />
             ) : (
               <>
-                <table className="cc-table">
-                  <thead>
-                    <tr>
-                      <th>Key</th>
-                      <th>Title</th>
-                      <th>Status</th>
-                      <th>Priority</th>
-                      <th>Assignee</th>
-                      <th>Due</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {listSlice.visible.map((t) => (
-                      <tr
-                        key={t.id}
-                        onClick={() => setSelectedTaskId(t.id)}
-                        style={{ cursor: 'pointer', background: activeTask?.id === t.id ? 'var(--cc-accent-subtle)' : undefined }}
-                      >
-                        <td className="cc-mono" style={{ fontWeight: 600 }}>{t.key}</td>
-                        <td>
-                          <div style={{ fontWeight: 500 }}>{t.title}</div>
-                          {t.status === 'blocked' && t.blockedReason && (
-                            <div className="cc-row-meta" style={{ color: 'var(--cc-warn)' }}>Blocked: {t.blockedReason}</div>
-                          )}
-                        </td>
-                        <td onClick={(e) => e.stopPropagation()}>
-                          <select
-                            aria-label={`Status for ${t.key}`}
-                            className="cc-select"
-                            style={{ padding: '3px 6px', fontSize: 12 }}
-                            value={t.status}
-                            onChange={(e) => void handleStatusChange(t.id, e.target.value as TaskStatus)}
-                          >
-                            {STATUSES.map((s) => (
-                              <option key={s} value={s}>{STATUS_LABELS[s]}</option>
-                            ))}
-                          </select>
-                        </td>
-                        <td>
-                          <span className={`cc-status ${t.priority === 'critical' ? 'danger' : t.priority === 'high' ? 'warn' : ''}`}>
-                            <span className="cc-status-dot" aria-hidden="true" />
-                            {t.priority}
-                          </span>
-                        </td>
-                        <td>{userName(t.assigneeUserId)}</td>
-                        <td className="cc-mono" style={{ fontSize: 12 }}>{t.dueDate || 'None'}</td>
+                <div className="kp-table-wrap">
+                  <table className="cc-table">
+                    <thead>
+                      <tr>
+                        <th>Key</th>
+                        <th>Title</th>
+                        <th>Status</th>
+                        <th>Priority</th>
+                        <th>Assignee</th>
+                        <th>Due</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {listSlice.visible.map((t) => (
+                        <tr
+                          key={t.id}
+                          onClick={() => setSelectedTaskId(t.id)}
+                          style={{ cursor: 'pointer', background: activeTask?.id === t.id ? 'var(--cc-accent-subtle)' : undefined }}
+                        >
+                          <td className="cc-mono" style={{ fontWeight: 600 }}>{t.key}</td>
+                          <td>
+                            <div style={{ fontWeight: 500 }}>{t.title}</div>
+                            {t.status === 'blocked' && t.blockedReason && (
+                              <div className="cc-row-meta" style={{ color: 'var(--cc-warn)' }}>Blocked: {t.blockedReason}</div>
+                            )}
+                          </td>
+                          <td onClick={(e) => e.stopPropagation()}>
+                            <select
+                              aria-label={`Status for ${t.key}`}
+                              className="cc-select"
+                              style={{ padding: '3px 6px', fontSize: 12 }}
+                              value={t.status}
+                              onChange={(e) => void handleStatusChange(t.id, e.target.value as TaskStatus)}
+                            >
+                              {STATUSES.map((s) => (
+                                <option key={s} value={s}>{STATUS_LABELS[s]}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <span className={`cc-status ${t.priority === 'critical' ? 'danger' : t.priority === 'high' ? 'warn' : ''}`}>
+                              <span className="cc-status-dot" aria-hidden="true" />
+                              {t.priority}
+                            </span>
+                          </td>
+                          <td>{userName(t.assigneeUserId)}</td>
+                          <td className="cc-mono" style={{ fontSize: 12 }}>{t.dueDate || 'None'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
                 <ListShowMore
                   remaining={listSlice.remaining}
                   total={listSlice.total}

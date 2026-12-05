@@ -604,7 +604,7 @@ function ArtifactCard({
                     <Brain size={12} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />
                     <input
                       className="cc-input"
-                      style={{ height: 26, fontSize: 11.5, flex: 1 }}
+                      style={{ fontSize: 12, flex: 1 }}
                       value={learningHunk.ruleDraft}
                       onChange={(e) => setLearningHunk({ ...learningHunk, ruleDraft: e.target.value })}
                       aria-label="Preference rule for Central Brain"
@@ -832,7 +832,7 @@ function AssistantTurnActions({
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <input
               className="cc-input"
-              style={{ flex: 1, minWidth: 200, height: 28, fontSize: 12 }}
+              style={{ flex: 1, minWidth: 200, fontSize: 12 }}
               value={lessonTitle}
               onChange={(e) => setLessonTitle(e.target.value)}
               placeholder="Best practice or lesson title"

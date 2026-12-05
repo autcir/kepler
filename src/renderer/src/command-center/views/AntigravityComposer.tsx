@@ -687,7 +687,7 @@ export function AntigravityComposer({
 
       {/* Dynamic Context Stack Popover (Skills, MCP, Plugins, Brain Best Practices) */}
       {openPopover === 'stack' && (
-        <div className="ag-popover-menu ag-popover-tall" style={{ left: 190, minWidth: 310 }} role="menu" aria-label="Dynamic agent context stack">
+        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 190, minWidth: 310 }} role="menu" aria-label="Dynamic agent context stack">
           <div className="ag-popover-head">
             <span>Dynamic Context Stack</span>
             <span className="cc-mono">Live per turn</span>
@@ -830,7 +830,7 @@ export function AntigravityComposer({
 
       {/* 13 Herdr CLI Model Picker Popover */}
       {openPopover === 'cli' && (
-        <div className="ag-popover-menu ag-popover-tall" style={{ left: 120 }} role="menu" aria-label="Select Herdr CLI engine">
+        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 120 }} role="menu" aria-label="Select Herdr CLI engine">
           <div className="ag-popover-head">
             <span>Herdr CLI Engine ({herdrCatalog.length})</span>
             <span className="cc-mono">Execution Fabric</span>
@@ -866,7 +866,7 @@ export function AntigravityComposer({
 
       {/* Custom Agent Persona Picker Popover */}
       {openPopover === 'agent' && agents.length > 0 && (
-        <div className="ag-popover-menu ag-popover-tall" style={{ left: 260 }} role="menu" aria-label="Select custom agent">
+        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 260 }} role="menu" aria-label="Select custom agent">
           <div className="ag-popover-head">
             <span>Custom Agents ({agents.length})</span>
           </div>
@@ -918,7 +918,7 @@ export function AntigravityComposer({
 
       {/* 12 Specialist Vertical Agent Picker Popover */}
       {openPopover === 'vertical' && (
-        <div className="ag-popover-menu ag-popover-tall" style={{ left: 220 }} role="menu" aria-label="Select specialist vertical agent">
+        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 220 }} role="menu" aria-label="Select specialist vertical agent">
           <div className="ag-popover-head">
             <span>Specialist Vertical Agents ({verticals.length})</span>
           </div>

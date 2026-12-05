@@ -560,7 +560,7 @@ export function GovernorView({ projects, verticals, currentUser, onRefresh, onTo
               placeholder="github.get_tree, openhands.dispatch_sandbox_run"
             />
           </div>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, minHeight: 36, cursor: 'pointer' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, minHeight: 'var(--cc-touch-min)', cursor: 'pointer' }}>
             <input type="checkbox" checked={decDestructive} onChange={(e) => setDecDestructive(e.target.checked)} />
             Destructive / Irreversible Operation (triggers mandatory human confirmation)
           </label>
@@ -1154,45 +1154,47 @@ export function GovernorView({ projects, verticals, currentUser, onRefresh, onTo
                         <span className={`cc-status ${statusTone(cap.status)}`}>{cap.status}</span>
                       </div>
                       <div className="cc-row-meta" style={{ marginTop: 4 }}>{cap.description}</div>
-                      <table className="cc-table" style={{ marginTop: 8 }}>
-                        <thead>
-                          <tr>
-                            <th>Tool</th>
-                            <th>Scope</th>
-                            <th>Side Effects</th>
-                            <th>Risk</th>
-                            <th>Gate</th>
-                            <th>Policy</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {cap.tools.map((tool) => (
-                            <tr key={tool.name}>
-                              <td className="cc-mono">{tool.name}</td>
-                              <td className="cc-mono">{tool.scope}</td>
-                              <td className="cc-mono">{tool.sideEffects}</td>
-                              <td>{tool.riskLevel.toUpperCase()}</td>
-                              <td>{tool.requiresApproval ? 'Human Approval' : 'Auto-gated'}</td>
-                              <td>
-                                {canGovern ? (
-                                  <button
-                                    type="button"
-                                    className={`cc-btn cc-btn-sm ${tool.allowedByPolicy ? 'cc-btn-ok' : 'cc-btn-danger'}`}
-                                    disabled={busy}
-                                    onClick={() => void handleToggleToolPolicy(cap.id, tool.name, !tool.allowedByPolicy)}
-                                  >
-                                    {tool.allowedByPolicy ? 'Allowlisted' : 'Denied'}
-                                  </button>
-                                ) : (
-                                  <span className={`cc-status ${tool.allowedByPolicy ? 'ok' : 'danger'}`}>
-                                    {tool.allowedByPolicy ? 'Allowlisted' : 'Denied'}
-                                  </span>
-                                )}
-                              </td>
+                      <div className="kp-table-wrap" style={{ marginTop: 8 }}>
+                        <table className="cc-table">
+                          <thead>
+                            <tr>
+                              <th>Tool</th>
+                              <th>Scope</th>
+                              <th>Side Effects</th>
+                              <th>Risk</th>
+                              <th>Gate</th>
+                              <th>Policy</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {cap.tools.map((tool) => (
+                              <tr key={tool.name}>
+                                <td className="cc-mono">{tool.name}</td>
+                                <td className="cc-mono">{tool.scope}</td>
+                                <td className="cc-mono">{tool.sideEffects}</td>
+                                <td>{tool.riskLevel.toUpperCase()}</td>
+                                <td>{tool.requiresApproval ? 'Human Approval' : 'Auto-gated'}</td>
+                                <td>
+                                  {canGovern ? (
+                                    <button
+                                      type="button"
+                                      className={`cc-btn cc-btn-sm ${tool.allowedByPolicy ? 'cc-btn-ok' : 'cc-btn-danger'}`}
+                                      disabled={busy}
+                                      onClick={() => void handleToggleToolPolicy(cap.id, tool.name, !tool.allowedByPolicy)}
+                                    >
+                                      {tool.allowedByPolicy ? 'Allowlisted' : 'Denied'}
+                                    </button>
+                                  ) : (
+                                    <span className={`cc-status ${tool.allowedByPolicy ? 'ok' : 'danger'}`}>
+                                      {tool.allowedByPolicy ? 'Allowlisted' : 'Denied'}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1318,32 +1320,34 @@ export function GovernorView({ projects, verticals, currentUser, onRefresh, onTo
                     </span>
                   </div>
                   <div className="cc-row-meta" style={{ marginTop: 6 }}>{latestBenchmark.endpointStatus}</div>
-                  <table className="cc-table" style={{ marginTop: 10 }}>
-                    <thead>
-                      <tr>
-                        <th>ID</th>
-                        <th>Benchmark Task</th>
-                        <th>Status</th>
-                        <th>Score</th>
-                        <th>Verified Evidence</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {latestBenchmark.results.map((r) => (
-                        <tr key={r.taskId}>
-                          <td className="cc-mono">{r.taskId}</td>
-                          <td>{r.title}</td>
-                          <td>
-                            <span className={`cc-status ${r.passed ? 'ok' : 'danger'}`}>
-                              {r.passed ? 'PASS' : 'FAIL'}
-                            </span>
-                          </td>
-                          <td className="cc-mono">{r.score}</td>
-                          <td className="cc-row-meta">{r.evidence}</td>
+                  <div className="kp-table-wrap" style={{ marginTop: 10 }}>
+                    <table className="cc-table">
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>Benchmark Task</th>
+                          <th>Status</th>
+                          <th>Score</th>
+                          <th>Verified Evidence</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {latestBenchmark.results.map((r) => (
+                          <tr key={r.taskId}>
+                            <td className="cc-mono">{r.taskId}</td>
+                            <td>{r.title}</td>
+                            <td>
+                              <span className={`cc-status ${r.passed ? 'ok' : 'danger'}`}>
+                                {r.passed ? 'PASS' : 'FAIL'}
+                              </span>
+                            </td>
+                            <td className="cc-mono">{r.score}</td>
+                            <td className="cc-row-meta">{r.evidence}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>
@@ -1437,7 +1441,7 @@ export function GovernorView({ projects, verticals, currentUser, onRefresh, onTo
                       <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 6 }}>
                         CycloneDX 1.5 Components ({latestReport.sbom.componentCount})
                       </div>
-                      <div style={{ maxHeight: 340, overflowY: 'auto' }}>
+                      <div className="kp-table-wrap" style={{ maxHeight: 340, overflowY: 'auto' }}>
                         <table className="cc-table">
                           <thead>
                             <tr>
@@ -1499,30 +1503,32 @@ export function GovernorView({ projects, verticals, currentUser, onRefresh, onTo
                 />
               ) : (
                 <>
-                  <table className="cc-table">
-                    <thead>
-                      <tr>
-                        <th>Time</th>
-                        <th>Trace / Span</th>
-                        <th>Component</th>
-                        <th>Operation</th>
-                        <th>Status</th>
-                        <th>Duration</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {traceSlice.visible.map((sp) => (
-                        <tr key={sp.spanId}>
-                          <td className="cc-mono">{new Date(sp.startedAt).toLocaleTimeString()}</td>
-                          <td className="cc-mono">{sp.traceId.slice(0, 10)} / {sp.spanId.slice(0, 8)}</td>
-                          <td className="cc-mono">{sp.component}</td>
-                          <td className="cc-mono">{sp.name}</td>
-                          <td><StepStateBadge status={sp.status === 'ok' ? 'completed' : sp.status === 'error' ? 'blocked' : 'running'} detail={sp.status} /></td>
-                          <td className="cc-mono">{sp.durationMs}ms</td>
+                  <div className="kp-table-wrap">
+                    <table className="cc-table">
+                      <thead>
+                        <tr>
+                          <th>Time</th>
+                          <th>Trace / Span</th>
+                          <th>Component</th>
+                          <th>Operation</th>
+                          <th>Status</th>
+                          <th>Duration</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {traceSlice.visible.map((sp) => (
+                          <tr key={sp.spanId}>
+                            <td className="cc-mono">{new Date(sp.startedAt).toLocaleTimeString()}</td>
+                            <td className="cc-mono">{sp.traceId.slice(0, 10)} / {sp.spanId.slice(0, 8)}</td>
+                            <td className="cc-mono">{sp.component}</td>
+                            <td className="cc-mono">{sp.name}</td>
+                            <td><StepStateBadge status={sp.status === 'ok' ? 'completed' : sp.status === 'error' ? 'blocked' : 'running'} detail={sp.status} /></td>
+                            <td className="cc-mono">{sp.durationMs}ms</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                   {traceSlice.hasMore && (
                     <ListShowMore
                       remaining={traceSlice.remaining}

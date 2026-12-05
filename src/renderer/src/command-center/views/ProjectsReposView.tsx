@@ -364,43 +364,45 @@ export function ProjectsReposView({
                 />
               ) : (
                 <>
-                  <table className="cc-table">
-                    <thead>
-                      <tr>
-                        <th>Key</th>
-                        <th>Name</th>
-                        <th>Environment</th>
-                        <th>Repos</th>
-                        <th>Open Tasks</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {projSlice.visible.map((p) => {
-                        const rCount = repositories.filter((r) => r.projectId === p.id).length;
-                        const tCount = tasks.filter((t) => t.projectId === p.id && t.status !== 'done').length;
-                        return (
-                          <tr
-                            key={p.id}
-                            onClick={() => setSelectedProjectId(p.id)}
-                            style={{ cursor: 'pointer', background: activeProject?.id === p.id ? 'var(--cc-accent-subtle)' : undefined }}
-                          >
-                            <td className="cc-mono" style={{ fontWeight: 600 }}>{p.key}</td>
-                            <td>
-                              <div style={{ fontWeight: 500 }}>{p.name}</div>
-                              {p.description && <div className="cc-row-meta">{p.description}</div>}
-                            </td>
-                            <td>{p.environment}</td>
-                            <td className="cc-num">{rCount}</td>
-                            <td className="cc-num">{tCount}</td>
-                            <td>
-                              <StepStateBadge status={p.status === 'active' ? 'completed' : p.status === 'paused' ? 'blocked' : 'ready'} />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                  <div className="kp-table-wrap">
+                    <table className="cc-table">
+                      <thead>
+                        <tr>
+                          <th>Key</th>
+                          <th>Name</th>
+                          <th>Environment</th>
+                          <th>Repos</th>
+                          <th>Open Tasks</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {projSlice.visible.map((p) => {
+                          const rCount = repositories.filter((r) => r.projectId === p.id).length;
+                          const tCount = tasks.filter((t) => t.projectId === p.id && t.status !== 'done').length;
+                          return (
+                            <tr
+                              key={p.id}
+                              onClick={() => setSelectedProjectId(p.id)}
+                              style={{ cursor: 'pointer', background: activeProject?.id === p.id ? 'var(--cc-accent-subtle)' : undefined }}
+                            >
+                              <td className="cc-mono" style={{ fontWeight: 600 }}>{p.key}</td>
+                              <td>
+                                <div style={{ fontWeight: 500 }}>{p.name}</div>
+                                {p.description && <div className="cc-row-meta">{p.description}</div>}
+                              </td>
+                              <td>{p.environment}</td>
+                              <td className="cc-num">{rCount}</td>
+                              <td className="cc-num">{tCount}</td>
+                              <td>
+                                <StepStateBadge status={p.status === 'active' ? 'completed' : p.status === 'paused' ? 'blocked' : 'ready'} />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                   <ListShowMore
                     remaining={projSlice.remaining}
                     total={projSlice.total}
@@ -660,77 +662,79 @@ export function ProjectsReposView({
             />
           ) : (
             <>
-              <table className="cc-table">
-                <thead>
-                  <tr>
-                    <th>Repository</th>
-                    <th>Branch</th>
-                    <th>Open PRs</th>
-                    <th>Sync Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {repoSlice.visible.map((repo) => {
-                    const openPrs = repo.snapshot?.pullRequests.filter((p) => p.state === 'open').length ?? 0;
-                    return (
-                      <tr
-                        key={repo.id}
-                        onClick={() => setSelectedRepoId(repo.id)}
-                        style={{ cursor: 'pointer', background: activeRepo?.id === repo.id ? 'var(--cc-accent-subtle)' : undefined }}
-                      >
-                        <td>
-                          <div className="cc-mono" style={{ fontWeight: 600 }}>{repo.fullName}</div>
-                          <div className="cc-row-meta">
-                            {repo.provider} · {repo.visibility}
-                            {repo.indexedCommitSha ? ` · idx:${repo.indexedCommitSha.slice(0, 8)} (${repo.indexStatus ?? 'indexed'})` : ` · ${repo.indexStatus ?? 'not_indexed'}`}
-                          </div>
-                        </td>
-                        <td className="cc-mono">{repo.defaultBranch}</td>
-                        <td className="cc-num">{openPrs}</td>
-                        <td>
-                          <span className={`cc-status ${repo.syncStatus === 'synced' ? 'ok' : repo.syncStatus === 'error' ? 'danger' : ''}`}>
-                            <span className="cc-status-dot" aria-hidden="true" />
-                            {repo.syncStatus}
-                          </span>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              className="cc-btn cc-btn-sm cc-btn-primary"
-                              onClick={() => void handleIndexRepo(repo.id)}
-                              disabled={indexingId === repo.id}
-                              title="Run incremental AST & architecture indexing"
-                            >
-                              <Cpu size={12} aria-hidden="true" /> {indexingId === repo.id ? 'Indexing' : 'Index'}
-                            </button>
-                            {repo.provider === 'github' && (
+              <div className="kp-table-wrap">
+                <table className="cc-table">
+                  <thead>
+                    <tr>
+                      <th>Repository</th>
+                      <th>Branch</th>
+                      <th>Open PRs</th>
+                      <th>Sync Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {repoSlice.visible.map((repo) => {
+                      const openPrs = repo.snapshot?.pullRequests.filter((p) => p.state === 'open').length ?? 0;
+                      return (
+                        <tr
+                          key={repo.id}
+                          onClick={() => setSelectedRepoId(repo.id)}
+                          style={{ cursor: 'pointer', background: activeRepo?.id === repo.id ? 'var(--cc-accent-subtle)' : undefined }}
+                        >
+                          <td>
+                            <div className="cc-mono" style={{ fontWeight: 600 }}>{repo.fullName}</div>
+                            <div className="cc-row-meta">
+                              {repo.provider} · {repo.visibility}
+                              {repo.indexedCommitSha ? ` · idx:${repo.indexedCommitSha.slice(0, 8)} (${repo.indexStatus ?? 'indexed'})` : ` · ${repo.indexStatus ?? 'not_indexed'}`}
+                            </div>
+                          </td>
+                          <td className="cc-mono">{repo.defaultBranch}</td>
+                          <td className="cc-num">{openPrs}</td>
+                          <td>
+                            <span className={`cc-status ${repo.syncStatus === 'synced' ? 'ok' : repo.syncStatus === 'error' ? 'danger' : ''}`}>
+                              <span className="cc-status-dot" aria-hidden="true" />
+                              {repo.syncStatus}
+                            </span>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
                               <button
                                 type="button"
-                                className="cc-btn cc-btn-sm"
-                                onClick={() => void handleSyncRepo(repo.id)}
-                                disabled={syncingId === repo.id}
+                                className="cc-btn cc-btn-sm cc-btn-primary"
+                                onClick={() => void handleIndexRepo(repo.id)}
+                                disabled={indexingId === repo.id}
+                                title="Run incremental AST & architecture indexing"
                               >
-                                <RefreshCw size={12} aria-hidden="true" /> {syncingId === repo.id ? 'Syncing' : 'Sync'}
+                                <Cpu size={12} aria-hidden="true" /> {indexingId === repo.id ? 'Indexing' : 'Index'}
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              className="cc-btn cc-btn-sm cc-btn-ghost"
-                              onClick={() => void handleDisconnectRepo(repo.id, repo.fullName)}
-                              aria-label={`Disconnect ${repo.fullName}`}
-                              title="Disconnect repository"
-                            >
-                              <Trash2 size={12} aria-hidden="true" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                              {repo.provider === 'github' && (
+                                <button
+                                  type="button"
+                                  className="cc-btn cc-btn-sm"
+                                  onClick={() => void handleSyncRepo(repo.id)}
+                                  disabled={syncingId === repo.id}
+                                >
+                                  <RefreshCw size={12} aria-hidden="true" /> {syncingId === repo.id ? 'Syncing' : 'Sync'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="cc-btn cc-btn-sm cc-btn-ghost"
+                                onClick={() => void handleDisconnectRepo(repo.id, repo.fullName)}
+                                aria-label={`Disconnect ${repo.fullName}`}
+                                title="Disconnect repository"
+                              >
+                                <Trash2 size={12} aria-hidden="true" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
               <ListShowMore
                 remaining={repoSlice.remaining}
                 total={repoSlice.total}

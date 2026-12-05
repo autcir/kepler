@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
   Activity,
   BookOpen,
@@ -248,6 +248,28 @@ export function KeplerLeftSidebar({
     if (id === 'themes') return centerMode === 'themes';
     return false;
   };
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpenMenuId(null);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('.kp-conv-popover') && !target?.closest('.kp-conv-menu-btn')) {
+        setOpenMenuId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [openMenuId]);
 
   function toggleWorkspaceTree(projectId: string): void {
     setCollapsedWorkspaces((prev) => ({ ...prev, [projectId]: !prev[projectId] }));
@@ -540,6 +562,15 @@ export function KeplerLeftSidebar({
                       <div className={`kp-ag-ws-row ${isFocused ? 'focused' : ''}`}>
                         <button
                           type="button"
+                          className="kp-ag-chevron-btn"
+                          aria-expanded={!isCollapsed}
+                          aria-label={isCollapsed ? `Expand ${group.name}` : `Collapse ${group.name}`}
+                          onClick={() => toggleWorkspaceTree(groupKey)}
+                        >
+                          {isCollapsed ? <ChevronRight size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+                        </button>
+                        <button
+                          type="button"
                           className="kp-ag-ws-trigger"
                           onClick={() => {
                             if (group.projectId) {
@@ -549,15 +580,6 @@ export function KeplerLeftSidebar({
                           }}
                           title={`Select workspace ${group.name}`}
                         >
-                          <span
-                            className="kp-ag-chevron"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleWorkspaceTree(groupKey);
-                            }}
-                          >
-                            {isCollapsed ? <ChevronRight size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
-                          </span>
                           {isCollapsed ? <Folder size={13} aria-hidden="true" /> : <FolderOpen size={13} aria-hidden="true" />}
                           <span className="kp-ag-truncate">{group.name}</span>
                         </button>
@@ -620,7 +642,7 @@ export function KeplerLeftSidebar({
                                       <input
                                         aria-label="Conversation title"
                                         className="cc-input"
-                                        style={{ minHeight: 34, fontSize: 12, padding: '0 8px', flex: 1 }}
+                                        style={{ fontSize: 12, padding: '0 8px', flex: 1 }}
                                         value={renameDraft}
                                         onChange={(e) => setRenameDraft(e.target.value)}
                                         autoFocus
