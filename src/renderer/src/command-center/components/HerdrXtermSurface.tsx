@@ -45,26 +45,29 @@ export function HerdrXtermSurface({
     const container = hostRef.current;
     if (!container) return;
 
+    const cs = window.getComputedStyle(container);
+    const token = (name: string): string => cs.getPropertyValue(name).trim();
+
     const terminal = new Terminal({
       scrollback: 2500,
       fontSize: 12,
       lineHeight: 1.32,
       convertEol: true,
       cursorBlink: interactiveRef.current,
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      fontFamily: token('--cc-font-mono') || 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
       theme: {
-        background: '#0b0e14',
-        foreground: '#e5e9f0',
-        cursor: '#7aa2f7',
-        selectionBackground: 'rgba(122, 162, 247, 0.28)',
-        black: '#1a1f2b',
-        red: '#f7768e',
-        green: '#9ece6a',
-        yellow: '#e0af68',
-        blue: '#7aa2f7',
-        magenta: '#bb9af7',
-        cyan: '#7dcfff',
-        white: '#c0caf5',
+        background: token('--cc-term-bg') || undefined,
+        foreground: token('--cc-term-text') || undefined,
+        cursor: token('--cc-accent') || undefined,
+        selectionBackground: token('--cc-accent-subtle') || undefined,
+        black: token('--cc-term-surface') || undefined,
+        red: token('--cc-danger') || undefined,
+        green: token('--cc-ok') || undefined,
+        yellow: token('--cc-warn') || undefined,
+        blue: token('--cc-accent') || undefined,
+        magenta: token('--cc-accent-hover') || undefined,
+        cyan: token('--cc-ok') || undefined,
+        white: token('--cc-term-text') || undefined,
       },
     });
     const fit = new FitAddon();
@@ -180,8 +183,8 @@ export function HerdrXtermSurface({
         flex: 1,
         minHeight: 140,
         width: '100%',
-        background: '#0b0e14',
-        padding: '4px 6px',
+        background: 'var(--cc-term-bg)',
+        padding: 'var(--cc-space-1) var(--cc-space-2)',
         overflow: 'hidden',
       }}
     />

@@ -110,8 +110,6 @@
   .kw-console { border-left: 0; border-top: 1px solid var(--kw-border); }
 }
 
-[data-cc-theme="vdo-studio"] .ag-shell { --kw-blue: #4fa3ff; }
-
 .ag-shell {
   --kw-space: var(--cc-bg);
   --kw-panel: var(--cc-surface);

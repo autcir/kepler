@@ -9,6 +9,7 @@ import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
 import { json } from '@codemirror/lang-json';
 import { api } from '../apiClient';
+import { EmptyStateCard } from '../components/UiStates';
 import type { InstalledPlugin } from '../../../../shared/storeCatalog';
 import type { WorkspaceCommand, WorkspaceDefinition, WorkspaceEntry, WorkspaceGitState, WorkspaceJob, WorkspaceLanguageResult, WorkspaceMatch, WorkspaceText } from '../../../../shared/workspaceEditor';
 
@@ -695,14 +696,14 @@ export function WorkspaceEditorView({
       }
     }}>
       <header className="vdo-workspace-actions">
-        {!explorerHost && <h1>Editor</h1>}
+        <h1 className="kp-editor-heading">Editor</h1>
         {bridge ? (
-          <button type="button" className="cc-btn cc-btn-primary" disabled={busy} onClick={() => void run(openFolder)}>
+          <button type="button" className="cc-btn cc-btn-primary kp-touch-btn" disabled={busy} onClick={() => void run(openFolder)}>
             {directoryHint && root !== directoryHint ? 'Open mission folder' : 'Open folder'}
           </button>
         ) : root ? (
-          <button type="button" className="cc-btn cc-btn-primary" disabled={busy} onClick={() => void run(openFolder)}>
-            <RefreshCw size={13} /> Refresh files
+          <button type="button" className="cc-btn cc-btn-primary kp-touch-btn" disabled={busy} onClick={() => void run(openFolder)}>
+            <RefreshCw size={13} aria-hidden="true" /> Refresh files
           </button>
         ) : null}
         {bridge && <button type="button" className="cc-btn" aria-expanded={showClone} disabled={busy}
@@ -735,18 +736,13 @@ export function WorkspaceEditorView({
         <button type="submit" className="cc-btn" disabled={busy}>Choose destination and clone</button>
       </form>}
       {!bridge && !webAttached && (
-        <div className="kp-web-editor-empty">
-          <FolderGit2 size={20} style={{ color: 'var(--cc-accent)' }} />
-          <div>
-            <strong>No local repository checkout attached yet</strong>
-            <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--cc-text-3)' }}>
-              Attach the local workspace directory to browse, edit, search, and diff files directly in Kepler.
-            </p>
-          </div>
-          <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" disabled={busy} onClick={() => void run(openFolder)}>
-            Attach Local Workspace
-          </button>
-        </div>
+        <EmptyStateCard
+          icon={<FolderGit2 size={20} />}
+          title="No local repository checkout attached yet"
+          description="Attach the local workspace directory to browse, edit, search, and diff files directly in Kepler."
+          actionLabel="Attach Local Workspace"
+          onAction={() => void run(openFolder)}
+        />
       )}
       {message && <p role="status">{message}</p>}
       {root && <div className={explorerHost ? "vdo-editor-layout vdo-editor-layout-docked" : "vdo-editor-layout"}>
@@ -868,7 +864,7 @@ export function WorkspaceEditorView({
               </>
             )}
             {diff.stagedPatch && <pre aria-label="Staged diff">{diff.stagedPatch}</pre>}
-            <pre aria-label="Working tree diff">{[diff.status, diff.patch].filter(Boolean).join('\n') || 'Clean working tree — no local modifications.'}</pre>
+            <pre aria-label="Working tree diff">{[diff.status, diff.patch].filter(Boolean).join('\n') || 'Clean working tree. No local modifications.'}</pre>
           </details>}
         </section>
       </div>}

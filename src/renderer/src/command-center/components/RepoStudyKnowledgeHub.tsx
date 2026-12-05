@@ -16,6 +16,7 @@ import {
 import type { MemoryEntry, MemoryType, Project, Repository } from '../../../../shared/commandCenter';
 import type { RepoStudyInsightRecord, RepoStudyReportRecord } from '../../../../shared/storeCatalog';
 import { api } from '../apiClient';
+import { EmptyStateCard, FilterChipBar, ListShowMore, SideSheet } from './UiStates';
 
 export interface RepoStudyKnowledgeHubProps {
   projects: Project[];
@@ -75,6 +76,7 @@ export function RepoStudyKnowledgeHub({
   // Brain Best Practices & Lessons Library state
   const [memTab, setMemTab] = useState<MemoryFilterTab>('all');
   const [memSearch, setMemSearch] = useState('');
+  const [memLimit, setMemLimit] = useState(12);
   const [showAddForm, setShowAddForm] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newContent, setNewContent] = useState('');
@@ -110,7 +112,11 @@ export function RepoStudyKnowledgeHub({
       total: live.length,
       bestPractices: live.filter((m) => m.type === 'best_practice').length,
       lessons: live.filter((m) => m.type === 'lesson_learned').length,
+      architecture: live.filter(
+        (m) => m.type === 'architecture' || m.type === 'architecture_decision' || m.type === 'engineering_decision',
+      ).length,
       security: live.filter((m) => m.type === 'security_guardrail').length,
+      conventions: live.filter((m) => m.type === 'coding_convention').length,
     };
   }, [memoryEntries]);
 
@@ -438,114 +444,138 @@ export function RepoStudyKnowledgeHub({
 
       {/* SECTION 3: LIVE CENTRAL BRAIN BEST PRACTICES & LESSONS LEARNED LIBRARY */}
       <section className="cc-stack-md" aria-label="Central Brain Best Practices and Lessons Library">
-        <div className="kp-market-toolbar">
-          <div className="kp-market-tabs" role="tablist" aria-label="Filter Brain memory by type">
-            {MEMORY_TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={memTab === t.id}
-                className={`kp-market-tab ${memTab === t.id ? 'active' : ''}`}
-                onClick={() => setMemTab(t.id)}
-              >
-                {t.id === 'lesson_learned' && <Lightbulb size={12} />}
-                {t.id === 'security_guardrail' && <ShieldCheck size={12} />}
-                {t.label}
-              </button>
-            ))}
-          </div>
-          <div className="kp-market-search">
-            <Search size={13} />
+        <div className="kp-view-toolbar">
+          <FilterChipBar
+            ariaLabel="Filter Brain memory by type"
+            selectedId={memTab}
+            onSelect={(id) => {
+              setMemTab(id as MemoryFilterTab);
+              setMemLimit(12);
+            }}
+            options={[
+              { id: 'all', label: 'All Knowledge', count: counts.total },
+              { id: 'best_practice', label: 'Best Practices', count: counts.bestPractices },
+              { id: 'lesson_learned', label: 'Lessons Learned', count: counts.lessons },
+              { id: 'architecture', label: 'Architecture', count: counts.architecture },
+              { id: 'security_guardrail', label: 'Security', count: counts.security },
+              { id: 'coding_convention', label: 'Conventions', count: counts.conventions },
+            ]}
+          />
+          <div className="kp-search-field">
+            <Search size={14} aria-hidden="true" />
             <input
+              className="cc-input"
               aria-label="Search Best Practices and Lessons Learned"
               placeholder="Search Brain best practices, lessons, conventions..."
               value={memSearch}
-              onChange={(e) => setMemSearch(e.target.value)}
+              onChange={(e) => {
+                setMemSearch(e.target.value);
+                setMemLimit(12);
+              }}
             />
           </div>
         </div>
 
-        {showAddForm && canWrite && (
-          <form className="kp-market-form" onSubmit={(e) => void handleCreateRule(e)}>
-            <div className="kp-market-form-row">
-              <input
-                className="cc-input"
-                placeholder="Rule or lesson title (e.g. Always validate external URLs against private IP ranges)"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                required
-              />
-              <select
-                aria-label="Knowledge rule type"
-                className="cc-select"
-                value={newType}
-                onChange={(e) => setNewType(e.target.value as MemoryType)}
-              >
-                <option value="best_practice">Best Practice</option>
-                <option value="lesson_learned">Lesson Learned</option>
-                <option value="architecture">Architecture</option>
-                <option value="security_guardrail">Security Guardrail</option>
-                <option value="coding_convention">Coding Convention</option>
-              </select>
-            </div>
+        <SideSheet
+          open={showAddForm && canWrite}
+          title="Add Rule or Lesson"
+          subtitle="Save an engineering rule directly to Central Brain Memory."
+          onClose={() => setShowAddForm(false)}
+        >
+          <form className="cc-stack-md" onSubmit={(e) => void handleCreateRule(e)}>
+            <input
+              aria-label="Rule or lesson title"
+              className="cc-input"
+              placeholder="Rule or lesson title (e.g. Validate external URLs against private IP ranges)"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              required
+            />
+            <select
+              aria-label="Knowledge rule type"
+              className="cc-select"
+              value={newType}
+              onChange={(e) => setNewType(e.target.value as MemoryType)}
+            >
+              <option value="best_practice">Best Practice</option>
+              <option value="lesson_learned">Lesson Learned</option>
+              <option value="architecture">Architecture</option>
+              <option value="security_guardrail">Security Guardrail</option>
+              <option value="coding_convention">Coding Convention</option>
+            </select>
             <textarea
+              aria-label="Rule or lesson details"
               className="cc-textarea"
-              rows={3}
+              rows={5}
               placeholder="Describe the engineering invariant, lesson learned from production/PRs, or pattern every agent should follow..."
               value={newContent}
               onChange={(e) => setNewContent(e.target.value)}
               required
             />
             <div className="kp-market-form-foot">
-              <button type="button" className="cc-btn cc-btn-sm" onClick={() => setShowAddForm(false)}>
+              <button type="button" className="cc-btn kp-touch-btn" onClick={() => setShowAddForm(false)}>
                 Cancel
               </button>
               <button
                 type="submit"
-                className="cc-btn cc-btn-primary cc-btn-sm"
+                className="cc-btn cc-btn-primary kp-touch-btn"
                 disabled={savingRule || newTitle.trim().length < 3 || newContent.trim().length < 5}
               >
                 Save to Central Brain
               </button>
             </div>
           </form>
-        )}
+        </SideSheet>
 
         {activeMemories.length === 0 ? (
-          <div className="kp-study-empty">
-            No matching Best Practices or Lessons Learned yet. Click <strong>Study Codebase</strong> above or <strong>Add Rule / Lesson</strong> to teach your agents.
-          </div>
+          <EmptyStateCard
+            icon={<Lightbulb size={20} />}
+            title="No matching knowledge rules"
+            description={
+              memSearch
+                ? `No rules match "${memSearch}". Clear your search or add a new rule.`
+                : 'Study a repository above or add a rule so every agent shares the same lessons.'
+            }
+            actionLabel={memSearch ? 'Clear search' : canWrite ? 'Add Rule / Lesson' : undefined}
+            onAction={memSearch ? () => setMemSearch('') : canWrite ? () => setShowAddForm(true) : undefined}
+          />
         ) : (
-          <div className="kp-market-grid">
-            {activeMemories.map((entry) => (
-              <div key={entry.id} className="kp-market-card">
-                <div className="kp-market-card-head">
-                  <div style={{ minWidth: 0 }}>
-                    <div className="kp-market-card-name">{entry.title}</div>
-                    <div className="kp-market-card-slug cc-mono">
-                      {entry.type.replace(/_/g, ' ')} · {entry.scope} · {entry.source}
+          <>
+            <div className="kp-market-grid">
+              {activeMemories.slice(0, memLimit).map((entry) => (
+                <div key={entry.id} className="kp-market-card">
+                  <div className="kp-market-card-head">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="kp-market-card-name">{entry.title}</div>
+                      <div className="kp-market-card-slug cc-mono">
+                        {entry.type.replace(/_/g, ' ')} · {entry.scope} · {entry.source}
+                      </div>
                     </div>
                   </div>
+                  <p className="kp-market-card-desc">{entry.content}</p>
+                  <div className="kp-market-card-foot">
+                    <span className="cc-row-meta" style={{ marginTop: 0 }}>
+                      v{entry.version} · active in agent prompts
+                    </span>
+                    {canWrite && (
+                      <button
+                        type="button"
+                        className="cc-btn cc-btn-sm"
+                        onClick={() => void handleArchiveMemory(entry)}
+                      >
+                        Archive
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <p className="kp-market-card-desc">{entry.content}</p>
-                <div className="kp-market-card-foot">
-                  <span className="cc-row-meta" style={{ marginTop: 0 }}>
-                    v{entry.version} · active in agent prompts
-                  </span>
-                  {canWrite && (
-                    <button
-                      type="button"
-                      className="cc-btn cc-btn-sm"
-                      onClick={() => void handleArchiveMemory(entry)}
-                    >
-                      Archive
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+            <ListShowMore
+              remaining={activeMemories.length - memLimit}
+              total={activeMemories.length}
+              onShowMore={() => setMemLimit((n) => n + 12)}
+            />
+          </>
         )}
       </section>
     </div>

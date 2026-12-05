@@ -1,5 +1,5 @@
-import { useState, type FormEvent, type ReactElement } from 'react';
-import { Plus, Save, ShieldAlert, Trash2 } from 'lucide-react';
+import { useMemo, useState, type FormEvent, type ReactElement } from 'react';
+import { Plus, Save, Search, ShieldAlert, Trash2 } from 'lucide-react';
 import type {
   Agent,
   EngineeringVertical,
@@ -10,6 +10,8 @@ import type {
   Task,
 } from '../../../../shared/commandCenter';
 import { api } from '../apiClient';
+import { sliceWithShowMore } from '../uiPrimitives';
+import { EmptyStateCard, FilterChipBar, ListShowMore, SideSheet, StepStateBadge } from '../components/UiStates';
 
 interface VerticalsViewProps {
   verticals: EngineeringVertical[];
@@ -22,6 +24,8 @@ interface VerticalsViewProps {
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
 }
+
+const DEFAULT_PAGE_SIZE = 16;
 
 export function VerticalsView({
   verticals,
@@ -36,6 +40,8 @@ export function VerticalsView({
 }: VerticalsViewProps): ReactElement {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [limit, setLimit] = useState(DEFAULT_PAGE_SIZE);
   const [detailTab, setDetailTab] = useState<'overview' | 'rules' | 'activity' | 'memory' | 'config'>('overview');
   const [showCreate, setShowCreate] = useState(false);
 
@@ -60,13 +66,23 @@ export function VerticalsView({
   const [editStatus, setEditStatus] = useState<'active' | 'paused'>('active');
   const [busy, setBusy] = useState(false);
 
-  const filtered = verticals.filter((v) => {
+  const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return `${v.code} ${v.name} ${v.mission} ${v.routingKeywords.join(' ')}`.toLowerCase().includes(q);
-  });
+    return verticals.filter((v) => {
+      if (statusFilter === 'active' && v.status !== 'active') return false;
+      if (statusFilter === 'paused' && v.status !== 'paused') return false;
+      if (statusFilter === 'gate' && !v.canBlockHighRisk) return false;
+      if (!q) return true;
+      return `${v.code} ${v.name} ${v.mission} ${v.routingKeywords.join(' ')}`.toLowerCase().includes(q);
+    });
+  }, [verticals, statusFilter, search]);
 
+  const verticalSlice = useMemo(() => sliceWithShowMore(filtered, limit), [filtered, limit]);
   const active = filtered.find((v) => v.id === selectedId) ?? filtered[0] ?? verticals[0] ?? null;
+
+  const activeCount = verticals.filter((v) => v.status === 'active').length;
+  const pausedCount = verticals.filter((v) => v.status === 'paused').length;
+  const gateCount = verticals.filter((v) => v.canBlockHighRisk).length;
 
   function loadEditDraft(v: EngineeringVertical): void {
     setEditDraftId(v.id);
@@ -158,21 +174,58 @@ export function VerticalsView({
     : [];
 
   return (
-    <div className="cc-container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+    <div className="kp-view-page">
+      <header className="kp-view-header">
         <div>
-          <div style={{ fontSize: 16, fontWeight: 600 }}>Engineering Verticals Registry ({verticals.length})</div>
-          <div className="cc-topbar-meta">
-            Backend-configured specialist engineering verticals (V01–V12 + custom). Editable missions, tools, limits, escalation rules, and memory.
-          </div>
+          <h1 className="kp-view-title">Engineering Verticals Registry ({verticals.length})</h1>
+          <p className="kp-view-subtitle">
+            Specialist engineering verticals (V01 to V12 plus custom) with missions, tools, limits, escalation rules, and memory.
+          </p>
         </div>
-        <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowCreate((v) => !v)}>
-          <Plus size={14} /> Register Custom Vertical
-        </button>
+        <div className="kp-view-actions">
+          <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowCreate(true)}>
+            <Plus size={14} aria-hidden="true" /> Register Custom Vertical
+          </button>
+        </div>
+      </header>
+
+      <div className="kp-view-toolbar">
+        <label className="kp-search-field">
+          <Search size={14} aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Filter verticals by code, name, or routing keyword..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setLimit(DEFAULT_PAGE_SIZE);
+            }}
+            aria-label="Filter verticals"
+          />
+        </label>
+        <FilterChipBar
+          label="Filter verticals"
+          activeId={statusFilter}
+          onChange={(id) => {
+            setStatusFilter(id);
+            setLimit(DEFAULT_PAGE_SIZE);
+          }}
+          chips={[
+            { id: 'all', label: 'All', count: verticals.length },
+            { id: 'active', label: 'Active', count: activeCount },
+            { id: 'paused', label: 'Paused', count: pausedCount },
+            { id: 'gate', label: 'Security Gate', count: gateCount },
+          ]}
+        />
       </div>
 
-      {showCreate && (
-        <form className="cc-panel cc-panel-body" onSubmit={handleCreateVertical}>
+      <SideSheet
+        open={showCreate}
+        title="Register Custom Vertical"
+        subtitle="Add a specialist engineering discipline for Central Brain routing."
+        onClose={() => setShowCreate(false)}
+      >
+        <form onSubmit={handleCreateVertical} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="cc-grid-2">
             <div className="cc-field">
               <label className="cc-label">Vertical Name</label>
@@ -185,71 +238,87 @@ export function VerticalsView({
           </div>
           <div className="cc-field">
             <label className="cc-label">Mission</label>
-            <textarea className="cc-textarea" style={{ minHeight: 64 }} placeholder="Define operational scope, ownership, and quality guarantees..." value={newMission} onChange={(e) => setNewMission(e.target.value)} required />
+            <textarea className="cc-textarea" style={{ minHeight: 72 }} placeholder="Define operational scope, ownership, and quality guarantees..." value={newMission} onChange={(e) => setNewMission(e.target.value)} required />
           </div>
-          <div className="cc-grid-2">
-            <div className="cc-field">
-              <label className="cc-label">Authorized Tools (comma separated)</label>
-              <input className="cc-input cc-mono" value={newTools} onChange={(e) => setNewTools(e.target.value)} />
-            </div>
-            <div className="cc-field">
-              <label className="cc-label">Routing Keywords (comma separated)</label>
-              <input className="cc-input" placeholder="finops, billing, cost, metrics" value={newKeywords} onChange={(e) => setNewKeywords(e.target.value)} />
-            </div>
+          <div className="cc-field">
+            <label className="cc-label">Authorized Tools (comma separated)</label>
+            <input className="cc-input cc-mono" value={newTools} onChange={(e) => setNewTools(e.target.value)} />
           </div>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 12, cursor: 'pointer' }}>
+          <div className="cc-field">
+            <label className="cc-label">Routing Keywords (comma separated)</label>
+            <input className="cc-input" placeholder="finops, billing, cost, metrics" value={newKeywords} onChange={(e) => setNewKeywords(e.target.value)} />
+          </div>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, minHeight: 40, cursor: 'pointer' }}>
             <input type="checkbox" checked={newCanBlock} onChange={(e) => setNewCanBlock(e.target.checked)} />
             Grant blocking authority on high-risk operations (Security Gate)
           </label>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
             <button type="submit" className="cc-btn cc-btn-primary" disabled={busy}>Register Vertical</button>
             <button type="button" className="cc-btn" onClick={() => setShowCreate(false)}>Cancel</button>
           </div>
         </form>
-      )}
+      </SideSheet>
 
       <div className="cc-grid-main-side" style={{ gridTemplateColumns: 'minmax(280px, 0.9fr) minmax(0, 1.5fr)' }}>
-        {/* Left: Verticals Registry List */}
         <div className="cc-panel">
           <div className="cc-panel-head">
-            <input
-              className="cc-input"
-              placeholder="Filter verticals by code, name, keyword..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+            <h2 className="cc-panel-title">Verticals ({filtered.length})</h2>
+          </div>
+          {filtered.length === 0 ? (
+            <EmptyStateCard
+              title="No verticals match"
+              description="Clear the search query or filter chip to display all configured verticals."
+              actionLabel="Reset filters"
+              onAction={() => {
+                setSearch('');
+                setStatusFilter('all');
+              }}
             />
-          </div>
-          <div className="cc-row-list">
-            {filtered.map((v) => (
-              <div
-                key={v.id}
-                className="cc-row-item"
-                onClick={() => {
-                  setSelectedId(v.id);
-                  if (detailTab === 'config') loadEditDraft(v);
-                }}
-                style={{ cursor: 'pointer', background: active?.id === v.id ? 'var(--cc-accent-subtle)' : undefined }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div className="cc-row-title">
-                    <span className="cc-mono" style={{ color: 'var(--cc-accent)', marginRight: 6 }}>{v.code}</span>
-                    {v.name}
-                  </div>
-                  <div className="cc-row-meta">
-                    {v.capabilities.length} capabilities · {v.authorizedTools.length} tools
-                    {v.canBlockHighRisk ? ' · High-Risk Gate Authority' : ''}
-                  </div>
-                </div>
-                <span className={`cc-status ${v.status === 'active' ? 'ok' : 'warn'}`}>
-                  <span className="cc-status-dot" />
-                  {v.status}
-                </span>
+          ) : (
+            <>
+              <div className="cc-row-list">
+                {verticalSlice.visible.map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    className="cc-row-item"
+                    onClick={() => {
+                      setSelectedId(v.id);
+                      if (detailTab === 'config') loadEditDraft(v);
+                    }}
+                    style={{
+                      width: '100%',
+                      border: 'none',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      background: active?.id === v.id ? 'var(--cc-accent-subtle)' : 'transparent',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div className="cc-row-title">
+                        <span className="cc-mono" style={{ color: 'var(--cc-accent)', marginRight: 6 }}>{v.code}</span>
+                        {v.name}
+                      </div>
+                      <div className="cc-row-meta">
+                        {v.capabilities.length} capabilities · {v.authorizedTools.length} tools
+                        {v.canBlockHighRisk ? ' · High-Risk Gate Authority' : ''}
+                      </div>
+                    </div>
+                    <StepStateBadge status={v.status === 'active' ? 'ready' : 'waiting'} detail={v.status} />
+                  </button>
+                ))}
               </div>
-            ))}
-          </div>
+              {verticalSlice.hasMore && (
+                <ListShowMore
+                  remaining={verticalSlice.remaining}
+                  total={verticalSlice.total}
+                  onShowMore={() => setLimit((n) => n + DEFAULT_PAGE_SIZE)}
+                />
+              )}
+            </>
+          )}
         </div>
 
-        {/* Right: Selected Vertical Detail Workspace */}
         <div className="cc-panel">
           {active ? (
             <>
@@ -260,14 +329,14 @@ export function VerticalsView({
                     {active.name}
                   </h2>
                   <span className="cc-panel-sub">
-                    {active.isCore ? 'Core AutCir Vertical' : 'Custom Vertical'} · Max concurrent runs: {active.operationalLimits.maxConcurrentRuns} · Cap: ${active.operationalLimits.maxCostPerRunUsd}/run
+                    {active.isCore ? 'Core Vertical' : 'Custom Vertical'} · Max concurrent runs: {active.operationalLimits.maxConcurrentRuns} · Cap: ${active.operationalLimits.maxCostPerRunUsd}/run
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <div className="cc-tabs">
                     <button type="button" className={`cc-tab ${detailTab === 'overview' ? 'active' : ''}`} onClick={() => setDetailTab('overview')}>Overview</button>
-                    <button type="button" className={`cc-tab ${detailTab === 'rules' ? 'active' : ''}`} onClick={() => setDetailTab('rules')}>Rules & Tools</button>
-                    <button type="button" className={`cc-tab ${detailTab === 'activity' ? 'active' : ''}`} onClick={() => setDetailTab('activity')}>Agents & Plans</button>
+                    <button type="button" className={`cc-tab ${detailTab === 'rules' ? 'active' : ''}`} onClick={() => setDetailTab('rules')}>Rules &amp; Tools</button>
+                    <button type="button" className={`cc-tab ${detailTab === 'activity' ? 'active' : ''}`} onClick={() => setDetailTab('activity')}>Agents &amp; Plans</button>
                     <button type="button" className={`cc-tab ${detailTab === 'memory' ? 'active' : ''}`} onClick={() => setDetailTab('memory')}>Memory ({linkedMemory.length})</button>
                     <button
                       type="button"
@@ -281,8 +350,8 @@ export function VerticalsView({
                     </button>
                   </div>
                   {!active.isCore && (
-                    <button type="button" className="cc-btn cc-btn-sm cc-btn-danger" onClick={() => void handleDeleteVertical(active)}>
-                      <Trash2 size={12} />
+                    <button type="button" className="cc-btn cc-btn-sm cc-btn-danger" onClick={() => void handleDeleteVertical(active)} aria-label={`Delete ${active.code}`}>
+                      <Trash2 size={12} aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -293,7 +362,7 @@ export function VerticalsView({
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     {active.canBlockHighRisk && (
                       <div className="cc-alert warn" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 0 }}>
-                        <ShieldAlert size={15} />
+                        <ShieldAlert size={15} aria-hidden="true" />
                         <span>
                           <strong>Blocking Policy Authority:</strong> This vertical automatically intercepts high-risk operations and enforces System 3 Supervised Execution with mandatory human approval.
                         </span>
@@ -322,7 +391,7 @@ export function VerticalsView({
                         <div className="cc-kpi-value" style={{ fontSize: 20 }}>{linkedAgents.length}</div>
                       </div>
                       <div>
-                        <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 4 }}>Brain Plans & Tasks</div>
+                        <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 4 }}>Brain Plans &amp; Tasks</div>
                         <div className="cc-kpi-value" style={{ fontSize: 20 }}>{linkedPlans.length} / {linkedTasks.length}</div>
                       </div>
                     </div>
@@ -355,7 +424,7 @@ export function VerticalsView({
                       <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 4 }}>Accessible Repositories ({active.accessibleRepositoryIds.length || repositories.length})</div>
                       <div className="cc-row-meta">
                         {active.accessibleRepositoryIds.length === 0
-                          ? 'All authorized project repositories (inherits user & project RBAC scope).'
+                          ? 'All authorized project repositories (inherits user and project RBAC scope).'
                           : active.accessibleRepositoryIds.join(', ')}
                       </div>
                     </div>
@@ -380,7 +449,7 @@ export function VerticalsView({
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 6 }}>Eligible Configured Model Routes ({linkedRoutes.length})</div>
                       {linkedRoutes.length === 0 ? (
-                        <div className="cc-row-meta">No configured routes in Governance → Model Router yet.</div>
+                        <div className="cc-row-meta">No configured routes in Governance Model Router yet.</div>
                       ) : (
                         linkedRoutes.map((r) => (
                           <div key={r.id} style={{ padding: '6px 0', borderBottom: '1px solid var(--cc-border)', display: 'flex', justifyContent: 'space-between' }}>
@@ -396,9 +465,9 @@ export function VerticalsView({
                         <div className="cc-row-meta">No Brain plans have engaged this vertical yet.</div>
                       ) : (
                         linkedPlans.slice(0, 8).map((p) => (
-                          <div key={p.id} style={{ padding: '6px 0', borderBottom: '1px solid var(--cc-border)', display: 'flex', justifyContent: 'space-between' }}>
+                          <div key={p.id} style={{ padding: '6px 0', borderBottom: '1px solid var(--cc-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                             <span><span className="cc-mono" style={{ color: 'var(--cc-text-3)', marginRight: 6 }}>{p.id}</span>{p.title}</span>
-                            <span className="cc-row-meta">{p.stage} · {p.riskLevel}</span>
+                            <StepStateBadge status={p.stage} detail={p.riskLevel} />
                           </div>
                         ))
                       )}
@@ -410,7 +479,10 @@ export function VerticalsView({
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 8 }}>Vertical Technical Memory ({linkedMemory.length})</div>
                     {linkedMemory.length === 0 ? (
-                      <div className="cc-empty">No memory entries scoped to {active.code} yet. Create entries in Knowledge → Central Brain Memory.</div>
+                      <EmptyStateCard
+                        title={`No memory for ${active.code}`}
+                        description="Create technical memory entries in Knowledge to teach this vertical durable rules."
+                      />
                     ) : (
                       linkedMemory.map((m) => (
                         <div key={m.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--cc-border)' }}>
@@ -474,14 +546,17 @@ export function VerticalsView({
                       </div>
                     </div>
                     <button type="submit" className="cc-btn cc-btn-primary" disabled={busy}>
-                      <Save size={13} /> Save Vertical Configuration
+                      <Save size={13} aria-hidden="true" /> Save Vertical Configuration
                     </button>
                   </form>
                 )}
               </div>
             </>
           ) : (
-            <div className="cc-empty">Select a vertical from the registry to inspect its mission, rules, agents, and configuration.</div>
+            <EmptyStateCard
+              title="Select a vertical"
+              description="Choose a vertical from the registry to inspect its mission, rules, agents, and configuration."
+            />
           )}
         </div>
       </div>

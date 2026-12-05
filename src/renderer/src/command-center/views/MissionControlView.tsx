@@ -143,6 +143,7 @@ import { KeplerTopBar } from '../components/KeplerTopBar';
 import { LiveWebTerminal } from '../components/LiveWebTerminal';
 import { RepoStudyKnowledgeHub } from '../components/RepoStudyKnowledgeHub';
 import { SkillsMarketplaceView } from '../components/SkillsMarketplaceView';
+import { StepStateBadge, ViewSkeleton } from '../components/UiStates';
 import { WorkspaceOnboardingModal } from '../components/WorkspaceOnboardingModal';
 import { AgentManagerInspector, type InspectorTab } from './AgentManagerInspector';
 import { AntigravityComposer, type ComposerMode } from './AntigravityComposer';
@@ -172,6 +173,24 @@ interface Props {
   onSelectTheme: (themeId: AutCirThemeId) => void;
   onOpenPalette: () => void;
   paletteOpen: boolean;
+  paletteCommand?: {
+    seq: number;
+    action:
+      | 'new_conversation'
+      | 'spawn_squad'
+      | 'open_browser'
+      | 'toggle_terminal'
+      | 'toggle_right'
+      | 'add_workspace'
+      | 'open_marketplace'
+      | 'open_repo_study'
+      | 'open_playground'
+      | 'open_herdr_fleet'
+      | 'open_conversation';
+    sessionId?: string;
+    projectId?: string;
+    repositoryId?: string;
+  } | null;
   onNavigate: (view: string) => void;
   requestedView: 'mission_control' | 'editor' | 'workspace_tools' | 'workflows' | 'module';
   workspaceTitle: string;
@@ -213,6 +232,7 @@ export function MissionControlView({
   onSelectTheme,
   onOpenPalette,
   paletteOpen,
+  paletteCommand,
   onNavigate,
   requestedView,
   workspaceTitle,
@@ -308,9 +328,10 @@ export function MissionControlView({
   const [layoutPrefs, setLayoutPrefs] = useState<WorkspaceLayoutPrefs>(() => {
     try {
       const parsed = parseLayoutPrefs(window.localStorage.getItem(LAYOUT_STORAGE_KEY));
-      if (window.matchMedia('(max-width: 960px)').matches) {
-        return { ...parsed, leftOpen: false, rightOpen: false };
-      }
+      const narrowLeft = window.matchMedia('(max-width: 819px)').matches;
+      const narrowRight = window.matchMedia('(max-width: 1019px)').matches;
+      if (narrowLeft) return { ...parsed, leftOpen: false, rightOpen: false };
+      if (narrowRight) return { ...parsed, rightOpen: false };
       return parsed;
     } catch {
       return parseLayoutPrefs(null);
@@ -1785,6 +1806,55 @@ export function MissionControlView({
     setInspectorOpen(true);
   };
 
+  const lastPaletteSeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!paletteCommand || paletteCommand.seq === lastPaletteSeqRef.current) return;
+    lastPaletteSeqRef.current = paletteCommand.seq;
+    switch (paletteCommand.action) {
+      case 'new_conversation':
+        if (paletteCommand.projectId !== undefined) handleSelectProjectContext(paletteCommand.projectId || null);
+        if (paletteCommand.repositoryId !== undefined) setDockRepoId(paletteCommand.repositoryId);
+        resetStreamConversation();
+        setSelectedWorkflowId(null);
+        setSelectedPlanId(null);
+        setCenterMode('agent_thread');
+        break;
+      case 'open_conversation':
+        if (paletteCommand.sessionId) openMissionItem('chat', paletteCommand.sessionId);
+        break;
+      case 'spawn_squad':
+        void handleSpawnParallelSquad();
+        break;
+      case 'open_browser':
+        setBrowserOpen(true);
+        setRightOpen(true);
+        break;
+      case 'toggle_terminal':
+        setTerminalOpen((v) => !v);
+        break;
+      case 'toggle_right':
+        setRightOpen((v) => !v);
+        break;
+      case 'add_workspace':
+        setOnboardingOpen(true);
+        break;
+      case 'open_marketplace':
+        setCenterMode('marketplace');
+        break;
+      case 'open_repo_study':
+        setCenterMode('repo_study');
+        break;
+      case 'open_playground':
+        setCenterMode('parallel_grid');
+        break;
+      case 'open_herdr_fleet':
+        setCenterMode('herdr_fleet');
+        break;
+      default:
+        break;
+    }
+  });
+
   const boundProfile = cliNameById.get(dockCliId);
   const hasStreamThread = streamTurns.length > 0 || streaming || Boolean(streamError);
   const isHeroEmpty = centerMode === 'agent_thread' && !activeWorkflow && !activePlan && !hasStreamThread;
@@ -2072,20 +2142,25 @@ export function MissionControlView({
 
   return (
     <div className="kp-shell ag-shell vdo-studio" data-mode={centerMode}>
-      {(sidebarOpen || rightOpen) && (
+      {sidebarOpen && (
         <div
-          className={`kp-mobile-backdrop ${sidebarOpen ? 'left-open' : ''} ${rightOpen ? 'right-open' : ''}`}
+          className="kp-left-backdrop"
+          onClick={() => setSidebarOpen(false)}
+          role="presentation"
+        />
+      )}
+      {rightOpen && (
+        <div
+          className="kp-right-backdrop"
           onClick={() => {
-            if (window.matchMedia('(max-width: 960px)').matches) setSidebarOpen(false);
-            if (window.matchMedia('(max-width: 1120px)').matches) {
-              setBrowserOpen(false);
-              setRightOpen(false);
-            }
+            setBrowserOpen(false);
+            setRightOpen(false);
           }}
+          role="presentation"
         />
       )}
 
-      {/* LEFT SIDEBAR — Antigravity Conversations, Vertical Specialists & Explorer */}
+      {/* LEFT SIDEBAR — Narrow Claude-style Navigation Rail, Workspaces & Back Office */}
       <KeplerLeftSidebar
         open={sidebarOpen}
         width={leftWidth}
@@ -2124,10 +2199,14 @@ export function MissionControlView({
         setExplorerHost={setExplorerHost}
         setWorkflowLibraryHost={setWorkflowLibraryHost}
         onCollapse={() => setSidebarOpen(false)}
+        onExpand={() => setSidebarOpen(true)}
         onSelectProject={handleSelectProjectContext}
         onToggleGroup={handleToggleNavGroup}
         onSidebarFilterChange={setSidebarFilter}
-        onNavigateView={(view) => onNavigate(view)}
+        onNavigateView={(view) => {
+          onNavigate(view);
+          if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
+        }}
         onSetCenterMode={(mode) => {
           if (mode === 'editor') {
             openEditor(adaptiveContext.primaryRepo?.localPath);
@@ -2175,7 +2254,7 @@ export function MissionControlView({
       {/* LEFT SIDEBAR RESIZER */}
       {sidebarOpen && (
         <div
-          className="kp-resizer-v"
+          className="kp-resizer kp-resizer-v"
           role="separator"
           tabIndex={0}
           aria-label="Resize left sidebar"
@@ -2190,7 +2269,7 @@ export function MissionControlView({
             setLeftWidth((w) => {
               if (event.key === 'Home') return LEFT_WIDTH_MIN;
               if (event.key === 'End') return LEFT_WIDTH_MAX;
-              return w + (event.key === 'ArrowRight' ? 16 : -16);
+              return w + (event.key === 'ArrowRight' ? 8 : -8);
             });
           }}
         />
@@ -2369,7 +2448,11 @@ export function MissionControlView({
             )}
 
             {/* MODE 1A: PURE ANTIGRAVITY AGENTS CHAT STAGE */}
-            {isHeroEmpty && (
+            {loading && isHeroEmpty ? (
+              <div className="kp-thread-shell" style={{ padding: '24px 16px' }}>
+                <ViewSkeleton shape="thread" label="Loading Agent Manager" />
+              </div>
+            ) : isHeroEmpty ? (
               <ActiveWorkspaceCanvas
                 currentProject={adaptiveContext.currentProject}
                 projects={projects}
@@ -2412,7 +2495,7 @@ export function MissionControlView({
                 onRefreshAll={onRefresh}
                 onToast={onToast}
               />
-            )}
+            ) : null}
 
             {/* MODE 1B: ACTIVE MISSION CONVERSATION THREAD */}
             {centerMode === 'agent_thread' && (activeWorkflow || activePlan || hasStreamThread) && (
@@ -2506,20 +2589,23 @@ export function MissionControlView({
                                   const cliId = verticalCliBindings[step.verticalId] || 'claude-code';
                                   const cliName = cliNameById.get(cliId)?.name || cliId;
                                   return (
-                                    <button
-                                      key={step.id}
-                                      type="button"
-                                      className="ag-dag-node"
-                                      disabled={busy || !canManage}
-                                      title={`Launch ${step.verticalId} on ${cliName}`}
-                                      onClick={() => void handleRunStepOnHerdr(step)}
-                                    >
-                                      <span className="cc-mono" style={{ color: 'var(--cc-accent)', fontSize: 10.5 }}>
-                                        {step.verticalId}
-                                      </span>
-                                      <span className="ag-dag-node-title">{step.title}</span>
-                                      <span className="ag-mission-sub cc-mono">{cliName}</span>
-                                    </button>
+                                      <button
+                                        key={step.id}
+                                        type="button"
+                                        className="ag-dag-node kp-touch-btn"
+                                        disabled={busy || !canManage}
+                                        title={`Launch ${step.verticalId} on ${cliName}`}
+                                        onClick={() => void handleRunStepOnHerdr(step)}
+                                      >
+                                        <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, width: '100%' }}>
+                                          <span className="cc-mono" style={{ color: 'var(--cc-accent)', fontSize: 11 }}>
+                                            {step.verticalId}
+                                          </span>
+                                          <StepStateBadge status={step.status} />
+                                        </span>
+                                        <span className="ag-dag-node-title">{step.title}</span>
+                                        <span className="ag-mission-sub cc-mono">{cliName}</span>
+                                      </button>
                                   );
                                 })}
                               </div>
@@ -2571,7 +2657,7 @@ export function MissionControlView({
                                         </span>
                                         <span className="ag-mission-sub">· {step.actor}</span>
                                       </span>
-                                      <span className={`ag-status ${toneForStatus(step.status)}`}>{step.status}</span>
+                                      <StepStateBadge status={step.status} />
                                     </button>
                                     {isOpen && (
                                       <div className="ag-step-body">
@@ -3617,13 +3703,13 @@ export function MissionControlView({
             )}
           </main>
 
-          {/* RIGHT SIDEBAR RESIZER */}
+          {/* RIGHT SIDEBAR RESIZER (8px keyboard step per ART-02) */}
           {rightOpen && (
             <div
-              className="kp-resizer-v ag-resizer-v"
+              className="kp-resizer kp-resizer-v ag-resizer-v"
               role="separator"
               tabIndex={0}
-              aria-label="Resize right sidebar"
+              aria-label="Resize artifact panel"
               aria-orientation="vertical"
               aria-valuemin={RIGHT_WIDTH_MIN}
               aria-valuemax={RIGHT_WIDTH_MAX}
@@ -3635,7 +3721,7 @@ export function MissionControlView({
                 setInspectorWidth((width) => {
                   if (event.key === 'Home') return RIGHT_WIDTH_MIN;
                   if (event.key === 'End') return RIGHT_WIDTH_MAX;
-                  return width + (event.key === 'ArrowLeft' ? 16 : -16);
+                  return width + (event.key === 'ArrowLeft' ? 8 : -8);
                 });
               }}
             />

@@ -29,6 +29,7 @@ import type { McpRegistryEntry, OpenVsxExtension } from '../../../../shared/work
 import { api } from '../apiClient';
 import { AUTCIR_THEMES, type AutCirThemeId } from '../themes';
 import { ThemeStudioView } from '../views/ThemeStudioView';
+import { EmptyStateCard, ListShowMore, SideSheet } from './UiStates';
 
 export interface SkillsMarketplaceViewProps {
   skills: AgentSkill[];
@@ -126,6 +127,8 @@ export function SkillsMarketplaceView({
   const [tab, setTab] = useState<StoreCategory>(initialTab);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  const [skillsLimit, setSkillsLimit] = useState(12);
+  const [mcpLimit, setMcpLimit] = useState(12);
 
   // Sync external tab navigation (e.g. Cmd+Shift+T or footer Palette icon -> Themes tab)
   useEffect(() => {
@@ -649,80 +652,104 @@ export function SkillsMarketplaceView({
       {/* TAB 2: SKILLS */}
       {tab === 'skills' && (
         <div className="cc-stack-lg">
-          {showSkillForm && canGovern && (
-            <form className="kp-market-form" onSubmit={(e) => void handlePublishCustomSkill(e)}>
-              <div className="kp-market-form-row">
-                <input
-                  className="cc-input"
-                  placeholder="Skill name (e.g. Stripe Webhook Verifier)"
-                  value={skillName}
-                  onChange={(e) => setSkillName(e.target.value)}
-                  required
-                />
-                <input
-                  className="cc-input cc-mono"
-                  placeholder="slug (optional)"
-                  value={skillSlug}
-                  onChange={(e) => setSkillSlug(e.target.value)}
-                />
-              </div>
+          <SideSheet
+            open={showSkillForm && canGovern}
+            title="New SKILL.md"
+            subtitle="Author an engineering skill and approve it for agents."
+            onClose={() => setShowSkillForm(false)}
+          >
+            <form className="cc-stack-md" onSubmit={(e) => void handlePublishCustomSkill(e)}>
               <input
+                aria-label="Skill name"
+                className="cc-input"
+                placeholder="Skill name (e.g. Webhook Verifier)"
+                value={skillName}
+                onChange={(e) => setSkillName(e.target.value)}
+                required
+              />
+              <input
+                aria-label="Skill slug"
+                className="cc-input cc-mono"
+                placeholder="slug (optional)"
+                value={skillSlug}
+                onChange={(e) => setSkillSlug(e.target.value)}
+              />
+              <input
+                aria-label="Skill description"
                 className="cc-input"
                 placeholder="Short description of what agents gain from this SKILL.md"
                 value={skillDesc}
                 onChange={(e) => setSkillDesc(e.target.value)}
               />
               <textarea
+                aria-label="SKILL.md markdown body"
                 className="cc-textarea cc-mono"
-                rows={4}
+                rows={8}
                 value={skillBody}
                 onChange={(e) => setSkillBody(e.target.value)}
               />
               <div className="kp-market-form-foot">
-                <button type="button" className="cc-btn cc-btn-sm" onClick={() => setShowSkillForm(false)}>
+                <button type="button" className="cc-btn kp-touch-btn" onClick={() => setShowSkillForm(false)}>
                   Cancel
                 </button>
-                <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm" disabled={busy || !skillName.trim()}>
+                <button type="submit" className="cc-btn cc-btn-primary kp-touch-btn" disabled={busy || !skillName.trim()}>
                   Publish SKILL.md
                 </button>
               </div>
             </form>
-          )}
+          </SideSheet>
 
           <div>
             <div className="kp-market-section-title">Installed Skills ({filteredInstalledSkills.length})</div>
-            <div className="kp-market-grid">
-              {filteredInstalledSkills.map((skill) => (
-                <div key={skill.id} className="kp-market-card">
-                  <div className="kp-market-card-head">
-                    <div style={{ minWidth: 0 }}>
-                      <div className="kp-market-card-name">{skill.name}</div>
-                      <div className="kp-market-card-slug cc-mono">
-                        {skill.slug} · v{skill.version} · {skill.trustStatus}
+            {filteredInstalledSkills.length === 0 ? (
+              <EmptyStateCard
+                icon={<Sparkles size={18} />}
+                title="No matching installed skills"
+                description={query ? `No installed skills match "${query}".` : 'Install a blueprint below or publish a custom SKILL.md.'}
+                actionLabel={query ? 'Clear search' : canGovern ? 'New SKILL.md' : undefined}
+                onAction={query ? () => setQuery('') : canGovern ? () => setShowSkillForm(true) : undefined}
+              />
+            ) : (
+              <>
+                <div className="kp-market-grid">
+                  {filteredInstalledSkills.slice(0, skillsLimit).map((skill) => (
+                    <div key={skill.id} className="kp-market-card">
+                      <div className="kp-market-card-head">
+                        <div style={{ minWidth: 0 }}>
+                          <div className="kp-market-card-name">{skill.name}</div>
+                          <div className="kp-market-card-slug cc-mono">
+                            {skill.slug} · v{skill.version} · {skill.trustStatus}
+                          </div>
+                        </div>
+                      </div>
+                      <p className="kp-market-card-desc">{skill.description}</p>
+                      <div className="kp-market-card-foot">
+                        <span className="cc-row-meta" style={{ marginTop: 0 }}>
+                          {skill.allowedTools.length > 0
+                            ? `Tools: ${skill.allowedTools.join(', ')}`
+                            : `Source: ${skill.sourceType}`}
+                        </span>
+                        {canGovern && (
+                          <button
+                            type="button"
+                            className="cc-btn cc-btn-sm"
+                            disabled={busy}
+                            onClick={() => void handleToggleSkillTrust(skill)}
+                          >
+                            {skill.trustStatus === 'approved' ? 'Pause' : 'Approve'}
+                          </button>
+                        )}
                       </div>
                     </div>
-                  </div>
-                  <p className="kp-market-card-desc">{skill.description}</p>
-                  <div className="kp-market-card-foot">
-                    <span className="cc-row-meta" style={{ marginTop: 0 }}>
-                      {skill.allowedTools.length > 0
-                        ? `Tools: ${skill.allowedTools.join(', ')}`
-                        : `Source: ${skill.sourceType}`}
-                    </span>
-                    {canGovern && (
-                      <button
-                        type="button"
-                        className="cc-btn cc-btn-sm"
-                        disabled={busy}
-                        onClick={() => void handleToggleSkillTrust(skill)}
-                      >
-                        {skill.trustStatus === 'approved' ? 'Pause' : 'Approve'}
-                      </button>
-                    )}
-                  </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+                <ListShowMore
+                  remaining={filteredInstalledSkills.length - skillsLimit}
+                  total={filteredInstalledSkills.length}
+                  onShowMore={() => setSkillsLimit((n) => n + 12)}
+                />
+              </>
+            )}
           </div>
 
           <div>
@@ -766,41 +793,46 @@ export function SkillsMarketplaceView({
       {/* TAB 3: MCP SERVERS */}
       {tab === 'mcp' && (
         <div className="cc-stack-lg">
-          {showMcpForm && canGovern && (
-            <form className="kp-market-form" onSubmit={(e) => void handleRegisterCustomMcp(e)}>
-              <div className="kp-market-form-row">
-                <input
-                  className="cc-input"
-                  placeholder="MCP server name (e.g. Internal Docs MCP)"
-                  value={mcpName}
-                  onChange={(e) => setMcpName(e.target.value)}
-                  required
-                />
-                <select
-                  aria-label="MCP transport"
-                  className="cc-select"
-                  value={mcpTransport}
-                  onChange={(e) => setMcpTransport(e.target.value as 'http' | 'stdio')}
-                >
-                  <option value="http">Streamable HTTP (HTTPS)</option>
-                  <option value="stdio">Local stdio command</option>
-                </select>
-                <select
-                  aria-label="MCP category"
-                  className="cc-select"
-                  value={mcpCategory}
-                  onChange={(e) => setMcpCategory(e.target.value as InstalledMcpServer['category'])}
-                >
-                  <option value="code">Code</option>
-                  <option value="docs">Docs</option>
-                  <option value="data">Data</option>
-                  <option value="browser">Browser</option>
-                  <option value="ops">Ops</option>
-                  <option value="memory">Memory</option>
-                </select>
-              </div>
+          <SideSheet
+            open={showMcpForm && canGovern}
+            title="Add Custom MCP Server"
+            subtitle="Register a Streamable HTTP endpoint or local stdio bridge."
+            onClose={() => setShowMcpForm(false)}
+          >
+            <form className="cc-stack-md" onSubmit={(e) => void handleRegisterCustomMcp(e)}>
+              <input
+                aria-label="MCP server name"
+                className="cc-input"
+                placeholder="MCP server name (e.g. Internal Docs MCP)"
+                value={mcpName}
+                onChange={(e) => setMcpName(e.target.value)}
+                required
+              />
+              <select
+                aria-label="MCP transport"
+                className="cc-select"
+                value={mcpTransport}
+                onChange={(e) => setMcpTransport(e.target.value as 'http' | 'stdio')}
+              >
+                <option value="http">Streamable HTTP (HTTPS)</option>
+                <option value="stdio">Local stdio command</option>
+              </select>
+              <select
+                aria-label="MCP category"
+                className="cc-select"
+                value={mcpCategory}
+                onChange={(e) => setMcpCategory(e.target.value as InstalledMcpServer['category'])}
+              >
+                <option value="code">Code</option>
+                <option value="docs">Docs</option>
+                <option value="data">Data</option>
+                <option value="browser">Browser</option>
+                <option value="ops">Ops</option>
+                <option value="memory">Memory</option>
+              </select>
               {mcpTransport === 'http' ? (
                 <input
+                  aria-label="MCP endpoint URL"
                   className="cc-input cc-mono"
                   placeholder="https://mcp.example.com/mcp"
                   value={mcpEndpoint}
@@ -809,6 +841,7 @@ export function SkillsMarketplaceView({
                 />
               ) : (
                 <input
+                  aria-label="MCP stdio command"
                   className="cc-input cc-mono"
                   placeholder="npx -y @modelcontextprotocol/server-..."
                   value={mcpCommand}
@@ -817,28 +850,29 @@ export function SkillsMarketplaceView({
                 />
               )}
               <input
+                aria-label="MCP description"
                 className="cc-input"
                 placeholder="What capabilities does this MCP expose to agents?"
                 value={mcpDesc}
                 onChange={(e) => setMcpDesc(e.target.value)}
               />
               <div className="kp-market-form-foot">
-                <button type="button" className="cc-btn cc-btn-sm" onClick={() => setShowMcpForm(false)}>
+                <button type="button" className="cc-btn kp-touch-btn" onClick={() => setShowMcpForm(false)}>
                   Cancel
                 </button>
-                <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm" disabled={busy || !mcpName.trim()}>
+                <button type="submit" className="cc-btn cc-btn-primary kp-touch-btn" disabled={busy || !mcpName.trim()}>
                   Install MCP Server
                 </button>
               </div>
             </form>
-          )}
+          </SideSheet>
 
           <div>
             <div className="kp-market-section-title">
               Installed MCP Servers ({filteredInstalledMcps.length} · {enabledMcpCount} active in agent context)
             </div>
             <div className="kp-market-grid">
-              {filteredInstalledMcps.map((srv) => (
+              {filteredInstalledMcps.slice(0, mcpLimit).map((srv) => (
                 <div key={srv.id} className="kp-market-card">
                   <div className="kp-market-card-head">
                     <div style={{ minWidth: 0 }}>

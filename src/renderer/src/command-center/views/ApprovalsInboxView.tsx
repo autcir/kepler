@@ -1,5 +1,5 @@
-import { useState, type FormEvent, type ReactElement } from 'react';
-import { AlertTriangle, Check, Plus, X, CheckCheck, Archive } from 'lucide-react';
+import { useMemo, useState, type FormEvent, type ReactElement } from 'react';
+import { AlertTriangle, Archive, Check, CheckCheck, Plus, Search, X } from 'lucide-react';
 import type {
   Approval,
   ApprovalType,
@@ -12,6 +12,8 @@ import type {
   UserPublic,
 } from '../../../../shared/commandCenter';
 import { api } from '../apiClient';
+import { sliceWithShowMore } from '../uiPrimitives';
+import { EmptyStateCard, FilterChipBar, ListShowMore, SideSheet, StepStateBadge } from '../components/UiStates';
 
 interface ApprovalsInboxViewProps {
   mode: 'approvals' | 'inbox';
@@ -25,6 +27,7 @@ interface ApprovalsInboxViewProps {
 }
 
 const CAN_DECIDE_ROLES = new Set(['owner', 'admin', 'tech_lead', 'devops', 'reviewer']);
+const DEFAULT_PAGE_SIZE = 15;
 
 export function ApprovalsInboxView({
   mode,
@@ -40,6 +43,11 @@ export function ApprovalsInboxView({
   const [showReqForm, setShowReqForm] = useState(false);
   const [showIncForm, setShowIncForm] = useState(false);
 
+  // Approvals filter & search
+  const [aprQuery, setAprQuery] = useState('');
+  const [aprFilter, setAprFilter] = useState<string>('all');
+  const [aprLimit, setAprLimit] = useState(DEFAULT_PAGE_SIZE);
+
   // Approval request state
   const [aprTitle, setAprTitle] = useState('');
   const [aprType, setAprType] = useState<ApprovalType>('deployment');
@@ -54,12 +62,48 @@ export function ApprovalsInboxView({
   const [incImpact, setIncImpact] = useState('');
   const [incSummary, setIncSummary] = useState('');
 
-  // Inbox filter
+  // Inbox filter & search
+  const [inboxQuery, setInboxQuery] = useState('');
   const [inboxFilter, setInboxFilter] = useState<'unread' | 'assigned' | 'critical' | 'all' | 'archived'>('unread');
   const [inboxProject, setInboxProject] = useState('all');
+  const [inboxLimit, setInboxLimit] = useState(DEFAULT_PAGE_SIZE);
   const [busy, setBusy] = useState(false);
 
   const canDecide = CAN_DECIDE_ROLES.has(currentUser.role);
+
+  const filteredApprovals = useMemo(() => {
+    const q = aprQuery.trim().toLowerCase();
+    return approvals.filter((a) => {
+      if (aprFilter !== 'all' && a.status !== aprFilter) return false;
+      if (!q) return true;
+      return `${a.title} ${a.resource} ${a.type} ${a.requesterName} ${a.context ?? ''}`.toLowerCase().includes(q);
+    });
+  }, [approvals, aprFilter, aprQuery]);
+
+  const approvalSlice = useMemo(() => sliceWithShowMore(filteredApprovals, aprLimit), [filteredApprovals, aprLimit]);
+
+  const projectScopedNotifs = useMemo(
+    () => notifications.filter((n) => inboxProject === 'all' || n.projectId === inboxProject),
+    [notifications, inboxProject],
+  );
+
+  const filteredNotifs = useMemo(() => {
+    const q = inboxQuery.trim().toLowerCase();
+    return projectScopedNotifs.filter((n) => {
+      if (inboxFilter === 'archived') {
+        if (!n.archived) return false;
+      } else {
+        if (n.archived) return false;
+        if (inboxFilter === 'unread' && n.read) return false;
+        if (inboxFilter === 'assigned' && n.assignedUserId !== currentUser.id) return false;
+        if (inboxFilter === 'critical' && n.severity !== 'critical') return false;
+      }
+      if (!q) return true;
+      return `${n.title} ${n.body} ${n.source} ${n.severity}`.toLowerCase().includes(q);
+    });
+  }, [projectScopedNotifs, inboxFilter, inboxQuery, currentUser.id]);
+
+  const notifSlice = useMemo(() => sliceWithShowMore(filteredNotifs, inboxLimit), [filteredNotifs, inboxLimit]);
 
   async function handleCreateApproval(e: FormEvent): Promise<void> {
     e.preventDefault();
@@ -131,36 +175,73 @@ export function ApprovalsInboxView({
   }
 
   if (mode === 'approvals') {
+    const pendingCount = approvals.filter((a) => a.status === 'pending').length;
+    const approvedCount = approvals.filter((a) => a.status === 'approved').length;
+    const rejectedCount = approvals.filter((a) => a.status === 'rejected').length;
+
     return (
-      <div className="cc-container">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+      <div className="kp-view-page">
+        <header className="kp-view-header">
           <div>
-            <div style={{ fontSize: 16, fontWeight: 600 }}>Approvals & Active Incidents</div>
-            <div className="cc-topbar-meta">
-              Backend-authorized human decisions (your role: <span className="cc-mono">{currentUser.role}</span> · {canDecide ? 'authorized to decide' : 'request-only'})
-            </div>
+            <h1 className="kp-view-title">Approvals &amp; Active Incidents</h1>
+            <p className="kp-view-subtitle">
+              Backend-authorized human decisions (role: <span className="cc-mono">{currentUser.role}</span> · {canDecide ? 'authorized to decide' : 'request-only'}).
+            </p>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="cc-btn" onClick={() => setShowIncForm((v) => !v)}>
-              <AlertTriangle size={13} /> Declare Incident
+          <div className="kp-view-actions">
+            <button type="button" className="cc-btn" onClick={() => setShowIncForm(true)}>
+              <AlertTriangle size={13} aria-hidden="true" /> Declare Incident
             </button>
-            <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowReqForm((v) => !v)}>
-              <Plus size={14} /> Request Approval
+            <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowReqForm(true)}>
+              <Plus size={14} aria-hidden="true" /> Request Approval
             </button>
           </div>
+        </header>
+
+        <div className="kp-view-toolbar">
+          <label className="kp-search-field">
+            <Search size={14} aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Search approvals by title, resource, or requester..."
+              value={aprQuery}
+              onChange={(e) => {
+                setAprQuery(e.target.value);
+                setAprLimit(DEFAULT_PAGE_SIZE);
+              }}
+              aria-label="Search approvals"
+            />
+          </label>
+          <FilterChipBar
+            label="Filter approvals"
+            activeId={aprFilter}
+            onChange={(id) => {
+              setAprFilter(id);
+              setAprLimit(DEFAULT_PAGE_SIZE);
+            }}
+            chips={[
+              { id: 'all', label: 'All', count: approvals.length },
+              { id: 'pending', label: 'Pending', count: pendingCount },
+              { id: 'approved', label: 'Approved', count: approvedCount },
+              { id: 'rejected', label: 'Rejected', count: rejectedCount },
+            ]}
+          />
         </div>
 
-        {showReqForm && (
-          <form className="cc-panel cc-panel-body" onSubmit={handleCreateApproval}>
-            <div className="cc-grid-2">
-              <div className="cc-field">
-                <label className="cc-label">Approval Title</label>
-                <input className="cc-input" placeholder="Promote EROS API v1.8 to production" value={aprTitle} onChange={(e) => setAprTitle(e.target.value)} required />
-              </div>
-              <div className="cc-field">
-                <label className="cc-label">Target Resource / Scope</label>
-                <input className="cc-input cc-mono" placeholder="autcir/eros-control-plane@main" value={aprResource} onChange={(e) => setAprResource(e.target.value)} required />
-              </div>
+        <SideSheet
+          open={showReqForm}
+          title="Request Approval"
+          subtitle="Submit a gated deployment, merge, or policy decision for human review."
+          onClose={() => setShowReqForm(false)}
+        >
+          <form onSubmit={handleCreateApproval} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="cc-field">
+              <label className="cc-label">Approval Title</label>
+              <input className="cc-input" placeholder="Promote API release to production" value={aprTitle} onChange={(e) => setAprTitle(e.target.value)} required />
+            </div>
+            <div className="cc-field">
+              <label className="cc-label">Target Resource / Scope</label>
+              <input className="cc-input cc-mono" placeholder="org/service-repo@main" value={aprResource} onChange={(e) => setAprResource(e.target.value)} required />
             </div>
             <div className="cc-grid-2">
               <div className="cc-field">
@@ -184,119 +265,135 @@ export function ApprovalsInboxView({
                 </select>
               </div>
             </div>
-            <div className="cc-grid-2">
-              <div className="cc-field">
-                <label className="cc-label">Technical Context</label>
-                <textarea className="cc-textarea" value={aprContext} onChange={(e) => setAprContext(e.target.value)} placeholder="Diff summary, affected services, and verification runs" />
-              </div>
-              <div className="cc-field">
-                <label className="cc-label">Rationale & Rollback Plan</label>
-                <textarea className="cc-textarea" value={aprRationale} onChange={(e) => setAprRationale(e.target.value)} placeholder="Why this change is safe and how to roll back" />
-              </div>
+            <div className="cc-field">
+              <label className="cc-label">Technical Context</label>
+              <textarea className="cc-textarea" value={aprContext} onChange={(e) => setAprContext(e.target.value)} placeholder="Diff summary, affected services, and verification runs" />
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="cc-field">
+              <label className="cc-label">Rationale &amp; Rollback Plan</label>
+              <textarea className="cc-textarea" value={aprRationale} onChange={(e) => setAprRationale(e.target.value)} placeholder="Why this change is safe and how to roll back" />
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
               <button type="submit" className="cc-btn cc-btn-primary" disabled={busy}>Submit Request</button>
               <button type="button" className="cc-btn" onClick={() => setShowReqForm(false)}>Cancel</button>
             </div>
           </form>
-        )}
+        </SideSheet>
 
-        {showIncForm && (
-          <form className="cc-panel cc-panel-body" onSubmit={handleDeclareIncident}>
-            <div className="cc-grid-2">
-              <div className="cc-field">
-                <label className="cc-label">Incident Title</label>
-                <input className="cc-input" placeholder="Elevated 5xx error rate on EROS gateway" value={incTitle} onChange={(e) => setIncTitle(e.target.value)} required />
-              </div>
-              <div className="cc-field">
-                <label className="cc-label">Severity</label>
-                <select className="cc-select" value={incSeverity} onChange={(e) => setIncSeverity(e.target.value as IncidentSeverity)}>
-                  <option value="sev1">SEV-1 (Critical Outage)</option>
-                  <option value="sev2">SEV-2 (Major Degradation)</option>
-                  <option value="sev3">SEV-3 (Minor Impact)</option>
-                  <option value="sev4">SEV-4 (Low / Tracking)</option>
-                </select>
-              </div>
+        <SideSheet
+          open={showIncForm}
+          title="Declare Incident"
+          subtitle="Open an operational incident so agents and reviewers pause risky changes."
+          onClose={() => setShowIncForm(false)}
+        >
+          <form onSubmit={handleDeclareIncident} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="cc-field">
+              <label className="cc-label">Incident Title</label>
+              <input className="cc-input" placeholder="Elevated 5xx error rate on gateway" value={incTitle} onChange={(e) => setIncTitle(e.target.value)} required />
             </div>
-            <div className="cc-grid-2">
-              <div className="cc-field">
-                <label className="cc-label">Customer / Service Impact</label>
-                <input className="cc-input" value={incImpact} onChange={(e) => setIncImpact(e.target.value)} placeholder="Deployment webhooks delayed" />
-              </div>
-              <div className="cc-field">
-                <label className="cc-label">Initial Summary</label>
-                <input className="cc-input" value={incSummary} onChange={(e) => setIncSummary(e.target.value)} placeholder="Observed during rollout" />
-              </div>
+            <div className="cc-field">
+              <label className="cc-label">Severity</label>
+              <select className="cc-select" value={incSeverity} onChange={(e) => setIncSeverity(e.target.value as IncidentSeverity)}>
+                <option value="sev1">SEV-1 (Critical Outage)</option>
+                <option value="sev2">SEV-2 (Major Degradation)</option>
+                <option value="sev3">SEV-3 (Minor Impact)</option>
+                <option value="sev4">SEV-4 (Low / Tracking)</option>
+              </select>
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="cc-field">
+              <label className="cc-label">Customer / Service Impact</label>
+              <input className="cc-input" value={incImpact} onChange={(e) => setIncImpact(e.target.value)} placeholder="Deployment webhooks delayed" />
+            </div>
+            <div className="cc-field">
+              <label className="cc-label">Initial Summary</label>
+              <input className="cc-input" value={incSummary} onChange={(e) => setIncSummary(e.target.value)} placeholder="Observed during rollout" />
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
               <button type="submit" className="cc-btn cc-btn-danger" disabled={busy}>Declare Incident</button>
               <button type="button" className="cc-btn" onClick={() => setShowIncForm(false)}>Cancel</button>
             </div>
           </form>
-        )}
+        </SideSheet>
 
         <div className="cc-panel">
           <div className="cc-panel-head">
-            <h2 className="cc-panel-title">Human Approvals ({approvals.length})</h2>
+            <h2 className="cc-panel-title">Human Approvals ({filteredApprovals.length})</h2>
           </div>
-          {approvals.length === 0 ? (
-            <div className="cc-empty">
-              <strong>No approval requests</strong>
-              Deployment gates, critical edits, and agent plan approvals will be routed here.
-            </div>
+          {filteredApprovals.length === 0 ? (
+            <EmptyStateCard
+              title={approvals.length === 0 ? 'No approval requests' : 'No matching approvals'}
+              description={
+                approvals.length === 0
+                  ? 'Deployment gates, critical edits, and agent plan approvals are routed here.'
+                  : 'Reset your search or status filter to view all approval requests.'
+              }
+              actionLabel={approvals.length === 0 ? 'Request Approval' : 'Clear filters'}
+              onAction={() => {
+                if (approvals.length === 0) {
+                  setShowReqForm(true);
+                } else {
+                  setAprQuery('');
+                  setAprFilter('all');
+                }
+              }}
+            />
           ) : (
-            <div className="cc-row-list">
-              {approvals.map((apr) => (
-                <div className="cc-row-item" key={apr.id} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-                    <div>
-                      <div className="cc-row-title">{apr.title}</div>
-                      <div className="cc-row-meta">
-                        {apr.type.replace('_', ' ')} · <span className="cc-mono">{apr.resource}</span> · requested by {apr.requesterName} ({apr.requesterType}) · {new Date(apr.createdAt).toLocaleString()}
+            <>
+              <div className="cc-row-list">
+                {approvalSlice.visible.map((apr) => (
+                  <div className="cc-row-item" key={apr.id} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                      <div>
+                        <div className="cc-row-title">{apr.title}</div>
+                        <div className="cc-row-meta">
+                          {apr.type.replace('_', ' ')} · <span className="cc-mono">{apr.resource}</span> · requested by {apr.requesterName} ({apr.requesterType}) · {new Date(apr.createdAt).toLocaleString()}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <StepStateBadge status={apr.riskLevel === 'critical' || apr.riskLevel === 'high' ? 'blocked' : 'waiting'} detail={`${apr.riskLevel} risk`} />
+                        <StepStateBadge status={apr.status} />
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                      <span className={`cc-status ${apr.riskLevel === 'critical' || apr.riskLevel === 'high' ? 'danger' : 'warn'}`}>
-                        <span className="cc-status-dot" />
-                        {apr.riskLevel} risk
-                      </span>
-                      <span className={`cc-status ${apr.status === 'approved' ? 'ok' : apr.status === 'rejected' ? 'danger' : 'warn'}`}>
-                        <span className="cc-status-dot" />
-                        {apr.status}
-                      </span>
-                    </div>
+                    {(apr.context || apr.rationale) && (
+                      <div style={{ fontSize: 12, color: 'var(--cc-text-2)' }}>
+                        {apr.context && <div><strong>Context:</strong> {apr.context}</div>}
+                        {apr.rationale && <div><strong>Rationale:</strong> {apr.rationale}</div>}
+                      </div>
+                    )}
+                    {apr.status === 'pending' ? (
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <input
+                          className="cc-input"
+                          style={{ maxWidth: 340 }}
+                          placeholder="Optional decision rationale / audit note"
+                          value={decisionNotes[apr.id] ?? ''}
+                          onChange={(e) => setDecisionNotes((m) => ({ ...m, [apr.id]: e.target.value }))}
+                          aria-label={`Audit note for ${apr.title}`}
+                        />
+                        <button type="button" className="cc-btn cc-btn-ok cc-btn-sm" onClick={() => void handleDecide(apr.id, 'approved')}>
+                          <Check size={13} aria-hidden="true" /> Approve
+                        </button>
+                        <button type="button" className="cc-btn cc-btn-danger cc-btn-sm" onClick={() => void handleDecide(apr.id, 'rejected')}>
+                          <X size={13} aria-hidden="true" /> Reject
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="cc-row-meta">
+                        Decided by {apr.decidedByName} at {apr.decidedAt ? new Date(apr.decidedAt).toLocaleString() : ''}
+                        {apr.decisionNote ? ` · Note: ${apr.decisionNote}` : ''}
+                      </div>
+                    )}
                   </div>
-                  {(apr.context || apr.rationale) && (
-                    <div style={{ fontSize: 12, color: 'var(--cc-text-2)' }}>
-                      {apr.context && <div><strong>Context:</strong> {apr.context}</div>}
-                      {apr.rationale && <div><strong>Rationale:</strong> {apr.rationale}</div>}
-                    </div>
-                  )}
-                  {apr.status === 'pending' ? (
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <input
-                        className="cc-input"
-                        style={{ maxWidth: 340 }}
-                        placeholder="Optional decision rationale / audit note"
-                        value={decisionNotes[apr.id] ?? ''}
-                        onChange={(e) => setDecisionNotes((m) => ({ ...m, [apr.id]: e.target.value }))}
-                      />
-                      <button type="button" className="cc-btn cc-btn-ok cc-btn-sm" onClick={() => void handleDecide(apr.id, 'approved')}>
-                        <Check size={13} /> Approve
-                      </button>
-                      <button type="button" className="cc-btn cc-btn-danger cc-btn-sm" onClick={() => void handleDecide(apr.id, 'rejected')}>
-                        <X size={13} /> Reject
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="cc-row-meta">
-                      Decided by {apr.decidedByName} at {apr.decidedAt ? new Date(apr.decidedAt).toLocaleString() : ''}
-                      {apr.decisionNote ? ` · Note: ${apr.decisionNote}` : ''}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+              {approvalSlice.hasMore && (
+                <ListShowMore
+                  remaining={approvalSlice.remaining}
+                  total={approvalSlice.total}
+                  onShowMore={() => setAprLimit((n) => n + DEFAULT_PAGE_SIZE)}
+                />
+              )}
+            </>
           )}
         </div>
 
@@ -305,7 +402,12 @@ export function ApprovalsInboxView({
             <h2 className="cc-panel-title">Incidents ({incidents.length})</h2>
           </div>
           {incidents.length === 0 ? (
-            <div className="cc-empty">No incidents recorded.</div>
+            <EmptyStateCard
+              title="No active incidents"
+              description="All monitored services are clear. Declare an incident if a rollout degrades production."
+              actionLabel="Declare Incident"
+              onAction={() => setShowIncForm(true)}
+            />
           ) : (
             <div className="cc-row-list">
               {incidents.map((inc) => (
@@ -321,9 +423,10 @@ export function ApprovalsInboxView({
                   </div>
                   <select
                     className="cc-select"
-                    style={{ width: 145 }}
+                    style={{ width: 155 }}
                     value={inc.status}
                     onChange={(e) => void handleIncidentStatus(inc.id, e.target.value as IncidentStatus)}
+                    aria-label={`Status for incident ${inc.title}`}
                   >
                     <option value="open">Open</option>
                     <option value="investigating">Investigating</option>
@@ -340,16 +443,6 @@ export function ApprovalsInboxView({
   }
 
   // Team Inbox & Notifications
-  const filteredNotifs = notifications.filter((n) => {
-    if (inboxProject !== 'all' && n.projectId !== inboxProject) return false;
-    if (inboxFilter === 'archived') return n.archived;
-    if (n.archived) return false;
-    if (inboxFilter === 'unread') return !n.read;
-    if (inboxFilter === 'assigned') return n.assignedUserId === currentUser.id;
-    if (inboxFilter === 'critical') return n.severity === 'critical';
-    return true;
-  });
-
   async function markNotif(id: string, patch: { read?: boolean; archived?: boolean }): Promise<void> {
     await api.updateNotification(id, patch);
     await onRefresh();
@@ -361,78 +454,125 @@ export function ApprovalsInboxView({
     onToast('All notifications marked read');
   }
 
+  const unreadCount = projectScopedNotifs.filter((n) => !n.archived && !n.read).length;
+  const assignedCount = projectScopedNotifs.filter((n) => !n.archived && n.assignedUserId === currentUser.id).length;
+  const criticalCount = projectScopedNotifs.filter((n) => !n.archived && n.severity === 'critical').length;
+  const activeCount = projectScopedNotifs.filter((n) => !n.archived).length;
+  const archivedCount = projectScopedNotifs.filter((n) => n.archived).length;
+
   return (
-    <div className="cc-container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+    <div className="kp-view-page">
+      <header className="kp-view-header">
         <div>
-          <div style={{ fontSize: 16, fontWeight: 600 }}>Team Inbox & Operational Alerts</div>
-          <div className="cc-topbar-meta">Events from GitHub, CI/CD failures, agent runs, approvals, and incidents</div>
+          <h1 className="kp-view-title">Team Inbox &amp; Operational Alerts</h1>
+          <p className="kp-view-subtitle">
+            Events from GitHub, CI/CD failures, agent runs, approvals, and incidents.
+          </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <select className="cc-select" style={{ width: 165 }} value={inboxProject} onChange={(e) => setInboxProject(e.target.value)}>
+        <div className="kp-view-actions">
+          <select
+            className="cc-select"
+            style={{ width: 175 }}
+            value={inboxProject}
+            onChange={(e) => {
+              setInboxProject(e.target.value);
+              setInboxLimit(DEFAULT_PAGE_SIZE);
+            }}
+            aria-label="Filter inbox by project"
+          >
             <option value="all">All Projects</option>
             {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
+              <option key={p.id} value={p.id}>{p.key}: {p.name}</option>
             ))}
           </select>
           <button type="button" className="cc-btn" onClick={() => void markAllRead()}>
-            <CheckCheck size={13} /> Mark All Read
+            <CheckCheck size={13} aria-hidden="true" /> Mark All Read
           </button>
         </div>
-      </div>
+      </header>
 
-      <div className="cc-tabs">
-        {(
-          [
-            ['unread', 'Unread'],
-            ['assigned', 'Assigned to Me'],
-            ['critical', 'Critical'],
-            ['all', 'All Active'],
-            ['archived', 'Archived'],
-          ] as const
-        ).map(([id, label]) => (
-          <button key={id} type="button" className={`cc-tab ${inboxFilter === id ? 'active' : ''}`} onClick={() => setInboxFilter(id)}>
-            {label}
-          </button>
-        ))}
+      <div className="kp-view-toolbar">
+        <label className="kp-search-field">
+          <Search size={14} aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Search alerts by title, source, or details..."
+            value={inboxQuery}
+            onChange={(e) => {
+              setInboxQuery(e.target.value);
+              setInboxLimit(DEFAULT_PAGE_SIZE);
+            }}
+            aria-label="Search notifications"
+          />
+        </label>
+        <FilterChipBar
+          label="Filter notifications"
+          activeId={inboxFilter}
+          onChange={(id) => {
+            setInboxFilter(id as 'unread' | 'assigned' | 'critical' | 'all' | 'archived');
+            setInboxLimit(DEFAULT_PAGE_SIZE);
+          }}
+          chips={[
+            { id: 'unread', label: 'Unread', count: unreadCount },
+            { id: 'assigned', label: 'Assigned to Me', count: assignedCount },
+            { id: 'critical', label: 'Critical', count: criticalCount },
+            { id: 'all', label: 'All Active', count: activeCount },
+            { id: 'archived', label: 'Archived', count: archivedCount },
+          ]}
+        />
       </div>
 
       <div className="cc-panel">
         {filteredNotifs.length === 0 ? (
-          <div className="cc-empty">
-            <strong>Inbox is clear</strong>
-            No notifications match this filter.
-          </div>
+          <EmptyStateCard
+            title="Inbox is clear"
+            description="No notifications match the active filter and project scope."
+            actionLabel={inboxFilter !== 'all' || inboxQuery ? 'Show all active' : undefined}
+            onAction={() => {
+              setInboxFilter('all');
+              setInboxQuery('');
+            }}
+          />
         ) : (
-          <div className="cc-row-list">
-            {filteredNotifs.map((n) => (
-              <div className="cc-row-item" key={n.id}>
-                <div>
-                  <div className="cc-row-title" style={{ fontWeight: n.read ? 400 : 600 }}>
-                    {n.title}
+          <>
+            <div className="cc-row-list">
+              {notifSlice.visible.map((n) => (
+                <div className="cc-row-item" key={n.id}>
+                  <div>
+                    <div className="cc-row-title" style={{ fontWeight: n.read ? 400 : 600 }}>
+                      {n.title}
+                    </div>
+                    <div className="cc-row-meta">
+                      <span className="cc-mono">{n.source}</span> · {n.severity} · {n.body} · {new Date(n.createdAt).toLocaleString()}
+                    </div>
                   </div>
-                  <div className="cc-row-meta">
-                    <span className="cc-mono">{n.source}</span> · {n.severity} · {n.body} · {new Date(n.createdAt).toLocaleString()}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  {!n.read && (
-                    <button type="button" className="cc-btn cc-btn-sm" onClick={() => void markNotif(n.id, { read: true })}>
-                      Read
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    {!n.read && (
+                      <button type="button" className="cc-btn cc-btn-sm" onClick={() => void markNotif(n.id, { read: true })}>
+                        Read
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="cc-btn cc-btn-sm cc-btn-ghost"
+                      onClick={() => void markNotif(n.id, { archived: !n.archived })}
+                      title={n.archived ? 'Unarchive' : 'Archive'}
+                      aria-label={n.archived ? `Unarchive ${n.title}` : `Archive ${n.title}`}
+                    >
+                      <Archive size={13} aria-hidden="true" />
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    className="cc-btn cc-btn-sm cc-btn-ghost"
-                    onClick={() => void markNotif(n.id, { archived: !n.archived })}
-                    title={n.archived ? 'Unarchive' : 'Archive'}
-                  >
-                    <Archive size={13} />
-                  </button>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+            {notifSlice.hasMore && (
+              <ListShowMore
+                remaining={notifSlice.remaining}
+                total={notifSlice.total}
+                onShowMore={() => setInboxLimit((n) => n + DEFAULT_PAGE_SIZE)}
+              />
+            )}
+          </>
         )}
       </div>
     </div>

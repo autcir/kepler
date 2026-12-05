@@ -62,21 +62,17 @@ export function AuthGate({ status, theme, onSelectTheme, onAuthenticated }: Auth
   }
 
   return (
-    <div className="cc-auth-page" data-cc-theme={theme} data-cc-mode={themeMode}>
+    <main className="cc-auth-page" data-cc-theme={theme} data-cc-mode={themeMode}>
       <div className="cc-auth-card">
-        <div className="cc-auth-brand" style={{ justifyContent: 'space-between', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <img width="152" height="40" src={keplerLogo} alt="Kepler" />
+        <div className="cc-auth-brand">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <img width="136" height="36" src={keplerLogo} alt="Kepler" />
           </div>
-          <label
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--cc-text-2)' }}
-            title="Select workspace theme"
-          >
-            <Palette size={13} aria-hidden="true" />
+          <label className="cc-auth-theme-wrap" title="Select workspace theme">
+            <Palette size={14} aria-hidden="true" />
             <select
               aria-label="Workspace theme"
-              className="cc-select"
-              style={{ height: 28, fontSize: 11.5, padding: '0 22px 0 8px', width: 'auto' }}
+              className="cc-select cc-auth-theme-select"
               value={theme}
               onChange={(e) => onSelectTheme(e.target.value as AutCirThemeId)}
             >
@@ -104,7 +100,11 @@ export function AuthGate({ status, theme, onSelectTheme, onAuthenticated }: Auth
               : 'Authenticate with your team account. Permissions, approvals, and integration secrets are enforced on the server.'}
         </p>
 
-        {error && <div className="cc-alert error">{error}</div>}
+        {error && (
+          <div className="cc-alert error" role="alert">
+            {error}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit}>
           {isClaimMode && (
@@ -190,8 +190,8 @@ export function AuthGate({ status, theme, onSelectTheme, onAuthenticated }: Auth
             />
           </div>
 
-          <button type="submit" className="cc-btn cc-btn-primary" style={{ width: '100%', height: 36 }} disabled={busy}>
-            {isClaimMode ? <ShieldCheck size={15} /> : inviteMode ? <KeyRound size={15} /> : <Lock size={15} />}
+          <button type="submit" className="cc-btn cc-btn-primary kp-touch-btn" style={{ width: '100%' }} disabled={busy}>
+            {isClaimMode ? <ShieldCheck size={15} aria-hidden="true" /> : inviteMode ? <KeyRound size={15} aria-hidden="true" /> : <Lock size={15} aria-hidden="true" />}
             {busy
               ? 'Authenticating...'
               : isClaimMode
@@ -206,31 +206,31 @@ export function AuthGate({ status, theme, onSelectTheme, onAuthenticated }: Auth
           <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
             <button
               type="button"
-              className="cc-btn cc-btn-ghost cc-btn-sm"
+              className="cc-btn cc-btn-ghost kp-touch-btn"
               style={{ width: '100%', justifyContent: 'center' }}
               onClick={() => {
                 setInviteMode((v) => !v);
                 setError(null);
               }}
             >
-              <KeyRound size={12} />
+              <KeyRound size={14} aria-hidden="true" />
               {inviteMode ? 'Back to Email Sign-In' : 'Have a team invite token?'}
             </button>
 
             {configuredOidc.length > 0 && !inviteMode && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 8, borderTop: '1px solid var(--cc-border)' }}>
-                <span style={{ fontSize: 11, color: 'var(--cc-text-3)', textAlign: 'center' }}>Or continue with Enterprise SSO</span>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 10, borderTop: '1px solid var(--cc-border)' }}>
+                <span style={{ fontSize: 12, color: 'var(--cc-text-3)', textAlign: 'center' }}>Or continue with Enterprise SSO</span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {configuredOidc.map((provider) => (
                     <button
                       key={provider.id}
                       type="button"
-                      className="cc-btn cc-btn-sm"
+                      className="cc-btn kp-touch-btn"
                       style={{ flex: 1, justifyContent: 'center' }}
                       disabled={busy}
                       onClick={() => void handleOidcStart(provider.id)}
                     >
-                      <Globe2 size={12} />
+                      <Globe2 size={14} aria-hidden="true" />
                       {provider.label}
                     </button>
                   ))}
@@ -240,10 +240,10 @@ export function AuthGate({ status, theme, onSelectTheme, onAuthenticated }: Auth
           </div>
         )}
 
-        <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--cc-border)', fontSize: 11, color: 'var(--cc-text-3)' }}>
+        <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--cc-border)', fontSize: 12, color: 'var(--cc-text-3)' }}>
           Control Plane: {status.erosConfigured ? 'EROS endpoint configured' : 'Standalone workspace mode (EROS unconfigured)'}
         </div>
       </div>
-    </div>
+    </main>
   );
 }

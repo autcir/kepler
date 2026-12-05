@@ -5,6 +5,7 @@ import { ArrowDownToLine, Box, FlaskConical, FolderOpen, GitFork, Play, Plus, Re
 import type { BrainSession, Project } from '../../../../shared/commandCenter';
 import { workflowParents, type WorkflowSummary, type N8nDraft, type WorkflowGraph, type WorkflowNodeSpec, type WorkflowRun } from '../../../../shared/workflows';
 import { api } from '../apiClient';
+import { EmptyStateCard, ErrorStateCard } from '../components/UiStates';
 import '@xyflow/react/dist/style.css';
 import './workflows.css';
 
@@ -450,6 +451,10 @@ ${description}`,
     <section className="kw-workspace" aria-label="Workflow workspace" aria-busy={busy}>
       {libraryHost && activeProject && createPortal(library, libraryHost)}
       {propertiesHost && activeProject && createPortal(inspector, propertiesHost)}
+      <header className="kp-workflow-head">
+        <h1 className="kp-editor-heading">Workflows</h1>
+        <span className="kw-version">{dirty ? 'Unsaved changes' : version ? `Published v${version}` : definition ? 'Draft saved' : 'New draft'}</span>
+      </header>
       <fieldset className="kw-command" disabled={busy || !ready}>
         <div>
           <label htmlFor="kw-project">Project</label>
@@ -565,8 +570,14 @@ ${description}`,
             </>}
           </form>}
       </section>}
-      {problem && <div role="alert" className="kw-error">{problem}</div>}
-      {!activeProject ? <div className="kw-empty"><FolderOpen size={24} /><h2>Choose a project to build a workflow</h2><p>Create a project from Projects to get started.</p></div> : (
+      {problem && <ErrorStateCard message={problem} onRetry={() => setProblem('')} retryLabel="Dismiss" />}
+      {!activeProject ? (
+        <EmptyStateCard
+          icon={<FolderOpen size={22} />}
+          title="Choose a project to build a workflow"
+          description="Create or select a project from Projects to compose, test, and schedule workflow graphs."
+        />
+      ) : (
         <>
           <div className="kw-tools">
             <div className="kw-tabs" aria-label="Workflow views">

@@ -542,7 +542,7 @@ export function AntigravityComposer({
                 }}
               >
                 <span className="ag-popover-item-left">
-                  <Layers size={14} style={{ color: 'var(--kp-blue-bright)' }} />
+                  <Layers size={14} style={{ color: 'var(--cc-accent)' }} aria-hidden="true" />
                   <span>
                     <strong>Verticalize Domain Specialist</strong>
                     <span className="ag-popover-sub">Create a new V-code specialist with Central Brain rules</span>
@@ -1004,115 +1004,146 @@ export function AntigravityComposer({
         onKeyDown={handleKeyDown}
       />
 
-      <div className="ag-composer-bar">
-        <div className="ag-composer-left">
-          <button
-            type="button"
-            className={`ag-plus-btn ${openPopover === 'quick' ? 'active' : ''}`}
-            aria-label="Add context or actions"
-            aria-expanded={openPopover === 'quick'}
-            title="Actions, Squad, Custom Agents & Skills"
-            onClick={() => setOpenPopover((p) => (p === 'quick' ? null : 'quick'))}
-          >
-            <Plus size={14} />
-          </button>
-
-          <button
-            type="button"
-            className={`ag-picker-btn ${openPopover === 'model' ? 'active' : ''}`}
-            aria-label="Dynamic AI model"
-            aria-expanded={openPopover === 'model'}
-            onClick={() => setOpenPopover((p) => (p === 'model' ? null : 'model'))}
-          >
-            <Cpu size={12} />
-            <span className="ag-picker-truncate">{activeModel?.label || 'Gemini 4 Hydrogen'}</span>
-            <ChevronDown size={11} />
-          </button>
-
-          <button
-            type="button"
-            className={`ag-picker-btn ${openPopover === 'vertical' ? 'active' : ''}`}
-            aria-label="Specialist agent"
-            aria-expanded={openPopover === 'vertical'}
-            onClick={() => setOpenPopover((p) => (p === 'vertical' ? null : 'vertical'))}
-          >
-            <span className="ag-picker-truncate">
-              {selectedAgent ? selectedAgent.name : activeVertical?.name || 'Backend'}
-            </span>
-            <ChevronDown size={11} />
-          </button>
-
-          {agents.length > 0 && onChangeAgentId && (
+      <div className="ag-composer-rows">
+        {/* Row 1: Quiet workspace and model configuration controls */}
+        <div className="ag-composer-row ag-composer-row--controls">
+          <div className="ag-composer-row-group">
             <button
               type="button"
-              className={`ag-picker-btn kp-hide-md ${openPopover === 'agent' ? 'active' : ''}`}
-              aria-label="Custom agent persona"
-              aria-expanded={openPopover === 'agent'}
-              onClick={() => setOpenPopover((p) => (p === 'agent' ? null : 'agent'))}
+              className={`ag-plus-btn ${openPopover === 'quick' ? 'active' : ''}`}
+              aria-label="Add context or actions"
+              aria-expanded={openPopover === 'quick'}
+              title="Actions, Squad, Custom Agents and Skills"
+              onClick={() => setOpenPopover((p) => (p === 'quick' ? null : 'quick'))}
             >
-              <Bot size={12} />
-              <ChevronDown size={11} />
+              <Plus size={15} aria-hidden="true" />
             </button>
-          )}
 
-          <button
-            type="button"
-            className={`ag-picker-btn ${openPopover === 'stack' ? 'active' : ''}`}
-            aria-label="Dynamic context stack (Skills, MCP, Plugins, Brain)"
-            aria-expanded={openPopover === 'stack'}
-            title="Toggle active Skills, MCP Servers, Plugins & Best Practices"
-            onClick={() => setOpenPopover((p) => (p === 'stack' ? null : 'stack'))}
-          >
-            <Plug size={11} />
-            <span className="ag-picker-truncate">Stack ({totalDynamicStackCount})</span>
-            <ChevronDown size={11} />
-          </button>
+            <button
+              type="button"
+              className={`ag-picker-btn kp-touch-btn ${openPopover === 'mode' ? 'active' : ''}`}
+              aria-label="Execution mode"
+              aria-expanded={openPopover === 'mode'}
+              onClick={() => setOpenPopover((p) => (p === 'mode' ? null : 'mode'))}
+            >
+              <span>{composerMode === 'planning' ? 'Plan' : 'Fast'}</span>
+              <ChevronDown size={12} aria-hidden="true" />
+            </button>
 
-          <button
-            type="button"
-            className={`ag-picker-btn kp-hide-md ${openPopover === 'mode' ? 'active' : ''}`}
-            aria-label="Execution mode"
-            aria-expanded={openPopover === 'mode'}
-            onClick={() => setOpenPopover((p) => (p === 'mode' ? null : 'mode'))}
-          >
-            <span>{composerMode === 'planning' ? 'Plan' : 'Fast'}</span>
-            <ChevronDown size={11} />
-          </button>
+            <button
+              type="button"
+              className={`ag-picker-btn kp-touch-btn ${openPopover === 'model' ? 'active' : ''}`}
+              aria-label="Dynamic AI model"
+              aria-expanded={openPopover === 'model'}
+              onClick={() => setOpenPopover((p) => (p === 'model' ? null : 'model'))}
+            >
+              <Cpu size={13} aria-hidden="true" />
+              <span className="ag-picker-truncate">{activeModel?.label || 'Gemini 4 Hydrogen'}</span>
+              <ChevronDown size={12} aria-hidden="true" />
+            </button>
+
+            {herdrCatalog.length > 0 && (
+              <button
+                type="button"
+                className={`ag-picker-btn kp-touch-btn ${openPopover === 'cli' ? 'active' : ''}`}
+                aria-label="Herdr CLI engine"
+                aria-expanded={openPopover === 'cli'}
+                title="Select Herdr CLI execution engine"
+                onClick={() => setOpenPopover((p) => (p === 'cli' ? null : 'cli'))}
+              >
+                <Terminal size={13} aria-hidden="true" />
+                <span className="ag-picker-truncate">{boundProfile?.name || dockCliId}</span>
+                <ChevronDown size={12} aria-hidden="true" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              className={`ag-picker-btn kp-touch-btn ${openPopover === 'vertical' ? 'active' : ''}`}
+              aria-label="Specialist agent"
+              aria-expanded={openPopover === 'vertical'}
+              onClick={() => setOpenPopover((p) => (p === 'vertical' ? null : 'vertical'))}
+            >
+              <span className="ag-picker-truncate">
+                {selectedAgent ? selectedAgent.name : activeVertical?.name || 'Backend'}
+              </span>
+              <ChevronDown size={12} aria-hidden="true" />
+            </button>
+
+            {agents.length > 0 && onChangeAgentId && (
+              <button
+                type="button"
+                className={`ag-picker-btn kp-touch-btn ${openPopover === 'agent' ? 'active' : ''}`}
+                aria-label="Custom agent persona"
+                aria-expanded={openPopover === 'agent'}
+                title="Custom agent persona"
+                onClick={() => setOpenPopover((p) => (p === 'agent' ? null : 'agent'))}
+              >
+                <Bot size={13} aria-hidden="true" />
+                <ChevronDown size={12} aria-hidden="true" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              className={`ag-picker-btn kp-touch-btn ${openPopover === 'stack' ? 'active' : ''}`}
+              aria-label="Dynamic context stack (Skills, MCP, Plugins, Brain)"
+              aria-expanded={openPopover === 'stack'}
+              title="Toggle active Skills, MCP Servers, Plugins and Best Practices"
+              onClick={() => setOpenPopover((p) => (p === 'stack' ? null : 'stack'))}
+            >
+              <Plug size={12} aria-hidden="true" />
+              <span className="ag-picker-truncate">Stack ({totalDynamicStackCount})</span>
+              <ChevronDown size={12} aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
-        <div className="ag-composer-right">
-          {onChangeAttachments && (
-            <button
-              type="button"
-              className="ag-icon-btn"
-              title="Attach image or file"
-              aria-label="Attach file"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Paperclip size={14} />
-            </button>
-          )}
-          {streaming && onStopStream ? (
-            <button
-              type="button"
-              className="ag-send-circle ag-stop-btn"
-              aria-label="Stop response"
-              title="Stop generating"
-              onClick={onStopStream}
-            >
-              <Square size={12} />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className="ag-send-circle"
-              aria-label="Send"
-              title="Send (Cmd+Enter)"
-              disabled={busy || !canManage || !dockPrompt.trim()}
-            >
-              <ArrowUp size={15} />
-            </button>
-          )}
+        {/* Row 2: Attachments on left, Stop / Send on right */}
+        <div className="ag-composer-row">
+          <div className="ag-composer-row-group">
+            {onChangeAttachments && (
+              <button
+                type="button"
+                className="ag-picker-btn kp-touch-btn"
+                title="Attach image or file"
+                aria-label="Attach file"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Paperclip size={14} aria-hidden="true" />
+                <span>{attachments.length > 0 ? `Attach (${attachments.length})` : 'Attach'}</span>
+              </button>
+            )}
+            <span className="kp-topbar-label-hide-sm" style={{ fontSize: 12, color: 'var(--cc-text-3)', paddingLeft: 4 }}>
+              Cmd+Enter to send
+            </span>
+          </div>
+
+          <div className="ag-composer-right">
+            {streaming && onStopStream ? (
+              <button
+                type="button"
+                className="ag-send-circle ag-stop-btn"
+                aria-label="Stop response"
+                title="Stop generating"
+                onClick={onStopStream}
+              >
+                <Square size={13} aria-hidden="true" />
+                <span>Stop</span>
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="ag-send-circle"
+                aria-label="Send"
+                title="Send (Cmd+Enter)"
+                disabled={busy || !canManage || !dockPrompt.trim()}
+              >
+                <ArrowUp size={16} aria-hidden="true" />
+                <span>Send</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </form>

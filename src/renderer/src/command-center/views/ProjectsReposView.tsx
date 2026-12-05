@@ -1,7 +1,9 @@
-import { useState, type FormEvent, type ReactElement } from 'react';
-import { ArrowUpRight, Cpu, FolderGit2, GitBranch, GitCommit, GitPullRequest, Plus, RefreshCw, Trash2, CheckCircle2, XCircle, UserPlus, UserMinus } from 'lucide-react';
+import { useMemo, useState, type FormEvent, type ReactElement } from 'react';
+import { ArrowUpRight, Cpu, FolderGit2, GitBranch, GitCommit, GitPullRequest, Plus, RefreshCw, Search, Trash2, CheckCircle2, XCircle, UserPlus, UserMinus } from 'lucide-react';
 import type { EngineeringVertical, KnowledgeDocument, Project, Repository, Task, UserPublic } from '../../../../shared/commandCenter';
 import { api } from '../apiClient';
+import { sliceWithShowMore } from '../uiPrimitives';
+import { EmptyStateCard, FilterChipBar, ListShowMore, SideSheet, StepStateBadge } from '../components/UiStates';
 import { ProjectIntelligencePanel } from './ProjectIntelligencePanel';
 
 interface ProjectsReposViewProps {
@@ -51,6 +53,32 @@ export function ProjectsReposView({
   const [busy, setBusy] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [memberToAdd, setMemberToAdd] = useState('');
+  const [projSearch, setProjSearch] = useState('');
+  const [projStatusFilter, setProjStatusFilter] = useState('all');
+  const [projLimit, setProjLimit] = useState(15);
+  const [repoSearch, setRepoSearch] = useState('');
+  const [repoFilter, setRepoFilter] = useState('all');
+  const [repoLimit, setRepoLimit] = useState(15);
+
+  const filteredProjects = useMemo(() => {
+    const q = projSearch.trim().toLowerCase();
+    return projects.filter((p) => {
+      if (projStatusFilter !== 'all' && p.status !== projStatusFilter) return false;
+      if (!q) return true;
+      return `${p.key} ${p.name} ${p.description ?? ''} ${p.environment}`.toLowerCase().includes(q);
+    });
+  }, [projects, projSearch, projStatusFilter]);
+
+  const filteredRepos = useMemo(() => {
+    const q = repoSearch.trim().toLowerCase();
+    return repositories.filter((r) => {
+      if (repoFilter === 'synced' && r.syncStatus !== 'synced') return false;
+      if (repoFilter === 'error' && r.syncStatus !== 'error') return false;
+      if (repoFilter === 'local' && r.provider === 'github') return false;
+      if (!q) return true;
+      return `${r.fullName} ${r.defaultBranch} ${r.provider}`.toLowerCase().includes(q);
+    });
+  }, [repositories, repoSearch, repoFilter]);
 
   async function handleUpdateProjectStatus(projectId: string, status: Project['status']): Promise<void> {
     try {
@@ -202,19 +230,22 @@ export function ProjectsReposView({
   }
 
   if (mode === 'projects') {
-    const activeProject = projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null;
+    const activeProject = projects.find((p) => p.id === selectedProjectId) ?? filteredProjects[0] ?? projects[0] ?? null;
     const projectRepos = activeProject ? repositories.filter((r) => r.projectId === activeProject.id) : [];
     const projectDocs = activeProject ? documents.filter((doc) => doc.projectId === activeProject.id) : [];
     const projectTasks = activeProject ? tasks.filter((t) => t.projectId === activeProject.id) : [];
+    const projSlice = sliceWithShowMore(filteredProjects, projLimit);
 
     return (
-      <div className="cc-container">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+      <div className="kp-view-page">
+        <header className="kp-view-header">
           <div>
-            <div style={{ fontSize: 16, fontWeight: 600 }}>Project Space</div>
-            <div className="cc-topbar-meta"></div>
+            <h1 className="kp-view-title">Projects</h1>
+            <p className="kp-view-subtitle">
+              Workspaces linking repositories, tasks, documents, and architecture indexes.
+            </p>
           </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="kp-view-actions">
             {activeProject && (
               <div className="cc-tabs">
                 <button
@@ -230,49 +261,51 @@ export function ProjectsReposView({
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                   onClick={() => setProjectSubView('intelligence')}
                 >
-                  <Cpu size={13} />
-                  <span>Architecture & files</span>
+                  <Cpu size={13} aria-hidden="true" />
+                  <span>Architecture &amp; files</span>
                 </button>
               </div>
             )}
-            <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowProjectForm((v) => !v)}>
-              <Plus size={14} /> New Project
+            <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowProjectForm(true)}>
+              <Plus size={14} aria-hidden="true" />
+              <span>New Project</span>
             </button>
           </div>
-        </div>
+        </header>
 
-        {showProjectForm && (
-          <form className="cc-panel cc-panel-body" onSubmit={handleCreateProject}>
-            <div className="cc-grid-2">
-              <div className="cc-field">
-                <label className="cc-label">Project Name</label>
-                <input className="cc-input" placeholder="EROS Control Plane" value={projName} onChange={(e) => setProjName(e.target.value)} required />
-              </div>
-              <div className="cc-field">
-                <label className="cc-label">Project Key</label>
-                <input className="cc-input cc-mono" placeholder="EROS" value={projKey} onChange={(e) => setProjKey(e.target.value)} maxLength={10} />
-              </div>
+        <SideSheet
+          open={showProjectForm}
+          title="New Project"
+          subtitle="Create a workspace to organize repositories, tasks, and agent runs."
+          onClose={() => setShowProjectForm(false)}
+        >
+          <form onSubmit={handleCreateProject} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="cc-field">
+              <label className="cc-label">Project Name</label>
+              <input className="cc-input" placeholder="Control Plane" value={projName} onChange={(e) => setProjName(e.target.value)} required autoFocus />
             </div>
-            <div className="cc-grid-2">
-              <div className="cc-field">
-                <label className="cc-label">Environment</label>
-                <select className="cc-select" value={projEnv} onChange={(e) => setProjEnv(e.target.value as Project['environment'])}>
-                  <option value="production">Production</option>
-                  <option value="staging">Staging</option>
-                  <option value="development">Development</option>
-                </select>
-              </div>
-              <div className="cc-field">
-                <label className="cc-label">Description</label>
-                <input className="cc-input" placeholder="Scope, ownership, and SLOs" value={projDesc} onChange={(e) => setProjDesc(e.target.value)} />
-              </div>
+            <div className="cc-field">
+              <label className="cc-label">Project Key</label>
+              <input className="cc-input cc-mono" placeholder="CTRL" value={projKey} onChange={(e) => setProjKey(e.target.value)} maxLength={10} />
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="cc-field">
+              <label className="cc-label">Environment</label>
+              <select className="cc-select" value={projEnv} onChange={(e) => setProjEnv(e.target.value as Project['environment'])}>
+                <option value="production">Production</option>
+                <option value="staging">Staging</option>
+                <option value="development">Development</option>
+              </select>
+            </div>
+            <div className="cc-field">
+              <label className="cc-label">Description</label>
+              <input className="cc-input" placeholder="Scope, ownership, and SLOs" value={projDesc} onChange={(e) => setProjDesc(e.target.value)} />
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
               <button type="submit" className="cc-btn cc-btn-primary" disabled={busy}>Create Project</button>
               <button type="button" className="cc-btn" onClick={() => setShowProjectForm(false)}>Cancel</button>
             </div>
           </form>
-        )}
+        </SideSheet>
 
         {projectSubView === 'intelligence' && activeProject ? (
           <ProjectIntelligencePanel
@@ -282,63 +315,104 @@ export function ProjectsReposView({
             onToast={onToast}
           />
         ) : (
-        <div className="cc-grid-main-side">
-          <div className="cc-panel">
-            <div className="cc-panel-head">
-              <h2 className="cc-panel-title">All Projects ({projects.length})</h2>
-            </div>
-            {projects.length === 0 ? (
-              <div className="cc-empty">
-                <strong>No projects created yet</strong>
-                Create your first project to attach GitHub repositories, engineering tasks, and agent runs.
-              </div>
-            ) : (
-              <table className="cc-table">
-                <thead>
-                  <tr>
-                    <th>Key</th>
-                    <th>Name</th>
-                    <th>Environment</th>
-                    <th>Repos</th>
-                    <th>Open Tasks</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {projects.map((p) => {
-                    const rCount = repositories.filter((r) => r.projectId === p.id).length;
-                    const tCount = tasks.filter((t) => t.projectId === p.id && t.status !== 'done').length;
-                    return (
-                      <tr
-                        key={p.id}
-                        onClick={() => setSelectedProjectId(p.id)}
-                        style={{ cursor: 'pointer', background: activeProject?.id === p.id ? 'var(--cc-accent-subtle)' : undefined }}
-                      >
-                        <td className="cc-mono" style={{ fontWeight: 600 }}>{p.key}</td>
-                        <td>
-                          <div style={{ fontWeight: 500 }}>{p.name}</div>
-                          {p.description && <div className="cc-row-meta">{p.description}</div>}
-                        </td>
-                        <td>{p.environment}</td>
-                        <td className="cc-num">{rCount}</td>
-                        <td className="cc-num">{tCount}</td>
-                        <td>
-                          <span className={`cc-status ${p.status === 'active' ? 'ok' : ''}`}>
-                            <span className="cc-status-dot" />
-                            {p.status}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
+        <>
+          <div className="kp-view-toolbar">
+            <label className="kp-search-field">
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search projects"
+                placeholder="Search projects by key, name, or environment..."
+                value={projSearch}
+                onChange={(e) => setProjSearch(e.target.value)}
+              />
+            </label>
+            <FilterChipBar
+              label="Filter projects by status"
+              activeId={projStatusFilter}
+              onChange={setProjStatusFilter}
+              chips={[
+                { id: 'all', label: 'All', count: projects.length },
+                { id: 'active', label: 'Active', count: projects.filter((p) => p.status === 'active').length },
+                { id: 'paused', label: 'Paused', count: projects.filter((p) => p.status === 'paused').length },
+                { id: 'archived', label: 'Archived', count: projects.filter((p) => p.status === 'archived').length },
+              ]}
+            />
           </div>
 
-          <div className="cc-panel">
-            <div className="cc-panel-head">
-              <h2 className="cc-panel-title">{activeProject ? `${activeProject.key} — ${activeProject.name}` : 'Project Details'}</h2>
+          <div className="cc-grid-main-side">
+            <div className="cc-panel">
+              <div className="cc-panel-head">
+                <h2 className="cc-panel-title">Projects ({filteredProjects.length})</h2>
+              </div>
+              {projSlice.visible.length === 0 ? (
+                <EmptyStateCard
+                  title={projects.length === 0 ? 'No projects created yet' : 'No projects match this filter'}
+                  description={
+                    projects.length === 0
+                      ? 'Create a project to attach GitHub repositories, engineering tasks, and agent runs.'
+                      : 'Clear the search or status filter to see all projects.'
+                  }
+                  actionLabel={projects.length === 0 ? 'New Project' : 'Reset Filters'}
+                  onAction={() => {
+                    if (projects.length === 0) setShowProjectForm(true);
+                    else {
+                      setProjSearch('');
+                      setProjStatusFilter('all');
+                    }
+                  }}
+                />
+              ) : (
+                <>
+                  <table className="cc-table">
+                    <thead>
+                      <tr>
+                        <th>Key</th>
+                        <th>Name</th>
+                        <th>Environment</th>
+                        <th>Repos</th>
+                        <th>Open Tasks</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {projSlice.visible.map((p) => {
+                        const rCount = repositories.filter((r) => r.projectId === p.id).length;
+                        const tCount = tasks.filter((t) => t.projectId === p.id && t.status !== 'done').length;
+                        return (
+                          <tr
+                            key={p.id}
+                            onClick={() => setSelectedProjectId(p.id)}
+                            style={{ cursor: 'pointer', background: activeProject?.id === p.id ? 'var(--cc-accent-subtle)' : undefined }}
+                          >
+                            <td className="cc-mono" style={{ fontWeight: 600 }}>{p.key}</td>
+                            <td>
+                              <div style={{ fontWeight: 500 }}>{p.name}</div>
+                              {p.description && <div className="cc-row-meta">{p.description}</div>}
+                            </td>
+                            <td>{p.environment}</td>
+                            <td className="cc-num">{rCount}</td>
+                            <td className="cc-num">{tCount}</td>
+                            <td>
+                              <StepStateBadge status={p.status === 'active' ? 'completed' : p.status === 'paused' ? 'blocked' : 'ready'} />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  <ListShowMore
+                    remaining={projSlice.remaining}
+                    total={projSlice.total}
+                    onShowMore={() => setProjLimit((n) => n + 15)}
+                  />
+                </>
+              )}
+            </div>
+
+            <div className="cc-panel">
+              <div className="cc-panel-head">
+                <h2 className="cc-panel-title">{activeProject ? `${activeProject.key} · ${activeProject.name}` : 'Project Details'}</h2>
               {activeProject && (
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <select
@@ -461,152 +535,208 @@ export function ProjectsReposView({
               <div className="cc-empty">Select a project to inspect linked repositories and tasks.</div>
             )}
           </div>
-        </div>
+          </div>
+        </>
         )}
       </div>
     );
   }
 
   // Repositories View
-  const activeRepo = repositories.find((r) => r.id === selectedRepoId) ?? repositories[0] ?? null;
+  const activeRepo = repositories.find((r) => r.id === selectedRepoId) ?? filteredRepos[0] ?? repositories[0] ?? null;
   const snap = activeRepo?.snapshot ?? null;
+  const repoSlice = sliceWithShowMore(filteredRepos, repoLimit);
 
   return (
-    <div className="cc-container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+    <div className="kp-view-page">
+      <header className="kp-view-header">
         <div>
-          <div style={{ fontSize: 16, fontWeight: 600 }}>Repositories & Code Intelligence</div>
-          <div className="cc-topbar-meta">Live GitHub REST API + local Git repositories — branches, commits, PRs, CI workflows, and incremental AST indexing</div>
+          <h1 className="kp-view-title">Repositories</h1>
+          <p className="kp-view-subtitle">
+            GitHub and local Git repositories with branches, pull requests, CI runs, and code indexing.
+          </p>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div className="kp-view-actions">
           <button type="button" className="cc-btn" disabled={busy || projects.length === 0} onClick={() => void handleAttachLocalWorkspaceRepo()}>
-            <FolderGit2 size={14} /> Attach Local Workspace
+            <FolderGit2 size={14} aria-hidden="true" />
+            <span>Attach Local Workspace</span>
           </button>
-          <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowRepoForm((v) => !v)}>
-            <Plus size={14} /> Connect GitHub Repo
+          <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowRepoForm(true)}>
+            <Plus size={14} aria-hidden="true" />
+            <span>Connect GitHub Repo</span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {showRepoForm && (
-        <form className="cc-panel cc-panel-body" onSubmit={handleConnectRepo}>
-          <div className="cc-grid-2">
-            <div className="cc-field">
-              <label className="cc-label">GitHub Repository (owner/repo or URL)</label>
-              <input
-                className="cc-input cc-mono"
-                placeholder="autcir/kepler"
-                value={repoSlug}
-                onChange={(e) => setRepoSlug(e.target.value)}
-                required
-              />
-            </div>
-            <div className="cc-field">
-              <label className="cc-label">Attach to Project</label>
-              <select
-                className="cc-select"
-                value={repoProjectId || projects[0]?.id || ''}
-                onChange={(e) => setRepoProjectId(e.target.value)}
-                required
-              >
-                {projects.length === 0 && <option value="">Create a project first</option>}
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
-                ))}
-              </select>
-            </div>
+      <SideSheet
+        open={showRepoForm}
+        title="Connect GitHub Repository"
+        subtitle="Sync live pull requests, commits, and CI workflows from GitHub."
+        onClose={() => setShowRepoForm(false)}
+      >
+        <form onSubmit={handleConnectRepo} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="cc-field">
+            <label className="cc-label">GitHub Repository (owner/repo or URL)</label>
+            <input
+              className="cc-input cc-mono"
+              placeholder="owner/repository"
+              value={repoSlug}
+              onChange={(e) => setRepoSlug(e.target.value)}
+              required
+              autoFocus
+            />
           </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div className="cc-field">
+            <label className="cc-label">Attach to Project</label>
+            <select
+              className="cc-select"
+              value={repoProjectId || projects[0]?.id || ''}
+              onChange={(e) => setRepoProjectId(e.target.value)}
+              required
+            >
+              {projects.length === 0 && <option value="">Create a project first</option>}
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>{p.key} · {p.name}</option>
+              ))}
+            </select>
+          </div>
+          <p className="cc-row-meta" style={{ margin: 0 }}>
+            Public repositories work immediately. Configure GITHUB_TOKEN in Integrations for private repositories.
+          </p>
+          <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
             <button type="submit" className="cc-btn cc-btn-primary" disabled={busy || projects.length === 0}>
-              {busy ? 'Syncing from GitHub...' : 'Connect & Sync Live'}
+              {busy ? 'Syncing...' : 'Connect & Sync'}
             </button>
             <button type="button" className="cc-btn" onClick={() => setShowRepoForm(false)}>Cancel</button>
-            <span className="cc-row-meta">Public repos work immediately; configure GITHUB_TOKEN in Integrations for private repos & 5,000 req/hr.</span>
           </div>
         </form>
-      )}
+      </SideSheet>
+
+      <div className="kp-view-toolbar">
+        <label className="kp-search-field">
+          <Search size={14} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Search repositories"
+            placeholder="Search repositories by name, branch, or provider..."
+            value={repoSearch}
+            onChange={(e) => setRepoSearch(e.target.value)}
+          />
+        </label>
+        <FilterChipBar
+          label="Filter repositories"
+          activeId={repoFilter}
+          onChange={setRepoFilter}
+          chips={[
+            { id: 'all', label: 'All', count: repositories.length },
+            { id: 'synced', label: 'Synced', count: repositories.filter((r) => r.syncStatus === 'synced').length },
+            { id: 'error', label: 'Errors', count: repositories.filter((r) => r.syncStatus === 'error').length },
+            { id: 'local', label: 'Local', count: repositories.filter((r) => r.provider !== 'github').length },
+          ]}
+        />
+      </div>
 
       <div className="cc-grid-main-side">
         <div className="cc-panel">
           <div className="cc-panel-head">
-            <h2 className="cc-panel-title">Connected Repositories ({repositories.length})</h2>
+            <h2 className="cc-panel-title">Connected Repositories ({filteredRepos.length})</h2>
           </div>
-          {repositories.length === 0 ? (
-            <div className="cc-empty">
-              <strong>No repositories connected</strong>
-              Create a project and connect any real GitHub repository (e.g. <span className="cc-mono">autcir/kepler</span>) to load real PRs, commits, and CI runs.
-            </div>
+          {repoSlice.visible.length === 0 ? (
+            <EmptyStateCard
+              title={repositories.length === 0 ? 'No repositories connected' : 'No repositories match this filter'}
+              description={
+                repositories.length === 0
+                  ? 'Connect a GitHub repository or attach a local workspace to inspect pull requests, commits, and CI runs.'
+                  : 'Clear the search or status filter to see all repositories.'
+              }
+              actionLabel={repositories.length === 0 ? 'Connect GitHub Repo' : 'Reset Filters'}
+              onAction={() => {
+                if (repositories.length === 0) setShowRepoForm(true);
+                else {
+                  setRepoSearch('');
+                  setRepoFilter('all');
+                }
+              }}
+            />
           ) : (
-            <table className="cc-table">
-              <thead>
-                <tr>
-                  <th>Repository</th>
-                  <th>Branch</th>
-                  <th>Open PRs</th>
-                  <th>Sync Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {repositories.map((repo) => {
-                  const openPrs = repo.snapshot?.pullRequests.filter((p) => p.state === 'open').length ?? 0;
-                  return (
-                    <tr
-                      key={repo.id}
-                      onClick={() => setSelectedRepoId(repo.id)}
-                      style={{ cursor: 'pointer', background: activeRepo?.id === repo.id ? 'var(--cc-accent-subtle)' : undefined }}
-                    >
-                      <td>
-                        <div className="cc-mono" style={{ fontWeight: 600 }}>{repo.fullName}</div>
-                        <div className="cc-row-meta">
-                          {repo.provider} · {repo.visibility}
-                          {repo.indexedCommitSha ? ` · idx:${repo.indexedCommitSha.slice(0, 8)} (${repo.indexStatus ?? 'indexed'})` : ` · ${repo.indexStatus ?? 'not_indexed'}`}
-                        </div>
-                      </td>
-                      <td className="cc-mono">{repo.defaultBranch}</td>
-                      <td className="cc-num">{openPrs}</td>
-                      <td>
-                        <span className={`cc-status ${repo.syncStatus === 'synced' ? 'ok' : repo.syncStatus === 'error' ? 'danger' : ''}`}>
-                          <span className="cc-status-dot" />
-                          {repo.syncStatus}
-                        </span>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            className="cc-btn cc-btn-sm cc-btn-primary"
-                            onClick={() => void handleIndexRepo(repo.id)}
-                            disabled={indexingId === repo.id}
-                            title="Run incremental AST & architecture indexing"
-                          >
-                            <Cpu size={12} /> {indexingId === repo.id ? 'Indexing' : 'Index'}
-                          </button>
-                          {repo.provider === 'github' && (
+            <>
+              <table className="cc-table">
+                <thead>
+                  <tr>
+                    <th>Repository</th>
+                    <th>Branch</th>
+                    <th>Open PRs</th>
+                    <th>Sync Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {repoSlice.visible.map((repo) => {
+                    const openPrs = repo.snapshot?.pullRequests.filter((p) => p.state === 'open').length ?? 0;
+                    return (
+                      <tr
+                        key={repo.id}
+                        onClick={() => setSelectedRepoId(repo.id)}
+                        style={{ cursor: 'pointer', background: activeRepo?.id === repo.id ? 'var(--cc-accent-subtle)' : undefined }}
+                      >
+                        <td>
+                          <div className="cc-mono" style={{ fontWeight: 600 }}>{repo.fullName}</div>
+                          <div className="cc-row-meta">
+                            {repo.provider} · {repo.visibility}
+                            {repo.indexedCommitSha ? ` · idx:${repo.indexedCommitSha.slice(0, 8)} (${repo.indexStatus ?? 'indexed'})` : ` · ${repo.indexStatus ?? 'not_indexed'}`}
+                          </div>
+                        </td>
+                        <td className="cc-mono">{repo.defaultBranch}</td>
+                        <td className="cc-num">{openPrs}</td>
+                        <td>
+                          <span className={`cc-status ${repo.syncStatus === 'synced' ? 'ok' : repo.syncStatus === 'error' ? 'danger' : ''}`}>
+                            <span className="cc-status-dot" aria-hidden="true" />
+                            {repo.syncStatus}
+                          </span>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
-                              className="cc-btn cc-btn-sm"
-                              onClick={() => void handleSyncRepo(repo.id)}
-                              disabled={syncingId === repo.id}
+                              className="cc-btn cc-btn-sm cc-btn-primary"
+                              onClick={() => void handleIndexRepo(repo.id)}
+                              disabled={indexingId === repo.id}
+                              title="Run incremental AST & architecture indexing"
                             >
-                              <RefreshCw size={12} /> {syncingId === repo.id ? 'Syncing' : 'Sync'}
+                              <Cpu size={12} aria-hidden="true" /> {indexingId === repo.id ? 'Indexing' : 'Index'}
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="cc-btn cc-btn-sm cc-btn-ghost"
-                            onClick={() => void handleDisconnectRepo(repo.id, repo.fullName)}
-                            title="Disconnect repository"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                            {repo.provider === 'github' && (
+                              <button
+                                type="button"
+                                className="cc-btn cc-btn-sm"
+                                onClick={() => void handleSyncRepo(repo.id)}
+                                disabled={syncingId === repo.id}
+                              >
+                                <RefreshCw size={12} aria-hidden="true" /> {syncingId === repo.id ? 'Syncing' : 'Sync'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="cc-btn cc-btn-sm cc-btn-ghost"
+                              onClick={() => void handleDisconnectRepo(repo.id, repo.fullName)}
+                              aria-label={`Disconnect ${repo.fullName}`}
+                              title="Disconnect repository"
+                            >
+                              <Trash2 size={12} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <ListShowMore
+                remaining={repoSlice.remaining}
+                total={repoSlice.total}
+                onShowMore={() => setRepoLimit((n) => n + 15)}
+              />
+            </>
           )}
         </div>
 

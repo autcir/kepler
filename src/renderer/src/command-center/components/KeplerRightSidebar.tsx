@@ -15,6 +15,8 @@ import {
   GitBranch,
   Layers,
   LayoutGrid,
+  Maximize2,
+  Minimize2,
   PanelRightClose,
   Play,
   Plug,
@@ -156,6 +158,23 @@ export function KeplerRightSidebar({
 }: KeplerRightSidebarProps): ReactElement {
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    if (!open && isFullscreen) setIsFullscreen(false);
+  }, [open, isFullscreen]);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullscreen]);
 
   // Herdr tab: Quick Spawn + Broadcast + 13-CLI Engine Matrix
   const [showSpawnForm, setShowSpawnForm] = useState(false);
@@ -520,12 +539,12 @@ export function KeplerRightSidebar({
 
   return (
     <aside
-      className={`kp-right kp-ag-right ${open ? 'open' : 'collapsed'}`}
-      style={{ width: open ? width : 0 }}
+      className={`kp-right kp-ag-right ${open ? 'open' : 'collapsed'}${isFullscreen ? ' is-fullscreen' : ''}`}
+      style={{ width: open ? (isFullscreen ? '100%' : width) : 0 }}
       aria-hidden={!open}
       aria-label="Review, Agents, Brain, and Skills panel"
     >
-      {/* 1. Antigravity Flush Underline Tab Bar (44px) */}
+      {/* 1. Flush Underline Tab Bar with Fullscreen & Close */}
       <header className="kp-ag-right-head">
         <div className="kp-ag-right-tabs" role="tablist" aria-label="Right panel tabs">
           <button
@@ -545,7 +564,7 @@ export function KeplerRightSidebar({
             onClick={() => onChangeTab('herdr')}
           >
             <span>Agents</span>
-            {context.activeSessions.length > 0 && <span className="kp-ag-tab-dot ok kp-ag-pulse" />}
+            {context.activeSessions.length > 0 && <span className="kp-ag-tab-dot ok kp-ag-pulse" aria-hidden="true" />}
           </button>
           <button
             type="button"
@@ -555,7 +574,7 @@ export function KeplerRightSidebar({
             onClick={() => onChangeTab('brain')}
           >
             <span>Brain</span>
-            {context.totalPendingApprovals > 0 && <span className="kp-ag-tab-dot warn" />}
+            {context.totalPendingApprovals > 0 && <span className="kp-ag-tab-dot warn" aria-hidden="true" />}
           </button>
           <button
             type="button"
@@ -568,15 +587,30 @@ export function KeplerRightSidebar({
           </button>
         </div>
 
-        <button
-          type="button"
-          className="ag-icon-btn"
-          onClick={onClose}
-          aria-label="Close side panel"
-          title="Close panel (Cmd+.)"
-        >
-          <PanelRightClose size={14} />
-        </button>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+          <button
+            type="button"
+            className="ag-icon-btn"
+            onClick={() => setIsFullscreen((v) => !v)}
+            aria-label={isFullscreen ? 'Exit fullscreen panel' : 'Expand panel to fullscreen'}
+            aria-pressed={isFullscreen}
+            title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Expand panel'}
+          >
+            {isFullscreen ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className="ag-icon-btn"
+            onClick={() => {
+              setIsFullscreen(false);
+              onClose();
+            }}
+            aria-label="Close side panel"
+            title="Close panel (Cmd+.)"
+          >
+            <PanelRightClose size={14} aria-hidden="true" />
+          </button>
+        </div>
       </header>
 
       {/* Workflow Properties Portal Host */}
@@ -968,7 +1002,7 @@ export function KeplerRightSidebar({
           <section className="kp-ag-panel-sec">
             <div className="kp-ag-sec-head">
               <div className="kp-ag-sec-title">
-                <Activity size={13} style={{ color: 'var(--kp-blue-bright)' }} />
+                <Activity size={13} style={{ color: 'var(--cc-accent)' }} />
                 <span>Current Activity</span>
               </div>
               <span className="kp-ag-sec-status">

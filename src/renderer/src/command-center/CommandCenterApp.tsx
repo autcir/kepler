@@ -46,6 +46,7 @@ import './keplerIde.css';
 import { ApiError, api, setSessionToken } from './apiClient';
 import keplerSymbol from '../assets/kepler/symbol-small.svg';
 import { AuthGate } from './AuthGate';
+import { CommandPalette, type PaletteQuickAction } from './components/CommandPalette';
 import { AgentsRunsView } from './views/AgentsRunsView';
 import { ApprovalsInboxView } from './views/ApprovalsInboxView';
 import { BrainView } from './views/BrainView';
@@ -57,7 +58,6 @@ import { ProjectsReposView } from './views/ProjectsReposView';
 import { TasksView } from './views/TasksView';
 import { VerticalsView } from './views/VerticalsView';
 import {
-  AUTCIR_THEMES,
   THEME_STORAGE_KEY,
   getThemeById,
   DEFAULT_WORKSPACE_THEME,
@@ -136,7 +136,13 @@ export function CommandCenterApp(): ReactElement {
     setNavigationRevision((revision) => revision + 1);
   }
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteQuery, setPaletteQuery] = useState('');
+  const [paletteCommand, setPaletteCommand] = useState<{
+    seq: number;
+    action: PaletteQuickAction | 'open_conversation';
+    sessionId?: string;
+    projectId?: string;
+    repositoryId?: string;
+  } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -347,20 +353,12 @@ export function CommandCenterApp(): ReactElement {
 
   const activeNavMeta = NAV_ITEMS.find((item) => item.id === activeView) ?? NAV_ITEMS[0];
 
-  const paletteMatches = NAV_ITEMS.filter((item) =>
-    item.label.toLowerCase().includes(paletteQuery.trim().toLowerCase()),
-  );
-
-  const themeMatches = AUTCIR_THEMES.filter((t) => {
-    const q = paletteQuery.trim().toLowerCase();
-    if (!q) return false;
-    return (
-      t.name.toLowerCase().includes(q) ||
-      t.family.toLowerCase().includes(q) ||
-      'theme'.includes(q) ||
-      'omarchy'.includes(q)
-    );
-  });
+  const triggerPaletteCommand = (
+    action: PaletteQuickAction | 'open_conversation',
+    extra?: { sessionId?: string; projectId?: string; repositoryId?: string },
+  ) => {
+    setPaletteCommand({ seq: Date.now() + Math.random(), action, ...extra });
+  };
 
   const workspaceContent = (
     <>
@@ -541,6 +539,7 @@ export function CommandCenterApp(): ReactElement {
         onSelectTheme={handleSelectTheme}
         onOpenPalette={() => setPaletteOpen(true)}
         paletteOpen={paletteOpen}
+        paletteCommand={paletteCommand}
         onNavigate={(view) => {
           setActiveView(view as NavView);
         }}
@@ -558,64 +557,39 @@ export function CommandCenterApp(): ReactElement {
         onRefresh={refreshAll}
         onToast={showToast}
       />
-      {paletteOpen && (
-        <div className="cc-overlay" onClick={() => setPaletteOpen(false)}>
-          <div className="cc-modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
-            <div className="cc-modal-head">
-              <h2 className="cc-modal-title">Command Palette</h2>
-              <span className="cc-kbd">ESC</span>
-            </div>
-            <input
-              autoFocus
-              className="cc-input"
-              placeholder="Jump to view or switch theme (Catppuccin, Claude, Tokyo Night)..."
-              value={paletteQuery}
-              onChange={(e) => setPaletteQuery(e.target.value)}
-            />
-            <div className="cc-row-list" style={{ marginTop: 10, maxHeight: 340, overflowY: 'auto' }}>
-              {paletteMatches.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="cc-nav-item"
-                    onClick={() => {
-                      setActiveView(item.id);
-                      setPaletteOpen(false);
-                      setPaletteQuery('');
-                    }}
-                  >
-                    <span className="cc-nav-item-left">
-                      <Icon size={14} />
-                      <span>{item.label}</span>
-                    </span>
-                    <span className="cc-row-meta">{item.group}</span>
-                  </button>
-                );
-              })}
-              {themeMatches.map((t) => (
-                <button
-                  key={`pal-theme-${t.id}`}
-                  type="button"
-                  className="cc-nav-item"
-                  onClick={() => {
-                    handleSelectTheme(t.id);
-                    setPaletteOpen(false);
-                    setPaletteQuery('');
-                  }}
-                >
-                  <span className="cc-nav-item-left">
-                    <Palette size={14} style={{ color: t.palette.accent }} />
-                    <span>Theme: {t.name}</span>
-                  </span>
-                  <span className="cc-row-meta">{t.family}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      <CommandPalette
+        open={paletteOpen}
+        navItems={NAV_ITEMS}
+        projects={projects}
+        repositories={repositories}
+        conversations={brainSessions}
+        activeThemeId={themeId}
+        onClose={() => setPaletteOpen(false)}
+        onSelectView={(viewId) => setActiveView(viewId as NavView)}
+        onSelectProject={(projectId) => {
+          setFocusedProjectId(projectId);
+          setActiveView('projects');
+        }}
+        onSelectRepository={(repo) => {
+          setFocusedProjectId(repo.projectId);
+          setActiveView('mission_control');
+          triggerPaletteCommand('new_conversation', {
+            projectId: repo.projectId,
+            repositoryId: repo.id,
+          });
+        }}
+        onSelectConversation={(session) => {
+          setActiveView('mission_control');
+          triggerPaletteCommand('open_conversation', { sessionId: session.id });
+        }}
+        onSelectTheme={handleSelectTheme}
+        onQuickAction={(action) => {
+          if (action === 'new_conversation' || action === 'open_playground' || action === 'open_herdr_fleet' || action === 'open_marketplace' || action === 'open_repo_study') {
+            setActiveView('mission_control');
+          }
+          triggerPaletteCommand(action);
+        }}
+      />
 
       {toastMsg && <div className="cc-toast" role="status">{toastMsg}</div>}
     </div>

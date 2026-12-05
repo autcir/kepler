@@ -36,8 +36,10 @@ import {
   type ClientBrainToolTrace,
   type ClientRichBrainTurn,
 } from '../apiClient';
+import { ErrorStateCard, StepStateBadge, ViewSkeleton } from './UiStates';
 
 export interface AntigravityThreadViewProps {
+  loading?: boolean;
   turns: ClientRichBrainTurn[];
   checkpoints?: ClientBrainCheckpoint[];
   sessionId?: string;
@@ -344,7 +346,7 @@ function ThinkingAndToolsAccordion({
             <div className="kp-ag-tool-timeline">
               {tools.map((tool) => (
                 <div key={tool.id} className="kp-ag-tool-step">
-                  <Wrench size={11} style={{ color: 'var(--kp-blue-bright)', flexShrink: 0 }} />
+                  <Wrench size={12} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} aria-hidden="true" />
                   <span className="kp-ag-tool-step-label">{tool.label}</span>
                   <span className="kp-ag-truncate kp-ag-tool-step-sum">{tool.summary}</span>
                   {tool.durationMs !== undefined && (
@@ -445,9 +447,9 @@ function ArtifactCard({
       <div className="kp-ag-artifact-head">
         <div className="kp-ag-artifact-title-row">
           {artifact.kind === 'diff' ? (
-            <FileDiff size={14} style={{ color: 'var(--cc-accent)' }} />
+            <FileDiff size={14} style={{ color: 'var(--cc-accent)' }} aria-hidden="true" />
           ) : (
-            <Layers size={14} style={{ color: 'var(--kp-blue-bright)' }} />
+            <Layers size={14} style={{ color: 'var(--cc-accent)' }} aria-hidden="true" />
           )}
           <strong>{artifact.title}</strong>
           <span className="cc-mono kp-ag-sec-pill">{artifact.kind.toUpperCase()}</span>
@@ -462,27 +464,30 @@ function ArtifactCard({
               <div className="kp-ag-artifact-step-row">
                 <span className="cc-mono kp-ag-step-num">{i + 1}</span>
                 <span className="kp-ag-artifact-step-title">{step.title}</span>
+                <StepStateBadge status={step.status || 'ready'} />
                 {step.verticalCode && <span className="cc-mono kp-ag-sec-pill">{step.verticalCode}</span>}
                 {step.cliId && <span className="cc-mono kp-ag-sec-pill">{step.cliId}</span>}
                 <button
                   type="button"
-                  className="kp-ag-mini-btn"
+                  className="kp-ag-mini-btn kp-touch-btn"
                   title="Comment to steer agent on this step"
                   onClick={() => {
                     setCommentingStepId(commentingStepId === step.id ? null : step.id);
                     setCommentDraft(stepComments[step.id] ?? '');
                   }}
                 >
-                  <MessageSquarePlus size={11} />
+                  <MessageSquarePlus size={13} aria-hidden="true" />
+                  <span>Steer</span>
                 </button>
                 {onDispatchStepToHerdr && (
                   <button
                     type="button"
-                    className="kp-ag-mini-btn accent"
+                    className="kp-ag-mini-btn accent kp-touch-btn"
                     title="Dispatch this step to Herdr CLI"
                     onClick={() => onDispatchStepToHerdr(step.title, step.verticalCode, step.cliId)}
                   >
-                    <Play size={10} />
+                    <Play size={12} aria-hidden="true" />
+                    <span>Dispatch</span>
                   </button>
                 )}
               </div>
@@ -530,7 +535,7 @@ function ArtifactCard({
               <div key={hunk.id} className="kp-ag-diff-hunk">
                 <div className="kp-ag-diff-head">
                   <div className="kp-ag-row-left">
-                    <FileCode2 size={12} style={{ color: 'var(--kp-blue-bright)' }} />
+                    <FileCode2 size={13} style={{ color: 'var(--cc-accent)' }} aria-hidden="true" />
                     <span className="cc-mono" style={{ fontSize: 11.5 }}>{hunk.filePath}</span>
                     <span className="kp-ag-tile-sub">· {hunk.summary}</span>
                   </div>
@@ -870,6 +875,7 @@ function AssistantTurnActions({
 }
 
 export function AntigravityThreadView({
+  loading = false,
   turns,
   checkpoints = [],
   sessionId,
@@ -924,6 +930,10 @@ export function AntigravityThreadView({
     } finally {
       setRunningCmd(null);
     }
+  }
+
+  if (loading && turns.length === 0 && !streaming) {
+    return <ViewSkeleton shape="thread" label="Loading conversation" />;
   }
 
   return (
@@ -1055,14 +1065,11 @@ export function AntigravityThreadView({
 
       {/* Upstream Error Notice (Never Silent) */}
       {streamError && (
-        <div className="kp-ag-stream-error" role="alert">
-          <span>{streamError}</span>
-          {onDismissError && (
-            <button type="button" className="kp-ag-head-icon" onClick={onDismissError} aria-label="Dismiss error">
-              <X size={13} />
-            </button>
-          )}
-        </div>
+        <ErrorStateCard
+          message={streamError}
+          onRetry={onDismissError}
+          retryLabel="Dismiss"
+        />
       )}
 
       {/* Time-Travel Checkpoints Strip (when edits were applied in this thread) */}

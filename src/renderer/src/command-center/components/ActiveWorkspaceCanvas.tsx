@@ -21,10 +21,9 @@ import type {
 import { api } from '../apiClient';
 import {
   formatRelativeTime,
-  humanStatus,
-  toneForStatus,
   type WorkspaceMissionItem,
 } from '../agentManagerHelpers';
+import { StepStateBadge } from './UiStates';
 import type { AgentStudioMode } from './AgentVerticalizerModal';
 
 export interface ActiveWorkspaceCanvasProps {
@@ -289,7 +288,7 @@ export function ActiveWorkspaceCanvas({
                     <span className="kp-ag-thread-title">{m.title}</span>
                   </div>
                   <div className="kp-ag-thread-right">
-                    <span className={`ag-status ${toneForStatus(m.status)}`}>{humanStatus(m.status)}</span>
+                    <StepStateBadge status={m.status} />
                     <span style={{ fontSize: 11, color: 'var(--cc-text-3)' }}>{formatRelativeTime(m.timestamp)}</span>
                   </div>
                 </button>

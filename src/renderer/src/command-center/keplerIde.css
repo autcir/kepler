@@ -3,56 +3,7 @@
    Deep Navy Surfaces · Gold/Amber Primary · Electric Blue Secondary · Stellar White
    ============================================================================ */
 
-[data-cc-theme="vdo-studio"] {
-  --cc-font-sans: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --cc-font-mono: 'JetBrains Mono', 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
-
-  /* Deep Obsidian-Navy Atmospheric Surfaces */
-  --cc-bg: #070b14;
-  --cc-surface: #0b111e;
-  --cc-surface-2: #111a2c;
-  --cc-surface-hover: #18243c;
-  --cc-border: rgba(148, 179, 224, 0.13);
-  --cc-border-strong: rgba(240, 184, 90, 0.34);
-
-  /* Stellar White Typography */
-  --cc-text: #f1f5fb;
-  --cc-text-2: #a8b7ce;
-  --cc-text-3: #6e81a0;
-
-  /* Gold & Amber Primary Accents */
-  --cc-accent: #f0b85a;
-  --cc-accent-hover: #f7c976;
-  --cc-accent-subtle: rgba(240, 184, 90, 0.14);
-  --cc-primary-fg: #181004;
-
-  /* Electric Blue Secondary Accent */
-  --kp-blue: #4c8bf5;
-  --kp-blue-bright: #70a7ff;
-  --kp-blue-subtle: rgba(76, 139, 245, 0.14);
-
-  /* Semantic Status (Zero Purple) */
-  --cc-ok: #38d39f;
-  --cc-ok-subtle: rgba(56, 211, 159, 0.13);
-  --cc-warn: #f0b85a;
-  --cc-warn-subtle: rgba(240, 184, 90, 0.14);
-  --cc-danger: #f47c86;
-  --cc-danger-subtle: rgba(244, 124, 134, 0.14);
-
-  /* Terminal Surface */
-  --cc-term-bg: #050911;
-  --cc-term-border: rgba(148, 179, 224, 0.14);
-  --cc-term-fg: #dde7f6;
-  --cc-term-muted: #6f82a3;
-  --cc-term-green: #38d39f;
-  --cc-term-amber: #f0b85a;
-  --cc-term-red: #f47c86;
-  --cc-term-blue: #60a5fa;
-
-  --cc-shadow-sm: 0 2px 8px rgba(3, 7, 15, 0.45);
-  --cc-shadow-md: 0 12px 32px rgba(3, 7, 15, 0.6);
-  --cc-shadow-lg: 0 24px 64px rgba(2, 6, 14, 0.72);
-}
+/* Theme tokens live exclusively in commandCenter.css for all 12 themes. */
 
 .cc-root {
   --kp-blue: #4c8bf5;
@@ -4185,24 +4136,7 @@ button.kp-list-row:hover {
    AUTHENTIC ANTIGRAVITY AGENTS SHELL — CALM, EFFORTLESS, ZERO IDE CLUTTER
    ============================================================================ */
 
-[data-cc-theme="vdo-studio"] {
-  --cc-bg: #111216;
-  --cc-surface: #16181e;
-  --cc-surface-2: #1c1f27;
-  --cc-surface-hover: #232733;
-  --cc-border: rgba(255, 255, 255, 0.085);
-  --cc-border-strong: rgba(255, 255, 255, 0.16);
-  --cc-text: #f3f4f6;
-  --cc-text-2: #a1a8b8;
-  --cc-text-3: #6f778a;
-  --cc-accent: #e8b55d;
-  --cc-accent-hover: #f2c574;
-  --cc-accent-subtle: rgba(232, 181, 93, 0.12);
-}
-
-[data-cc-theme="vdo-studio"] .kp-shell {
-  background: var(--cc-bg) !important;
-}
+/* vdo-studio tokens are defined in commandCenter.css; avoid duplicate overrides here. */
 
 .kp-ag-left,
 .kp-ag-right {

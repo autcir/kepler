@@ -8,6 +8,7 @@ import {
   type AutCirThemeId,
   type ThemeCollectionFilter,
 } from '../themes';
+import { EmptyStateCard, FilterChipBar } from '../components/UiStates';
 
 export interface ThemeStudioViewProps {
   activeThemeId: AutCirThemeId;
@@ -15,115 +16,148 @@ export interface ThemeStudioViewProps {
   embedded?: boolean;
 }
 
-const COLLECTION_TABS: Array<{ id: ThemeCollectionFilter; label: string }> = [
-  { id: 'all', label: `All (${AUTCIR_THEMES.length})` },
-  { id: 'kepler', label: 'Kepler & Antigravity' },
-  { id: 'omarchy', label: 'Omarchy IDE' },
-  { id: 'editorial', label: 'Editorial' },
+type ThemeFilterId = ThemeCollectionFilter | 'dark' | 'light';
+
+const TOKEN_SWATCHES: ReadonlyArray<{ label: string; token: string }> = [
+  { label: 'Canvas', token: '--cc-bg' },
+  { label: 'Surface', token: '--cc-surface' },
+  { label: 'Accent', token: '--cc-accent' },
+  { label: 'Body', token: '--cc-text' },
+  { label: 'Secondary', token: '--cc-text-2' },
+  { label: 'OK', token: '--cc-ok' },
+  { label: 'Warn', token: '--cc-warn' },
+  { label: 'Danger', token: '--cc-danger' },
+  { label: 'Terminal', token: '--cc-term-bg' },
 ];
 
 export function ThemeStudioView({ activeThemeId, onSelectTheme, embedded = false }: ThemeStudioViewProps) {
-  const [collection, setCollection] = useState<ThemeCollectionFilter>('all');
+  const [filterId, setFilterId] = useState<ThemeFilterId>('all');
   const [query, setQuery] = useState('');
 
   const activeTheme = getThemeById(activeThemeId);
-  const filtered = useMemo(() => filterThemesByCollection(collection, query), [collection, query]);
+
+  const counts = useMemo(() => {
+    const dark = AUTCIR_THEMES.filter((t) => t.tone === 'dark').length;
+    const light = AUTCIR_THEMES.filter((t) => t.tone === 'light').length;
+    const kepler = AUTCIR_THEMES.filter((t) => t.collection === 'kepler').length;
+    const omarchy = AUTCIR_THEMES.filter((t) => t.collection === 'omarchy').length;
+    const editorial = AUTCIR_THEMES.filter((t) => t.collection === 'editorial').length;
+    return { all: AUTCIR_THEMES.length, dark, light, kepler, omarchy, editorial };
+  }, []);
+
+  const filtered = useMemo(() => {
+    if (filterId === 'dark' || filterId === 'light') {
+      const base = filterThemesByCollection('all', query);
+      return base.filter((t) => t.tone === filterId);
+    }
+    return filterThemesByCollection(filterId, query);
+  }, [filterId, query]);
 
   return (
     <div className={embedded ? 'ag-theme-studio ag-theme-studio-embedded' : 'ag-theme-studio'}>
-      {!embedded && (
-        <div className="ag-theme-studio-header">
+      {!embedded ? (
+        <header className="ag-theme-studio-header">
           <div>
             <div className="ag-theme-studio-eyebrow">
-              <Palette size={13} />
-              IDE Theme Store
+              <Palette size={13} aria-hidden="true" />
+              <span>IDE Theme Store</span>
             </div>
             <h1 className="ag-theme-studio-title">Workspace Themes</h1>
             <p className="ag-theme-studio-sub">
-              Choose a full IDE color theme across the editor, agent threads, terminal, and sidebars. Applied live with zero reload.
+              Apply a full IDE token set across the editor, agent threads, terminal, and sidebars with live preview.
             </p>
           </div>
           <div className="ag-theme-active-summary">
             <span className="ag-theme-active-label">Active theme</span>
             <strong className="ag-theme-active-name">{activeTheme.name}</strong>
-            <span className="cc-row-meta" style={{ marginTop: 0 }}>
-              {activeTheme.family} · {activeTheme.inspiration}
+            <span className="cc-row-meta">
+              {activeTheme.tone === 'light' ? 'Light' : 'Dark'} · {activeTheme.family} · {activeTheme.inspiration}
             </span>
+          </div>
+        </header>
+      ) : (
+        <div className="kp-view-header">
+          <div>
+            <h2 className="kp-overview-card-title">
+              <Palette size={15} aria-hidden="true" />
+              <span>Workspace Themes</span>
+            </h2>
+            <p className="kp-view-subtitle">
+              All 12 themes meet WCAG 2.2 AAA body contrast and expose live CSS tokens below.
+            </p>
           </div>
         </div>
       )}
 
       <div className="ag-theme-toolbar">
-        <div className="ag-theme-search">
-          <Search size={13} />
+        <div className="kp-search-field">
+          <Search size={14} aria-hidden="true" />
           <input
             aria-label="Filter IDE themes"
+            className="cc-input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search themes (Tokyo Night, Catppuccin, Nord, Gruvbox, Rosé Pine, Dracula)..."
+            placeholder="Search themes (Claude, Tokyo Night, Catppuccin, Nord, Gruvbox)..."
           />
         </div>
-        <div className="ag-theme-filter-group" role="tablist" aria-label="Filter themes by collection">
-          {COLLECTION_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={collection === tab.id}
-              className={`ag-theme-filter-btn ${collection === tab.id ? 'active' : ''}`}
-              onClick={() => setCollection(tab.id)}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <FilterChipBar
+          ariaLabel="Filter themes by tone or collection"
+          selectedId={filterId}
+          onSelect={(id) => setFilterId(id as ThemeFilterId)}
+          options={[
+            { id: 'all', label: 'All', count: counts.all },
+            { id: 'dark', label: 'Dark', count: counts.dark },
+            { id: 'light', label: 'Light', count: counts.light },
+            { id: 'kepler', label: 'Kepler', count: counts.kepler },
+            { id: 'omarchy', label: 'Omarchy IDE', count: counts.omarchy },
+            { id: 'editorial', label: 'Editorial', count: counts.editorial },
+          ]}
+        />
       </div>
 
-      {/* Active Theme Token Strip */}
-      <div className="ag-theme-token-strip" aria-label="Active theme semantic tokens">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <strong style={{ fontSize: 12.5 }}>{activeTheme.name}</strong>
-          <span className="cc-row-meta" style={{ marginTop: 0 }}>
-            {activeTheme.family} · {activeTheme.inspiration}
+      {/* Active Theme Live Token Strip — renders actual computed CSS custom properties */}
+      <section className="ag-theme-token-strip" aria-label="Active theme live tokens" data-cc-theme={activeTheme.id}>
+        <div className="kp-theme-active-meta">
+          <strong>{activeTheme.name}</strong>
+          <span className="cc-row-meta">
+            {activeTheme.tone === 'light' ? 'Light' : 'Dark'} · {activeTheme.family} · {activeTheme.inspiration}
           </span>
         </div>
-        <div className="ag-theme-token-swatches">
-          {(
-            [
-              ['Canvas', activeTheme.palette.bg],
-              ['Surface', activeTheme.palette.surface],
-              ['Accent', activeTheme.palette.accent],
-              ['Success', activeTheme.palette.ok],
-              ['Warning', activeTheme.palette.warn],
-              ['Danger', activeTheme.palette.danger],
-              ['Terminal', activeTheme.palette.terminalBg],
-            ] as const
-          ).map(([label, hex]) => (
-            <div key={label} className="ag-theme-token-chip" title={`${label}: ${hex}`}>
-              <span className="ag-theme-swatch-dot" style={{ background: hex }} />
+        <div className="kp-theme-live-swatches">
+          {TOKEN_SWATCHES.map(({ label, token }) => (
+            <div key={token} className="kp-theme-swatch-chip" title={`${label} (${token})`}>
+              <span className="kp-theme-swatch-dot" style={{ background: `var(${token})` }} aria-hidden="true" />
               <span>{label}</span>
-              <code className="cc-mono">{hex}</code>
+              <code className="cc-mono">{token}</code>
             </div>
           ))}
         </div>
-      </div>
+      </section>
 
-      {/* Live Theme Gallery */}
-      <div className="ag-theme-grid">
-        {filtered.map((theme) => (
-          <ThemeCard
-            key={theme.id}
-            theme={theme}
-            active={theme.id === activeThemeId}
-            onSelect={() => onSelectTheme(theme.id)}
-          />
-        ))}
-        {filtered.length === 0 && (
-          <div className="ag-inspector-block" style={{ gridColumn: '1 / -1' }}>
-            No IDE themes match &ldquo;{query}&rdquo;. Clear the search filter to browse all {AUTCIR_THEMES.length} themes.
-          </div>
-        )}
-      </div>
+      {/* Live Theme Gallery — each preview scopes data-cc-theme so tokens render directly */}
+      {filtered.length === 0 ? (
+        <EmptyStateCard
+          icon={<Palette size={20} />}
+          title="No matching themes"
+          description={`No IDE themes match "${query}". Clear your search or switch the filter to view all ${AUTCIR_THEMES.length} themes.`}
+          actionLabel="Reset filters"
+          onAction={() => {
+            setQuery('');
+            setFilterId('all');
+          }}
+        />
+      ) : (
+        <div className="ag-theme-grid">
+          {filtered.map((theme) => (
+            <ThemeCard
+              key={theme.id}
+              theme={theme}
+              active={theme.id === activeThemeId}
+              onSelect={() => onSelectTheme(theme.id)}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -137,7 +171,6 @@ function ThemeCard({
   active: boolean;
   onSelect: () => void;
 }) {
-  const { palette } = theme;
   return (
     <button
       type="button"
@@ -145,66 +178,59 @@ function ThemeCard({
       onClick={onSelect}
       aria-pressed={active}
     >
-      {/* Mini Live IDE Shell Preview */}
-      <div
-        className="ag-theme-preview"
-        style={{
-          background: palette.bg,
-          borderColor: active ? palette.accent : 'var(--cc-border)',
-        }}
-      >
-        <div className="ag-theme-preview-rail" style={{ background: palette.surface }}>
-          <span className="ag-theme-preview-bar" style={{ background: palette.accent, width: '72%' }} />
-          <span className="ag-theme-preview-bar" style={{ background: palette.text, opacity: 0.25, width: '58%' }} />
-          <span className="ag-theme-preview-bar" style={{ background: palette.text, opacity: 0.18, width: '80%' }} />
-          <span className="ag-theme-preview-bar" style={{ background: palette.text, opacity: 0.14, width: '48%' }} />
+      {/* Scoped Live Token Preview using real data-cc-theme CSS tokens */}
+      <div className="kp-theme-live-preview" data-cc-theme={theme.id} aria-hidden="true">
+        <div className="kp-theme-live-bar">
+          <span className="kp-theme-live-title">Mission workspace</span>
+          <span className="kp-theme-live-accent-pill">Ready</span>
         </div>
-        <div className="ag-theme-preview-canvas">
-          <div className="ag-theme-preview-bubble" style={{ background: palette.surface2 }}>
-            <span className="ag-theme-preview-bar" style={{ background: palette.text, opacity: 0.85, width: '68%' }} />
-            <span className="ag-theme-preview-bar" style={{ background: palette.text, opacity: 0.35, width: '46%' }} />
-          </div>
-          <div className="ag-theme-preview-dots">
-            <span style={{ background: palette.accent }} />
-            <span style={{ background: palette.ok }} />
-            <span style={{ background: palette.warn }} />
-            <span style={{ background: palette.danger }} />
-          </div>
-          <div className="ag-theme-preview-term" style={{ background: palette.terminalBg }}>
-            <span className="ag-theme-preview-bar" style={{ background: palette.ok, width: '42%' }} />
-            <span className="ag-theme-preview-bar" style={{ background: palette.text, opacity: 0.45, width: '64%' }} />
-          </div>
+        <div className="kp-theme-live-surface">
+          <div className="kp-theme-live-body">Body text on surface (--cc-text)</div>
+          <div className="kp-theme-live-sub">Secondary metadata (--cc-text-2)</div>
+        </div>
+        <div className="kp-theme-live-swatches">
+          <span className="kp-theme-swatch-chip">
+            <span className="kp-theme-swatch-dot" style={{ background: 'var(--cc-bg)' }} />
+            bg
+          </span>
+          <span className="kp-theme-swatch-chip">
+            <span className="kp-theme-swatch-dot" style={{ background: 'var(--cc-surface)' }} />
+            surface
+          </span>
+          <span className="kp-theme-swatch-chip">
+            <span className="kp-theme-swatch-dot" style={{ background: 'var(--cc-accent)' }} />
+            accent
+          </span>
+          <span className="kp-theme-swatch-chip">
+            <span className="kp-theme-swatch-dot" style={{ background: 'var(--cc-ok)' }} />
+            ok
+          </span>
+          <span className="kp-theme-swatch-chip">
+            <span className="kp-theme-swatch-dot" style={{ background: 'var(--cc-warn)' }} />
+            warn
+          </span>
+          <span className="kp-theme-swatch-chip">
+            <span className="kp-theme-swatch-dot" style={{ background: 'var(--cc-danger)' }} />
+            danger
+          </span>
         </div>
       </div>
 
       <div className="ag-theme-card-body">
         <div className="ag-theme-card-head">
-          <div style={{ minWidth: 0, textAlign: 'left' }}>
+          <div className="kp-theme-card-heading">
             <div className="ag-theme-card-name">{theme.name}</div>
             <div className="ag-theme-card-meta">
-              {theme.family} · {theme.inspiration}
+              {theme.tone === 'light' ? 'Light' : 'Dark'} · {theme.family} · {theme.inspiration}
             </div>
           </div>
           {active ? (
-            <span
-              className="cc-mono"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                fontSize: 11,
-                fontWeight: 600,
-                color: 'var(--cc-accent)',
-                flexShrink: 0,
-              }}
-            >
-              <Check size={12} />
+            <span className="kp-theme-active-badge cc-mono">
+              <Check size={12} aria-hidden="true" />
               Active
             </span>
           ) : (
-            <span className="cc-mono" style={{ fontSize: 11, color: 'var(--cc-text-3)', flexShrink: 0 }}>
-              Apply
-            </span>
+            <span className="kp-theme-apply-badge cc-mono">Apply</span>
           )}
         </div>
         <p className="ag-theme-card-tagline">{theme.tagline}</p>

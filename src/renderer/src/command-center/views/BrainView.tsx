@@ -37,6 +37,7 @@ import type {
   UserPublic,
 } from '../../../../shared/commandCenter';
 import { api } from '../apiClient';
+import { EmptyStateCard, SideSheet, StepStateBadge, ViewSkeleton } from '../components/UiStates';
 
 interface BrainViewProps {
   sessions: BrainSession[];
@@ -307,7 +308,7 @@ export function BrainView({
       await loadPlanRuntime(result.plan.id);
 
       if (result.approval) {
-        onToast(`System 3 Security Gate triggered — approval ${result.approval.id} created`);
+        onToast(`System 3 Security Gate triggered: approval ${result.approval.id} created`);
       } else {
         onToast(`Parallel DAG plan ${result.plan.id} created (${result.plan.steps.length} steps)`);
       }
@@ -555,12 +556,17 @@ export function BrainView({
   const currentDeliveryRank = DELIVERY_ORDER[activePlan?.deliveryState ?? 'in_progress'] ?? 0;
 
   return (
-    <div className="cc-container">
-      {/* Top Operational Control Bar */}
-      <div className="cc-brain-header">
-        <div className="cc-brain-header-left">
+    <div className="kp-view-page">
+      <header className="kp-view-header">
+        <div>
+          <h1 className="kp-view-title">Central Brain</h1>
+          <p className="kp-view-subtitle">
+            Orchestrate parallel multi-vertical plans, isolated worktrees, automated review gates, and project intelligence.
+          </p>
+        </div>
+        <div className="kp-view-actions">
           <div className="cc-brain-selector-group">
-            <label className="cc-label" htmlFor="brain-project-select" style={{ margin: 0 }}>Project Context</label>
+            <label className="cc-label" htmlFor="brain-project-select" style={{ margin: 0 }}>Project</label>
             <select
               id="brain-project-select"
               className="cc-select cc-brain-select"
@@ -570,7 +576,7 @@ export function BrainView({
               <option value="">Auto-detect from request</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.key} — {p.name} ({p.environment})
+                  {p.key}: {p.name} ({p.environment})
                 </option>
               ))}
             </select>
@@ -591,11 +597,8 @@ export function BrainView({
               ))}
             </select>
           </div>
-        </div>
-
-        <div className="cc-brain-header-actions">
           <button type="button" className="cc-btn cc-btn-sm" onClick={() => void handleNewSession()}>
-            <Plus size={13} /> New Session
+            <Plus size={13} aria-hidden="true" /> New Session
           </button>
           {activeSession && (
             <button
@@ -603,12 +606,112 @@ export function BrainView({
               className="cc-btn cc-btn-sm cc-btn-ghost"
               onClick={() => void handleDeleteSession(activeSession.id)}
               title="Delete active session"
+              aria-label="Delete active session"
             >
-              <Trash2 size={13} />
+              <Trash2 size={13} aria-hidden="true" />
             </button>
           )}
         </div>
-      </div>
+      </header>
+
+      <SideSheet
+        open={showEvidenceForm && Boolean(activePlan)}
+        title="Attach Verifiable Evidence"
+        subtitle="Record test output, commit proof, or audit links to unlock dependent steps."
+        onClose={() => setShowEvidenceForm(false)}
+      >
+        {activePlan && (
+          <form onSubmit={handleAttachEvidence} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="cc-grid-2">
+              <div className="cc-field">
+                <label className="cc-label">Evidence Kind</label>
+                <select className="cc-select" value={evKind} onChange={(e) => setEvKind(e.target.value as EvidenceKind)}>
+                  <option value="test_run">Automated Test Run</option>
+                  <option value="pr">Pull Request</option>
+                  <option value="commit">Git Commit</option>
+                  <option value="ci_workflow">CI/CD Workflow</option>
+                  <option value="security_scan">Security Scan</option>
+                  <option value="audit_log">Audit Log Proof</option>
+                  <option value="manual_verification">Manual Verification</option>
+                </select>
+              </div>
+              <div className="cc-field">
+                <label className="cc-label">Target Step (optional)</label>
+                <select className="cc-select" value={evStepId} onChange={(e) => setEvStepId(e.target.value)}>
+                  <option value="">Plan-level evidence</option>
+                  {activePlan.steps.map((st) => (
+                    <option key={st.id} value={st.id}>L{st.lane ?? 0} #{st.order} {verticalLabel(st.verticalId)}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="cc-field">
+              <label className="cc-label">Title</label>
+              <input
+                className="cc-input"
+                placeholder="Vitest suite passed"
+                value={evTitle}
+                onChange={(e) => setEvTitle(e.target.value)}
+                required
+              />
+            </div>
+            <div className="cc-field">
+              <label className="cc-label">Verifiable Summary / Output</label>
+              <textarea
+                className="cc-textarea"
+                style={{ minHeight: 72 }}
+                placeholder="All unit and integration tests exited 0 with zero regressions"
+                value={evSummary}
+                onChange={(e) => setEvSummary(e.target.value)}
+                required
+              />
+            </div>
+            <div className="cc-field">
+              <label className="cc-label">Reference URL (optional)</label>
+              <input className="cc-input" placeholder="https://github.com/..." value={evUrl} onChange={(e) => setEvUrl(e.target.value)} />
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button type="submit" className="cc-btn cc-btn-primary" disabled={actionBusy}>Save Evidence</button>
+              <button type="button" className="cc-btn" onClick={() => setShowEvidenceForm(false)}>Cancel</button>
+            </div>
+          </form>
+        )}
+      </SideSheet>
+
+      <SideSheet
+        open={showArtifactForm && Boolean(activePlan)}
+        title="Record Artifact / Handoff"
+        subtitle="Capture a structured collaboration handoff, finding, or completion report."
+        onClose={() => setShowArtifactForm(false)}
+      >
+        {activePlan && (
+          <form onSubmit={handleCreateArtifact} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="cc-field">
+              <label className="cc-label">Kind</label>
+              <select className="cc-select" value={artKind} onChange={(e) => setArtKind(e.target.value as CollaborationArtifactKind)}>
+                <option value="handoff">Handoff</option>
+                <option value="finding">Finding</option>
+                <option value="architecture_decision">Architecture Decision</option>
+                <option value="code_change">Code Change</option>
+                <option value="review_comment">Review Comment</option>
+                <option value="completion_report">Completion Report</option>
+              </select>
+            </div>
+            <div className="cc-field">
+              <label className="cc-label">Title</label>
+              <input className="cc-input" value={artTitle} onChange={(e) => setArtTitle(e.target.value)} required placeholder="Backend API contract ready for Frontend" />
+            </div>
+            <div className="cc-field">
+              <label className="cc-label">Summary</label>
+              <textarea className="cc-textarea" style={{ minHeight: 80 }} value={artSummary} onChange={(e) => setArtSummary(e.target.value)} required />
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button type="submit" className="cc-btn cc-btn-primary" disabled={actionBusy}>Save Artifact</button>
+              <button type="button" className="cc-btn" onClick={() => setShowArtifactForm(false)}>Cancel</button>
+            </div>
+          </form>
+        )}
+      </SideSheet>
 
       {/* Structured Workflow Stage & Scheduler Telemetry Strip */}
       <div className="cc-panel">
@@ -658,15 +761,10 @@ export function BrainView({
               <span className="cc-panel-sub">
                 {activePlan
                   ? `${modeLabel(activePlan.mode)} · Risk: ${activePlan.riskLevel.toUpperCase()} · Plan ${activePlan.id}${activePlan.paused ? ' · PAUSED' : ''}`
-                  : 'Single engineering entry point — queries Project Intelligence, decomposes parallel DAGs, isolates workspaces, and enforces verification'}
+                  : 'Single engineering entry point that queries Project Intelligence, decomposes parallel DAGs, isolates workspaces, and enforces verification'}
               </span>
             </div>
-            {activePlan && (
-              <span className={`cc-status ${statusTone(activePlan.stage)}`}>
-                <span className="cc-status-dot" />
-                {activePlan.stage}
-              </span>
-            )}
+            {activePlan && <StepStateBadge status={activePlan.stage} />}
           </div>
 
           <div className="cc-brain-messages">
@@ -814,8 +912,8 @@ export function BrainView({
                   {activePlan.securityPolicyGate.required && (
                     <div className={`cc-alert ${linkedApproval?.status === 'approved' ? 'ok' : 'error'}`}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, marginBottom: 4 }}>
-                        {linkedApproval?.status === 'approved' ? <ShieldCheck size={14} /> : <ShieldAlert size={14} />}
-                        V04 Security Policy Gate — {linkedApproval?.status === 'approved' ? 'Human Approval Granted' : 'Execution Blocked Pending Human Approval'}
+                        {linkedApproval?.status === 'approved' ? <ShieldCheck size={14} aria-hidden="true" /> : <ShieldAlert size={14} aria-hidden="true" />}
+                        V04 Security Policy Gate: {linkedApproval?.status === 'approved' ? 'Human Approval Granted' : 'Execution Blocked Pending Human Approval'}
                       </div>
                       <div>{activePlan.securityPolicyGate.reason}</div>
                       {linkedApproval && linkedApproval.status === 'pending' && canDecideApprovals && (
@@ -871,9 +969,9 @@ export function BrainView({
                       type="button"
                       className="cc-btn cc-btn-sm"
                       disabled={actionBusy || activePlan.deliveryState === 'delivered'}
-                      onClick={() => setShowEvidenceForm((v) => !v)}
+                      onClick={() => setShowEvidenceForm(true)}
                     >
-                      <ClipboardCheck size={12} /> Attach Evidence
+                      <ClipboardCheck size={12} aria-hidden="true" /> Attach Evidence
                     </button>
                     <button
                       type="button"
@@ -881,7 +979,7 @@ export function BrainView({
                       disabled={actionBusy || activePlan.stage === 'completion'}
                       onClick={() => void handleCompletePlan(activePlan)}
                     >
-                      <CheckCircle2 size={12} /> Complete
+                      <CheckCircle2 size={12} aria-hidden="true" /> Complete
                     </button>
                     <button
                       type="button"
@@ -890,70 +988,9 @@ export function BrainView({
                       onClick={() => void handleCancelPlan(activePlan)}
                       title="Cancel active execution steps"
                     >
-                      <Square size={11} /> Cancel
+                      <Square size={11} aria-hidden="true" /> Cancel
                     </button>
                   </div>
-
-                  {showEvidenceForm && (
-                    <form
-                      onSubmit={handleAttachEvidence}
-                      style={{ border: '1px solid var(--cc-border)', borderRadius: 6, padding: 12, marginBottom: 12, background: 'var(--cc-surface-2)' }}
-                    >
-                      <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 8 }}>Attach Verifiable Evidence (Unlocks Dependent Steps)</div>
-                      <div className="cc-grid-2">
-                        <div className="cc-field">
-                          <label className="cc-label">Evidence Kind</label>
-                          <select className="cc-select" value={evKind} onChange={(e) => setEvKind(e.target.value as EvidenceKind)}>
-                            <option value="test_run">Automated Test Run</option>
-                            <option value="pr">Pull Request</option>
-                            <option value="commit">Git Commit</option>
-                            <option value="ci_workflow">CI/CD Workflow</option>
-                            <option value="security_scan">Security Scan</option>
-                            <option value="audit_log">Audit Log Proof</option>
-                            <option value="manual_verification">Manual Verification</option>
-                          </select>
-                        </div>
-                        <div className="cc-field">
-                          <label className="cc-label">Target Step (optional)</label>
-                          <select className="cc-select" value={evStepId} onChange={(e) => setEvStepId(e.target.value)}>
-                            <option value="">Plan-level evidence</option>
-                            {activePlan.steps.map((st) => (
-                              <option key={st.id} value={st.id}>L{st.lane ?? 0} #{st.order} {verticalLabel(st.verticalId)}</option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-                      <div className="cc-field">
-                        <label className="cc-label">Title</label>
-                        <input
-                          className="cc-input"
-                          placeholder="Vitest Phase 9 suite passed"
-                          value={evTitle}
-                          onChange={(e) => setEvTitle(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <div className="cc-field">
-                        <label className="cc-label">Verifiable Summary / Output</label>
-                        <textarea
-                          className="cc-textarea"
-                          style={{ minHeight: 56 }}
-                          placeholder="All unit & integration tests exited 0 with zero regressions"
-                          value={evSummary}
-                          onChange={(e) => setEvSummary(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <div className="cc-field">
-                        <label className="cc-label">Reference URL (optional)</label>
-                        <input className="cc-input" placeholder="https://github.com/..." value={evUrl} onChange={(e) => setEvUrl(e.target.value)} />
-                      </div>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <button type="submit" className="cc-btn cc-btn-sm cc-btn-primary" disabled={actionBusy}>Save Evidence</button>
-                        <button type="button" className="cc-btn cc-btn-sm" onClick={() => setShowEvidenceForm(false)}>Cancel</button>
-                      </div>
-                    </form>
-                  )}
 
                   {/* Parallel Execution Lanes DAG */}
                   <div className="cc-dag-lanes">
@@ -973,10 +1010,7 @@ export function BrainView({
                                 <div key={step.id} className="cc-brain-step-card">
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                                     <span style={{ fontWeight: 600, fontSize: 12 }}>{verticalLabel(step.verticalId)}</span>
-                                    <span className={`cc-status ${statusTone(step.status)}`}>
-                                      <span className="cc-status-dot" />
-                                      {step.status.replace('_', ' ')}
-                                    </span>
+                                    <StepStateBadge status={step.status} />
                                   </div>
                                   <div style={{ fontSize: 12, marginTop: 4 }}>{step.title}</div>
                                   <div className="cc-row-meta" style={{ marginTop: 4 }}>
@@ -1041,10 +1075,10 @@ export function BrainView({
                   </div>
                 </div>
               ) : (
-                <div className="cc-empty">
-                  <strong>No active orchestration plan</strong>
-                  Send a request to the Central Brain to decompose a parallel multi-agent DAG with isolated workspaces and review gates.
-                </div>
+                <EmptyStateCard
+                  title="No active orchestration plan"
+                  description="Send a request to the Central Brain to decompose a parallel multi-agent DAG with isolated workspaces and review gates."
+                />
               )
             )}
 
@@ -1055,7 +1089,7 @@ export function BrainView({
                   {/* Review & Delivery Actions */}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button type="button" className="cc-btn cc-btn-sm cc-btn-primary" disabled={actionBusy} onClick={() => void handleRunReview(activePlan)}>
-                      <FileDiff size={12} /> Run Automated Review (V09/V04/V07)
+                      <FileDiff size={12} aria-hidden="true" /> Run Automated Review (V09/V04/V07)
                     </button>
                     {canDecideApprovals && (
                       <button
@@ -1064,42 +1098,13 @@ export function BrainView({
                         disabled={actionBusy || activePlan.deliveryState === 'delivered'}
                         onClick={() => void handleDeliverPlan(activePlan)}
                       >
-                        <Rocket size={12} /> Deliver Plan
+                        <Rocket size={12} aria-hidden="true" /> Deliver Plan
                       </button>
                     )}
-                    <button type="button" className="cc-btn cc-btn-sm" onClick={() => setShowArtifactForm((v) => !v)}>
-                      <Plus size={12} /> Record Artifact / Handoff
+                    <button type="button" className="cc-btn cc-btn-sm" onClick={() => setShowArtifactForm(true)}>
+                      <Plus size={12} aria-hidden="true" /> Record Artifact / Handoff
                     </button>
                   </div>
-
-                  {showArtifactForm && (
-                    <form onSubmit={handleCreateArtifact} className="cc-brain-step-card">
-                      <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 8 }}>Record Structured Collaboration Artifact</div>
-                      <div className="cc-field">
-                        <label className="cc-label">Kind</label>
-                        <select className="cc-select" value={artKind} onChange={(e) => setArtKind(e.target.value as CollaborationArtifactKind)}>
-                          <option value="handoff">Handoff</option>
-                          <option value="finding">Finding</option>
-                          <option value="architecture_decision">Architecture Decision</option>
-                          <option value="code_change">Code Change</option>
-                          <option value="review_comment">Review Comment</option>
-                          <option value="completion_report">Completion Report</option>
-                        </select>
-                      </div>
-                      <div className="cc-field">
-                        <label className="cc-label">Title</label>
-                        <input className="cc-input" value={artTitle} onChange={(e) => setArtTitle(e.target.value)} required placeholder="Backend API contract ready for Frontend" />
-                      </div>
-                      <div className="cc-field">
-                        <label className="cc-label">Summary</label>
-                        <textarea className="cc-textarea" style={{ minHeight: 54 }} value={artSummary} onChange={(e) => setArtSummary(e.target.value)} required />
-                      </div>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <button type="submit" className="cc-btn cc-btn-sm cc-btn-primary" disabled={actionBusy}>Save Artifact</button>
-                        <button type="button" className="cc-btn cc-btn-sm" onClick={() => setShowArtifactForm(false)}>Cancel</button>
-                      </div>
-                    </form>
-                  )}
 
                   {/* Isolated Workspaces */}
                   <div>
@@ -1238,21 +1243,24 @@ export function BrainView({
                   </div>
                 </div>
               ) : (
-                <div className="cc-empty">Create an orchestration plan to manage workspaces, diffs, and reviews.</div>
+                <EmptyStateCard
+                  title="No active orchestration plan"
+                  description="Create an orchestration plan to manage workspaces, diffs, and automated reviews."
+                />
               )
             )}
 
             {/* TAB 3: PROJECT CONTEXT & PROJECT INTELLIGENCE PROVENANCE */}
             {inspectorTab === 'context' && (
               loadingContext ? (
-                <div className="cc-empty">Loading scoped project context...</div>
+                <ViewSkeleton shape="list" />
               ) : contextBundle ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 4 }}>Active Project Scope</div>
                     {contextBundle.project ? (
                       <>
-                        <div style={{ fontWeight: 600 }}>{contextBundle.project.key} — {contextBundle.project.name}</div>
+                        <div style={{ fontWeight: 600 }}>{contextBundle.project.key}: {contextBundle.project.name}</div>
                         <div className="cc-row-meta">
                           {contextBundle.project.environment} · {contextBundle.project.status}
                           {contextBundle.techStack.length > 0 ? ` · Stack: ${contextBundle.techStack.join(', ')}` : ''}
@@ -1358,12 +1366,9 @@ export function BrainView({
                       <button
                         type="button"
                         className="cc-btn cc-btn-sm"
-                        onClick={() => {
-                          setInspectorTab('dag');
-                          setShowEvidenceForm(true);
-                        }}
+                        onClick={() => setShowEvidenceForm(true)}
                       >
-                        <Plus size={12} /> Attach Evidence
+                        <Plus size={12} aria-hidden="true" /> Attach Evidence
                       </button>
                     )}
                   </div>

@@ -3,7 +3,10 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from 
 import {
   Activity,
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
+  Download,
   FileCode2,
   FileText,
   FlaskConical,
@@ -43,6 +46,8 @@ import {
   toneForStatus,
   type ArtifactComment,
 } from '../agentManagerHelpers';
+import { buildArtifactVersions, downloadTextArtifact } from '../uiPrimitives';
+import { StepStateBadge } from '../components/UiStates';
 
 export type InspectorTab = 'artifacts' | 'capabilities' | 'models' | 'mandates' | 'reliability';
 type ArtifactDocTab = 'plan' | 'tasks' | 'evidence' | 'gate';
@@ -163,6 +168,8 @@ export function AgentManagerInspector(props: Props): ReactElement {
   const [artifactTab, setArtifactTab] = useState<ArtifactDocTab>('plan');
   const [commentingKey, setCommentingKey] = useState<string | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
+  const [selectedVersion, setSelectedVersion] = useState<number>(1);
+  const [copiedNotice, setCopiedNotice] = useState(false);
 
   const [screenshots, setScreenshots] = useState<BrowserReviewEvidence[]>([]);
   useEffect(() => {
@@ -192,6 +199,128 @@ export function AgentManagerInspector(props: Props): ReactElement {
 
   const evidenceEntries = useMemo(() => buildEvidenceLogLines(herdrSessions), [herdrSessions]);
 
+  const artifactMeta = useMemo(() => {
+    if (artifactTab === 'plan') {
+      const lines: string[] = [];
+      for (const sec of planSections) {
+        lines.push(`## ${sec.heading}`);
+        for (const l of sec.lines) lines.push(l);
+        const secComments = comments.filter((c) => c.targetKey === sec.key);
+        for (const c of secComments) {
+          lines.push(`> Review (${c.author}): ${c.body}`);
+        }
+        lines.push('');
+      }
+      const rawSnapshots = activePlan
+        ? [
+            {
+              item: { kind: 'plan', title: 'implementation_plan.md' },
+              createdAt: activePlan.updatedAt || activePlan.createdAt,
+            },
+          ]
+        : [];
+      const versions = buildArtifactVersions(rawSnapshots);
+      return {
+        title: 'implementation_plan.md',
+        filename: 'implementation_plan.md',
+        mime: 'text/markdown;charset=utf-8',
+        content: lines.join('\n').trim() || 'No active plan yet.',
+        versions,
+      };
+    }
+    if (artifactTab === 'tasks') {
+      const lines: string[] = [];
+      for (const lane of planLanes) {
+        lines.push(`## Lane ${lane.lane}`);
+        for (const step of lane.steps) {
+          const mark = step.status === 'completed' ? 'x' : ' ';
+          lines.push(`- [${mark}] [${step.verticalId}] ${step.title} (${step.status})`);
+        }
+        lines.push('');
+      }
+      const versions = buildArtifactVersions(
+        activePlan
+          ? [{ item: { kind: 'tasks', title: 'task.md' }, createdAt: activePlan.updatedAt || activePlan.createdAt }]
+          : [],
+      );
+      return {
+        title: 'task.md',
+        filename: 'task.md',
+        mime: 'text/markdown;charset=utf-8',
+        content: lines.join('\n').trim() || 'No tasks yet.',
+        versions,
+      };
+    }
+    if (artifactTab === 'evidence') {
+      const parts: string[] = [];
+      if (activeSession?.structuredEvidence) {
+        parts.push(`# Evidence (${activeSession.paneId})`);
+        parts.push(activeSession.structuredEvidence.summary || '');
+        if (activeSession.structuredEvidence.git) {
+          parts.push(`Base: ${activeSession.baseCommitSha || 'unknown'}`);
+          if (activeSession.structuredEvidence.git.status) parts.push(activeSession.structuredEvidence.git.status);
+          if (activeSession.structuredEvidence.git.trackedDiff) parts.push(activeSession.structuredEvidence.git.trackedDiff);
+        }
+      }
+      if (screenshots.length > 0) {
+        parts.push('# Browser Screenshots');
+        for (const s of screenshots) {
+          parts.push(`- ${s.phase || 'capture'} ${s.file} (${s.outcome || 'recorded'}) ${s.page || ''}`);
+        }
+      }
+      for (const entry of evidenceEntries) {
+        parts.push(`## ${entry.cliName} (${entry.paneId})`);
+        parts.push(...entry.lines);
+      }
+      const versions = buildArtifactVersions(
+        herdrSessions
+          .filter((s) => s.structuredEvidence || s.terminalBuffer.length > 0)
+          .map((s) => ({
+            item: { kind: 'evidence', title: s.paneId },
+            createdAt: s.updatedAt || s.createdAt,
+          })),
+      );
+      return {
+        title: activeSession?.structuredEvidence?.git?.trackedDiff ? 'evidence.diff' : 'evidence.log',
+        filename: activeSession?.structuredEvidence?.git?.trackedDiff ? 'evidence.diff' : 'evidence.log',
+        mime: 'text/plain;charset=utf-8',
+        content: parts.join('\n').trim() || 'No evidence recorded yet.',
+        versions,
+      };
+    }
+    const gateLines = [
+      `# Autonomy Gate: ${humanStatus(readiness?.status || 'not_yet_proven')}`,
+      readiness?.summary || '',
+      ...(readiness?.criteria || []).map((c) => `- [${c.met ? 'x' : ' '}] ${c.label}: ${c.detail}`),
+    ];
+    return {
+      title: 'autonomy_gate.md',
+      filename: 'autonomy_gate.md',
+      mime: 'text/markdown;charset=utf-8',
+      content: gateLines.join('\n').trim(),
+      versions: buildArtifactVersions([{ item: { kind: 'gate', title: 'autonomy_gate.md' } }]),
+    };
+  }, [artifactTab, planSections, comments, activePlan, planLanes, activeSession, screenshots, evidenceEntries, herdrSessions, readiness]);
+
+  useEffect(() => {
+    const latest = artifactMeta.versions.length > 0 ? artifactMeta.versions[artifactMeta.versions.length - 1].version : 1;
+    setSelectedVersion(latest);
+  }, [artifactTab, artifactMeta.versions.length]);
+
+  const handleCopyArtifact = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(artifactMeta.content);
+      setCopiedNotice(true);
+      window.setTimeout(() => setCopiedNotice(false), 1800);
+    } catch {
+      setCopiedNotice(false);
+    }
+  };
+
+  const handleDownloadArtifact = (): void => {
+    downloadTextArtifact(artifactMeta.filename, artifactMeta.content, artifactMeta.mime);
+  };
+
   const handleSubmitComment = async (e: FormEvent, targetKey: string, targetLabel: string) => {
     e.preventDefault();
     const trimmed = commentDraft.trim();
@@ -204,7 +333,7 @@ export function AgentManagerInspector(props: Props): ReactElement {
   return (
     <aside
       className="ag-right"
-      style={{ width: widthPx }}
+      style={{ width: widthPx ? '100%' : undefined }}
       aria-label="Artifact Review and DevOps Inspector"
     >
       <div className="ag-right-head">
@@ -279,7 +408,66 @@ export function AgentManagerInspector(props: Props): ReactElement {
             </button>
           </div>
 
-          {/* Sticky Antigravity Proceed / Dispatch Action Strip */}
+          {/* Unified Artifact Header Bar: Title, Version, Copy, Download, Close */}
+          <div className="kp-artifact-header">
+            <div className="kp-artifact-title-wrap">
+              <strong className="kp-artifact-title cc-mono">{artifactMeta.title}</strong>
+              {artifactMeta.versions.length > 1 ? (
+                <select
+                  aria-label="Artifact version"
+                  className="kp-artifact-version-select cc-mono"
+                  value={selectedVersion}
+                  onChange={(e) => setSelectedVersion(Number(e.target.value))}
+                >
+                  {artifactMeta.versions.map((v) => (
+                    <option key={`${v.item.kind}-${v.version}`} value={v.version}>
+                      v{v.version} of {v.total}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="kp-artifact-version cc-mono">
+                  v{Math.max(1, selectedVersion)} of {Math.max(1, artifactMeta.versions.length)}
+                </span>
+              )}
+            </div>
+            <div className="kp-artifact-tools">
+              <span className="kp-sr-only" role="status" aria-live="polite">
+                {copiedNotice ? 'Copied artifact to clipboard' : ''}
+              </span>
+              <button
+                type="button"
+                className="kp-artifact-tool-btn"
+                onClick={() => void handleCopyArtifact()}
+                aria-label={`Copy ${artifactMeta.title}`}
+                title={copiedNotice ? 'Copied' : `Copy ${artifactMeta.title}`}
+              >
+                {copiedNotice ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                <span>{copiedNotice ? 'Copied' : 'Copy'}</span>
+              </button>
+              <button
+                type="button"
+                className="kp-artifact-tool-btn"
+                onClick={handleDownloadArtifact}
+                aria-label={`Download ${artifactMeta.filename}`}
+                title={`Download ${artifactMeta.filename}`}
+              >
+                <Download size={13} aria-hidden="true" />
+                <span>Download</span>
+              </button>
+              <button
+                type="button"
+                className="kp-artifact-tool-btn"
+                onClick={onClose}
+                aria-label="Close artifact"
+                title="Close artifact panel"
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {/* Sticky Proceed / Dispatch Action Strip */}
           {(activePlan || activeWorkflow?.currentStage === 'awaiting_authorization') && (
             <div className="ag-artifact-actions">
               {activeWorkflow?.currentStage === 'awaiting_authorization' && canApprove && (
@@ -321,7 +509,7 @@ export function AgentManagerInspector(props: Props): ReactElement {
 
       <div className="ag-right-scroll">
         {inspectorTab === 'artifacts' && (
-          <>
+          <div key={`${artifactTab}-${selectedVersion}`} className="kp-artifact-content">
             {/* SUB-TAB 1: implementation_plan.md DOCUMENT WITH INLINE COMMENTS */}
             {artifactTab === 'plan' && (
               <>
@@ -505,13 +693,11 @@ export function AgentManagerInspector(props: Props): ReactElement {
                             return (
                               <div key={step.id} className="ag-task-step-row">
                                 <div style={{ minWidth: 0, flex: 1 }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                     <span className="cc-mono" style={{ fontSize: 10.5, color: 'var(--cc-accent)' }}>
                                       {step.verticalId}
                                     </span>
-                                    <span className={`ag-status ${toneForStatus(step.status)}`} style={{ fontSize: 10.5 }}>
-                                      {step.status}
-                                    </span>
+                                    <StepStateBadge status={step.status} />
                                   </div>
                                   <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--cc-text)', marginTop: 2 }}>
                                     {step.title}
@@ -682,7 +868,7 @@ export function AgentManagerInspector(props: Props): ReactElement {
                 </div>
               </>
             )}
-          </>
+          </div>
         )}
 
         {inspectorTab === 'capabilities' && (

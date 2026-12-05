@@ -6,6 +6,7 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Search,
   Server,
   Terminal,
 } from 'lucide-react';
@@ -48,6 +49,7 @@ export function KeplerTopBar({
   onToggleTerminal,
   onToggleBrowser,
   onToggleDiagnostics,
+  onOpenPalette,
   onSetCenterMode,
 }: KeplerTopBarProps): ReactElement {
   const isSecondaryView = centerMode !== 'agent_thread';
@@ -58,24 +60,24 @@ export function KeplerTopBar({
         {!leftOpen && (
           <button
             type="button"
-            className="ag-icon-btn"
+            className="ag-icon-btn kp-topbar-btn"
             onClick={onExpandLeft}
             aria-label="Expand left sidebar"
             title="Show sidebar (Cmd+B)"
           >
-            <PanelLeftOpen size={15} />
+            <PanelLeftOpen size={16} aria-hidden="true" />
           </button>
         )}
 
         {isSecondaryView && (
           <button
             type="button"
-            className="kp-ag-back-btn"
+            className="kp-ag-back-btn kp-topbar-btn"
             onClick={() => onSetCenterMode('agent_thread')}
             title="Back to Agent Manager"
           >
-            <ArrowLeft size={13} />
-            <span>Agents</span>
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span className="kp-topbar-label-hide-sm">Conversations</span>
           </button>
         )}
 
@@ -88,60 +90,72 @@ export function KeplerTopBar({
       <div className="kp-topbar-right">
         <button
           type="button"
-          className={`ag-icon-btn ${centerMode === 'editor' ? 'active' : ''}`}
+          className="kp-topbar-search"
+          onClick={onOpenPalette}
+          aria-label="Open command palette"
+          title="Command Palette (Cmd+K)"
+        >
+          <Search size={14} aria-hidden="true" />
+          <span className="kp-topbar-label-hide-sm">Search</span>
+          <span className="kp-topbar-kbd kp-topbar-label-hide-sm">Ctrl+K</span>
+        </button>
+
+        <button
+          type="button"
+          className={`ag-icon-btn kp-topbar-btn ${centerMode === 'editor' ? 'active' : ''}`}
           onClick={() => onSetCenterMode(centerMode === 'editor' ? 'agent_thread' : 'editor')}
           aria-label="Toggle workspace code editor"
           aria-pressed={centerMode === 'editor'}
-          title="Workspace Code Editor & IDE Plugins"
+          title="Workspace Files & Code Editor"
         >
-          <Code2 size={15} />
+          <Code2 size={16} aria-hidden="true" />
         </button>
 
         {onToggleDiagnostics && (
           <button
             type="button"
-            className={`ag-icon-btn ${diagnosticsOpen ? 'active' : ''}`}
+            className={`ag-icon-btn kp-topbar-btn ${diagnosticsOpen ? 'active' : ''}`}
             onClick={onToggleDiagnostics}
             aria-label="Toggle Herdr diagnostics and SSH runners"
             aria-pressed={diagnosticsOpen}
-            title="Herdr Runtime Diagnostics, SSH Runners & Reconciler"
+            title="Herdr Runtime Diagnostics and SSH Runners"
           >
-            <Server size={15} />
+            <Server size={16} aria-hidden="true" />
           </button>
         )}
 
         <button
           type="button"
-          className={`ag-icon-btn ${terminalOpen ? 'active' : ''}`}
+          className={`ag-icon-btn kp-topbar-btn ${terminalOpen ? 'active' : ''}`}
           onClick={onToggleTerminal}
           aria-label="Toggle agent terminal"
           aria-pressed={terminalOpen}
-          title={activePtyCount > 0 ? `Terminal (${activePtyCount} active) · Cmd+J` : 'Terminal (Cmd+J)'}
+          title={activePtyCount > 0 ? `Terminal (${activePtyCount} active) (Cmd+J)` : 'Terminal (Cmd+J)'}
         >
-          <Terminal size={15} />
-          {activePtyCount > 0 && <span className="kp-ag-icon-dot" />}
+          <Terminal size={16} aria-hidden="true" />
+          {activePtyCount > 0 && <span className="kp-ag-icon-dot" aria-hidden="true" />}
         </button>
 
         <button
           type="button"
-          className={`ag-icon-btn ${browserOpen ? 'active' : ''}`}
+          className={`ag-icon-btn kp-topbar-btn ${browserOpen ? 'active' : ''}`}
           onClick={onToggleBrowser}
           aria-label="Toggle preview browser"
           aria-pressed={browserOpen}
           title="Open Browser Preview"
         >
-          <Globe2 size={15} />
+          <Globe2 size={16} aria-hidden="true" />
         </button>
 
         <button
           type="button"
-          className={`ag-icon-btn ${rightOpen && !browserOpen ? 'active' : ''}`}
+          className={`ag-icon-btn kp-topbar-btn ${rightOpen && !browserOpen ? 'active' : ''}`}
           onClick={onToggleRight}
-          aria-label={rightOpen ? 'Close side panel' : 'Open side panel'}
+          aria-label={rightOpen ? 'Close artifact panel' : 'Open artifact panel'}
           aria-pressed={rightOpen && !browserOpen}
-          title="Review, Agents & Brain Panel (Cmd+.)"
+          title="Review, Agents, Brain and Skills Panel (Cmd+.)"
         >
-          {rightOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+          {rightOpen ? <PanelRightClose size={16} aria-hidden="true" /> : <PanelRightOpen size={16} aria-hidden="true" />}
         </button>
       </div>
     </header>

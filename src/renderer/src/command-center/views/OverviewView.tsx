@@ -1,6 +1,18 @@
-import type { ReactElement } from 'react';
-import { ArrowUpRight, CheckCircle2, XCircle, AlertTriangle, RefreshCw } from 'lucide-react';
+import { useState, type ReactElement } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  FolderGit2,
+  GitPullRequest,
+  RefreshCw,
+  ShieldAlert,
+  XCircle,
+} from 'lucide-react';
 import type { OverviewSummary } from '../../../../shared/commandCenter';
+import { sliceWithShowMore } from '../uiPrimitives';
+import { EmptyStateCard, ListShowMore, StepStateBadge, ViewSkeleton } from '../components/UiStates';
 
 interface OverviewViewProps {
   overview: OverviewSummary | null;
@@ -18,11 +30,25 @@ function statusClass(status: string): string {
   return '';
 }
 
-export function OverviewView({ overview, loading, onRefresh, onNavigate, onQuickAction }: OverviewViewProps): ReactElement {
+export function OverviewView({
+  overview,
+  loading,
+  onRefresh,
+  onNavigate,
+  onQuickAction,
+}: OverviewViewProps): ReactElement {
+  const [activityLimit, setActivityLimit] = useState(10);
+
   if (loading && !overview) {
     return (
-      <div className="cc-panel">
-        <div className="cc-empty">Loading live operational telemetry...</div>
+      <div className="kp-view-page">
+        <header className="kp-view-header">
+          <div>
+            <h1 className="kp-view-title">Overview</h1>
+            <p className="kp-view-subtitle">Loading workspace activity, approvals, and live agent runs.</p>
+          </div>
+        </header>
+        <ViewSkeleton shape="overview" />
       </div>
     );
   }
@@ -41,172 +67,117 @@ export function OverviewView({ overview, loading, onRefresh, onNavigate, onQuick
     unreadNotifications: 0,
   };
 
+  const waitingOnHumanCount =
+    c.pendingApprovals + c.activeIncidents + c.blockedTasks + c.openPullRequests;
+  const runningCount = c.activeRuns + (overview?.recentDeployments.filter((w) => w.status === 'in_progress' || w.status === 'queued').length ?? 0);
+  const connectedIntegrations = (overview?.integrations ?? []).filter((i) => i.status === 'connected').length;
+
+  const recentRuns = overview?.recentRuns ?? [];
+  const recentAudit = overview?.recentAudit ?? [];
+  const auditSlice = sliceWithShowMore(recentAudit, activityLimit);
+
   return (
-    <div className="cc-container">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+    <div className="kp-view-page">
+      <header className="kp-view-header">
         <div>
-          <div style={{ fontSize: 16, fontWeight: 600, letterSpacing: '-0.02em' }}>Operational Command Overview</div>
-          <div className="cc-topbar-meta">
-            Real-time state from connected GitHub repositories, agent supervision ledger, approvals queue, and incident log.
-          </div>
+          <h1 className="kp-view-title">Overview</h1>
+          <p className="kp-view-subtitle">
+            What needs a person right now and what is running across your workspace.
+          </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="kp-view-actions">
           <button type="button" className="cc-btn" onClick={onRefresh}>
-            <RefreshCw size={13} /> Refresh
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>Refresh</span>
+          </button>
+          <button type="button" className="cc-btn" onClick={() => onQuickAction('task')}>
+            New Task
           </button>
           <button type="button" className="cc-btn cc-btn-primary" onClick={() => onQuickAction('repo')}>
-            Connect GitHub Repo
+            <FolderGit2 size={14} aria-hidden="true" />
+            <span>Connect Repo</span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Primary KPI Strip */}
-      <div className="cc-kpi-row">
-        <div className="cc-kpi" onClick={() => onNavigate('projects')} style={{ cursor: 'pointer' }}>
-          <span className="cc-kpi-label">Active Projects</span>
-          <span className="cc-kpi-value">{c.activeProjects}</span>
-          <span className="cc-kpi-sub">{c.connectedRepositories} repos linked</span>
-        </div>
-        <div className="cc-kpi" onClick={() => onNavigate('tasks')} style={{ cursor: 'pointer' }}>
-          <span className="cc-kpi-label">Open Tasks</span>
-          <span className="cc-kpi-value">{c.openTasks}</span>
-          <span className="cc-kpi-sub" style={{ color: c.blockedTasks > 0 ? 'var(--cc-warn)' : undefined }}>
-            {c.blockedTasks} blocked
-          </span>
-        </div>
-        <div className="cc-kpi" onClick={() => onNavigate('runs')} style={{ cursor: 'pointer' }}>
-          <span className="cc-kpi-label">Agent Runs</span>
-          <span className="cc-kpi-value">{c.activeRuns}</span>
-          <span className="cc-kpi-sub" style={{ color: c.failedRuns > 0 ? 'var(--cc-danger)' : undefined }}>
-            {c.failedRuns} failed
-          </span>
-        </div>
-        <div className="cc-kpi" onClick={() => onNavigate('repositories')} style={{ cursor: 'pointer' }}>
-          <span className="cc-kpi-label">PRs to Review</span>
-          <span className="cc-kpi-value">{c.openPullRequests}</span>
-          <span className="cc-kpi-sub" style={{ color: c.failedWorkflows > 0 ? 'var(--cc-danger)' : undefined }}>
-            {c.failedWorkflows} CI failures
-          </span>
-        </div>
-        <div className="cc-kpi" onClick={() => onNavigate('approvals')} style={{ cursor: 'pointer' }}>
-          <span className="cc-kpi-label">Pending Approvals</span>
-          <span className="cc-kpi-value" style={{ color: c.pendingApprovals > 0 ? 'var(--cc-warn)' : undefined }}>
-            {c.pendingApprovals}
-          </span>
-          <span className="cc-kpi-sub">Human sign-off required</span>
-        </div>
-        <div className="cc-kpi" onClick={() => onNavigate('approvals')} style={{ cursor: 'pointer' }}>
-          <span className="cc-kpi-label">Active Incidents</span>
-          <span className="cc-kpi-value" style={{ color: c.activeIncidents > 0 ? 'var(--cc-danger)' : undefined }}>
-            {c.activeIncidents}
-          </span>
-          <span className="cc-kpi-sub">{c.unreadNotifications} unread alerts</span>
-        </div>
-      </div>
-
-      {/* Integration Health Bar */}
-      <div className="cc-panel">
-        <div className="cc-panel-head">
-          <div>
-            <h2 className="cc-panel-title">Control Plane & Integration Health</h2>
-            <span className="cc-panel-sub">Verified server-side connector statuses — no simulated telemetry</span>
-          </div>
-          <button type="button" className="cc-btn cc-btn-sm" onClick={() => onNavigate('governance')}>
-            Configure Integrations
-          </button>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
-          {(overview?.integrations ?? []).map((item) => (
-            <div
-              key={item.id}
-              style={{
-                padding: '11px 14px',
-                borderRight: '1px solid var(--cc-border)',
-                borderBottom: '1px solid var(--cc-border)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ fontWeight: 500, fontSize: 12 }}>{item.name}</span>
-                <span className="cc-mono" style={{ fontSize: 11, color: 'var(--cc-text-3)' }}>{item.tier}</span>
-              </div>
-              <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span className={`cc-status ${statusClass(item.status)}`}>
-                  <span className="cc-status-dot" />
-                  {item.status.replace('_', ' ')}
-                </span>
-                {item.lastLatencyMs !== undefined && (
-                  <span className="cc-mono" style={{ fontSize: 11, color: 'var(--cc-text-3)' }}>
-                    {item.lastLatencyMs}ms
-                  </span>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Attention Queue: Approvals & Incidents */}
-      <div className="cc-grid-2">
-        <div className="cc-panel">
-          <div className="cc-panel-head">
+      {/* 5-Second Glance: Two Primary Cards (Needs Attention vs Running Now) */}
+      <section className="kp-overview-grid" aria-label="Workspace status summary">
+        <article className={`kp-overview-card ${waitingOnHumanCount > 0 ? 'kp-overview-card--attention' : ''}`}>
+          <div className="kp-overview-card-head">
             <div>
-              <h2 className="cc-panel-title">Human Approvals Queue</h2>
-              <span className="cc-panel-sub">Decisions awaiting authorized RBAC sign-off</span>
+              <h2 className="kp-overview-card-title">
+                <ShieldAlert size={16} aria-hidden="true" />
+                <span>Waiting on a person</span>
+              </h2>
+              <p className="kp-overview-card-sub">
+                {waitingOnHumanCount > 0
+                  ? `${waitingOnHumanCount} item${waitingOnHumanCount === 1 ? '' : 's'} need human sign-off, review, or unblock.`
+                  : 'All approvals, incidents, and pull requests are clear.'}
+              </p>
             </div>
-            <button type="button" className="cc-btn cc-btn-sm" onClick={() => onNavigate('approvals')}>
-              Open Queue
+            <span className="kp-overview-count cc-num">{waitingOnHumanCount}</span>
+          </div>
+
+          <div className="kp-overview-summary-strip">
+            <button type="button" className="kp-overview-stat-btn" onClick={() => onNavigate('approvals')}>
+              <span className="kp-overview-stat-val cc-num">{c.pendingApprovals}</span>
+              <span className="kp-overview-stat-lbl">Approvals</span>
+            </button>
+            <button type="button" className="kp-overview-stat-btn" onClick={() => onNavigate('approvals')}>
+              <span className="kp-overview-stat-val cc-num">{c.activeIncidents}</span>
+              <span className="kp-overview-stat-lbl">Incidents</span>
+            </button>
+            <button type="button" className="kp-overview-stat-btn" onClick={() => onNavigate('tasks')}>
+              <span className="kp-overview-stat-val cc-num">{c.blockedTasks}</span>
+              <span className="kp-overview-stat-lbl">Blocked tasks</span>
+            </button>
+            <button type="button" className="kp-overview-stat-btn" onClick={() => onNavigate('repositories')}>
+              <span className="kp-overview-stat-val cc-num">{c.openPullRequests}</span>
+              <span className="kp-overview-stat-lbl">Open PRs</span>
             </button>
           </div>
-          {overview && overview.pendingApprovals.length > 0 ? (
+
+          {waitingOnHumanCount === 0 ? (
+            <EmptyStateCard
+              title="Nothing waiting on you"
+              description="Approval requests, incidents, blocked tasks, and open pull requests will surface here."
+              actionLabel="Declare Incident"
+              onAction={() => onQuickAction('incident')}
+            />
+          ) : (
             <div className="cc-row-list">
-              {overview.pendingApprovals.map((apr) => (
+              {(overview?.pendingApprovals ?? []).slice(0, 4).map((apr) => (
                 <div className="cc-row-item" key={apr.id}>
                   <div>
                     <div className="cc-row-title">{apr.title}</div>
                     <div className="cc-row-meta">
-                      {apr.type.replace('_', ' ')} · {apr.resource} · requested by {apr.requesterName}
+                      {apr.type.replaceAll('_', ' ')} · {apr.resource} · by {apr.requesterName}
                     </div>
                   </div>
-                  <span className={`cc-status ${apr.riskLevel === 'critical' || apr.riskLevel === 'high' ? 'danger' : 'warn'}`}>
-                    <span className="cc-status-dot" />
-                    {apr.riskLevel}
-                  </span>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <StepStateBadge status="blocked" detail={apr.riskLevel} />
+                    <button type="button" className="cc-btn cc-btn-sm" onClick={() => onNavigate('approvals')}>
+                      Review
+                    </button>
+                  </div>
                 </div>
               ))}
-            </div>
-          ) : (
-            <div className="cc-empty">
-              <strong>No pending approvals</strong>
-              Plans, deployments, and critical changes requiring review will appear here.
-            </div>
-          )}
-        </div>
-
-        <div className="cc-panel">
-          <div className="cc-panel-head">
-            <div>
-              <h2 className="cc-panel-title">Active Incidents & Blocked Work</h2>
-              <span className="cc-panel-sub">Operational issues and blocked engineering tasks</span>
-            </div>
-            <button type="button" className="cc-btn cc-btn-sm" onClick={() => onQuickAction('incident')}>
-              Declare Incident
-            </button>
-          </div>
-          {overview && (overview.activeIncidents.length > 0 || overview.blockedTasks.length > 0) ? (
-            <div className="cc-row-list">
-              {overview.activeIncidents.map((inc) => (
+              {(overview?.activeIncidents ?? []).slice(0, 3).map((inc) => (
                 <div className="cc-row-item" key={inc.id}>
                   <div>
                     <div className="cc-row-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <AlertTriangle size={13} color="var(--cc-danger)" />
+                      <AlertTriangle size={13} style={{ color: 'var(--cc-danger)' }} aria-hidden="true" />
                       <span className="cc-mono">{inc.severity.toUpperCase()}</span>
                       <span>{inc.title}</span>
                     </div>
                     <div className="cc-row-meta">{inc.status} · {inc.impact || inc.summary || 'No impact statement yet'}</div>
                   </div>
+                  <button type="button" className="cc-btn cc-btn-sm" onClick={() => onNavigate('approvals')}>
+                    Open
+                  </button>
                 </div>
               ))}
-              {overview.blockedTasks.map((task) => (
+              {(overview?.blockedTasks ?? []).slice(0, 3).map((task) => (
                 <div className="cc-row-item" key={task.id}>
                   <div>
                     <div className="cc-row-title">
@@ -217,70 +188,89 @@ export function OverviewView({ overview, loading, onRefresh, onNavigate, onQuick
                       Blocked{task.blockedBy ? ` by ${task.blockedBy}` : ''}{task.blockedReason ? ` · ${task.blockedReason}` : ''}
                     </div>
                   </div>
-                  <span className="cc-status warn">
-                    <span className="cc-status-dot" />
-                    blocked
-                  </span>
+                  <StepStateBadge status="blocked" />
                 </div>
               ))}
-            </div>
-          ) : (
-            <div className="cc-empty">
-              <strong>No active incidents or blocked tasks</strong>
-              All tracked operations are clear.
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Live GitHub Pull Requests & CI/CD Workflows */}
-      <div className="cc-grid-2">
-        <div className="cc-panel">
-          <div className="cc-panel-head">
-            <div>
-              <h2 className="cc-panel-title">Pull Requests Requiring Review</h2>
-              <span className="cc-panel-sub">Live open PRs synced from connected GitHub repositories</span>
-            </div>
-            <button type="button" className="cc-btn cc-btn-sm" onClick={() => onNavigate('repositories')}>
-              Repositories
-            </button>
-          </div>
-          {overview && overview.openPullRequests.length > 0 ? (
-            <div className="cc-row-list">
-              {overview.openPullRequests.map((pr) => (
+              {(overview?.openPullRequests ?? []).slice(0, 3).map((pr) => (
                 <div className="cc-row-item" key={`${pr.repositoryId}-${pr.number}`}>
                   <div>
                     <div className="cc-row-title">
+                      <GitPullRequest size={13} style={{ marginRight: 6, verticalAlign: 'middle' }} aria-hidden="true" />
                       <a href={pr.url} target="_blank" rel="noopener noreferrer" className="cc-link">
-                        #{pr.number} {pr.title} <ArrowUpRight size={12} style={{ verticalAlign: 'middle' }} />
+                        #{pr.number} {pr.title} <ArrowUpRight size={12} style={{ verticalAlign: 'middle' }} aria-hidden="true" />
                       </a>
                     </div>
                     <div className="cc-row-meta">
-                      <span className="cc-mono">{pr.repoFullName}</span> · {pr.headRef} → {pr.baseRef} · by {pr.author}
-                      {pr.draft ? ' · Draft' : ''}
+                      <span className="cc-mono">{pr.repoFullName}</span> · {pr.headRef} to {pr.baseRef} · by {pr.author}
                     </div>
                   </div>
                 </div>
               ))}
             </div>
-          ) : (
-            <div className="cc-empty">
-              <strong>No open pull requests synced</strong>
-              Connect a GitHub repository (e.g. <span className="cc-mono">owner/repo</span>) to pull live PRs.
-            </div>
           )}
-        </div>
+        </article>
 
-        <div className="cc-panel">
-          <div className="cc-panel-head">
+        <article className="kp-overview-card">
+          <div className="kp-overview-card-head">
             <div>
-              <h2 className="cc-panel-title">Deployments & CI/CD Workflows</h2>
-              <span className="cc-panel-sub">Live GitHub Actions workflow runs across connected repos</span>
+              <h2 className="kp-overview-card-title">
+                <Activity size={16} aria-hidden="true" />
+                <span>Running now</span>
+              </h2>
+              <p className="kp-overview-card-sub">
+                {runningCount > 0
+                  ? `${runningCount} active execution${runningCount === 1 ? '' : 's'} across ${c.activeProjects} project${c.activeProjects === 1 ? '' : 's'}.`
+                  : `${c.activeProjects} projects, ${c.connectedRepositories} repos, and ${connectedIntegrations} connected services ready.`}
+              </p>
             </div>
+            <span className="kp-overview-count cc-num">{runningCount}</span>
           </div>
-          {overview && overview.recentDeployments.length > 0 ? (
+
+          <div className="kp-overview-summary-strip">
+            <button type="button" className="kp-overview-stat-btn" onClick={() => onNavigate('runs')}>
+              <span className="kp-overview-stat-val cc-num">{c.activeRuns}</span>
+              <span className="kp-overview-stat-lbl">Active runs</span>
+            </button>
+            <button type="button" className="kp-overview-stat-btn" onClick={() => onNavigate('tasks')}>
+              <span className="kp-overview-stat-val cc-num">{c.openTasks}</span>
+              <span className="kp-overview-stat-lbl">Open tasks</span>
+            </button>
+            <button type="button" className="kp-overview-stat-btn" onClick={() => onNavigate('projects')}>
+              <span className="kp-overview-stat-val cc-num">{c.activeProjects}</span>
+              <span className="kp-overview-stat-lbl">Projects</span>
+            </button>
+            <button type="button" className="kp-overview-stat-btn" onClick={() => onNavigate('governance')}>
+              <span className="kp-overview-stat-val cc-num">
+                {connectedIntegrations}/{(overview?.integrations ?? []).length}
+              </span>
+              <span className="kp-overview-stat-lbl">Services live</span>
+            </button>
+          </div>
+
+          {recentRuns.length === 0 && (overview?.recentDeployments ?? []).length === 0 ? (
+            <EmptyStateCard
+              title="No active runs"
+              description="Start a conversation or dispatch a run from Agents to see live execution here."
+              actionLabel="Open Agents"
+              onAction={() => onNavigate('agents')}
+            />
+          ) : (
             <div className="cc-row-list">
-              {overview.recentDeployments.map((wf) => (
+              {recentRuns.slice(0, 5).map((run) => (
+                <div className="cc-row-item" key={run.id}>
+                  <div>
+                    <div className="cc-row-title">
+                      <span className="cc-mono" style={{ color: 'var(--cc-text-3)', marginRight: 6 }}>{run.id}</span>
+                      {run.summary}
+                    </div>
+                    <div className="cc-row-meta">
+                      {run.provider} · by {run.triggeredBy} · {new Date(run.startedAt).toLocaleString()}
+                    </div>
+                  </div>
+                  <StepStateBadge status={run.status} />
+                </div>
+              ))}
+              {(overview?.recentDeployments ?? []).slice(0, 3).map((wf) => (
                 <div className="cc-row-item" key={`${wf.repositoryId}-${wf.id}`}>
                   <div>
                     <div className="cc-row-title">
@@ -293,95 +283,116 @@ export function OverviewView({ overview, loading, onRefresh, onNavigate, onQuick
                     </div>
                   </div>
                   <span className={`cc-status ${statusClass(wf.conclusion || wf.status)}`}>
-                    {wf.conclusion === 'success' ? <CheckCircle2 size={13} /> : wf.conclusion === 'failure' ? <XCircle size={13} /> : <span className="cc-status-dot" />}
+                    {wf.conclusion === 'success' ? (
+                      <CheckCircle2 size={13} aria-hidden="true" />
+                    ) : wf.conclusion === 'failure' ? (
+                      <XCircle size={13} aria-hidden="true" />
+                    ) : (
+                      <span className="cc-status-dot" aria-hidden="true" />
+                    )}
                     {wf.conclusion || wf.status}
                   </span>
                 </div>
               ))}
             </div>
-          ) : (
-            <div className="cc-empty">
-              <strong>No CI/CD runs synced yet</strong>
-              Workflow status appears automatically once repositories are connected and synced.
-            </div>
           )}
-        </div>
-      </div>
+        </article>
+      </section>
 
-      {/* Recent Runs & Immutable Audit Trail */}
+      {/* Connector Health & Recent Audit Activity */}
       <div className="cc-grid-2">
-        <div className="cc-panel">
+        <section className="cc-panel" aria-label="Control plane health">
           <div className="cc-panel-head">
             <div>
-              <h2 className="cc-panel-title">Recent Agent Runs</h2>
-              <span className="cc-panel-sub">External execution ledger (OpenHands / EROS)</span>
+              <h2 className="cc-panel-title">Control Plane &amp; Integration Health</h2>
+              <span className="cc-panel-sub">Verified server-side connector statuses</span>
             </div>
-            <button type="button" className="cc-btn cc-btn-sm" onClick={() => onNavigate('runs')}>
-              All Runs
+            <button type="button" className="cc-btn cc-btn-sm" onClick={() => onNavigate('governance')}>
+              Configure
             </button>
           </div>
-          {overview && overview.recentRuns.length > 0 ? (
-            <div className="cc-row-list">
-              {overview.recentRuns.map((run) => (
-                <div className="cc-row-item" key={run.id}>
-                  <div>
-                    <div className="cc-row-title">
-                      <span className="cc-mono" style={{ color: 'var(--cc-text-3)', marginRight: 6 }}>{run.id}</span>
-                      {run.summary}
-                    </div>
-                    <div className="cc-row-meta">
-                      {run.provider} · triggered by {run.triggeredBy} · {new Date(run.startedAt).toLocaleString()}
-                    </div>
+          {(overview?.integrations ?? []).length === 0 ? (
+            <EmptyStateCard
+              title="No connectors configured"
+              description="Configure GitHub, OpenHands, or MCP servers in Governance to see live health checks."
+              actionLabel="Open Governance"
+              onAction={() => onNavigate('governance')}
+            />
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))' }}>
+              {(overview?.integrations ?? []).map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    padding: '10px 14px',
+                    borderRight: '1px solid var(--cc-border)',
+                    borderBottom: '1px solid var(--cc-border)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <span style={{ fontWeight: 500, fontSize: 12.5 }}>{item.name}</span>
+                    <span className="cc-mono" style={{ fontSize: 11, color: 'var(--cc-text-3)' }}>{item.tier}</span>
                   </div>
-                  <span className={`cc-status ${statusClass(run.status)}`}>
-                    <span className="cc-status-dot" />
-                    {run.status.replace('_', ' ')}
-                  </span>
+                  <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span className={`cc-status ${statusClass(item.status)}`}>
+                      <span className="cc-status-dot" aria-hidden="true" />
+                      {item.status.replaceAll('_', ' ')}
+                    </span>
+                    {item.lastLatencyMs !== undefined && (
+                      <span className="cc-mono" style={{ fontSize: 11, color: 'var(--cc-text-3)' }}>
+                        {item.lastLatencyMs}ms
+                      </span>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
-          ) : (
-            <div className="cc-empty">
-              <strong>No agent runs recorded</strong>
-              Register an agent and dispatch a run via OpenHands or EROS.
-            </div>
           )}
-        </div>
+        </section>
 
-        <div className="cc-panel">
+        <section className="cc-panel" aria-label="Recent audit activity">
           <div className="cc-panel-head">
             <div>
-              <h2 className="cc-panel-title">Recent Audit Activity</h2>
+              <h2 className="kp-panel-title cc-panel-title">Recent Audit Activity</h2>
               <span className="cc-panel-sub">Append-only governance log</span>
             </div>
             <button type="button" className="cc-btn cc-btn-sm" onClick={() => onNavigate('governance')}>
               Full Audit Log
             </button>
           </div>
-          {overview && overview.recentAudit.length > 0 ? (
-            <div className="cc-row-list">
-              {overview.recentAudit.slice(0, 6).map((ev) => (
-                <div className="cc-row-item" key={ev.id}>
-                  <div>
-                    <div className="cc-row-title">
-                      <span className="cc-mono" style={{ fontSize: 12 }}>{ev.action}</span> · {ev.actorEmail}
+          {auditSlice.visible.length > 0 ? (
+            <>
+              <div className="cc-row-list">
+                {auditSlice.visible.map((ev) => (
+                  <div className="cc-row-item" key={ev.id}>
+                    <div>
+                      <div className="cc-row-title">
+                        <span className="cc-mono" style={{ fontSize: 12 }}>{ev.action}</span> · {ev.actorEmail}
+                      </div>
+                      <div className="cc-row-meta">{ev.details}</div>
                     </div>
-                    <div className="cc-row-meta">{ev.details}</div>
+                    <span className={`cc-status ${ev.outcome === 'success' ? 'ok' : 'danger'}`}>
+                      <span className="cc-status-dot" aria-hidden="true" />
+                      {ev.outcome}
+                    </span>
                   </div>
-                  <span className={`cc-status ${ev.outcome === 'success' ? 'ok' : 'danger'}`}>
-                    <span className="cc-status-dot" />
-                    {ev.outcome}
-                  </span>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+              <ListShowMore
+                remaining={auditSlice.remaining}
+                total={auditSlice.total}
+                onShowMore={() => setActivityLimit((n) => n + 10)}
+              />
+            </>
           ) : (
-            <div className="cc-empty">
-              <strong>No audit events yet</strong>
-              Workspace actions will be logged immutably here.
-            </div>
+            <EmptyStateCard
+              title="No audit events yet"
+              description="Workspace actions will be logged immutably here."
+              actionLabel="Open Governance"
+              onAction={() => onNavigate('governance')}
+            />
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

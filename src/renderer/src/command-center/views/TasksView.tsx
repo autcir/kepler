@@ -1,7 +1,9 @@
-import { useState, type FormEvent, type ReactElement } from 'react';
-import { ArrowUpRight, Plus, Trash2 } from 'lucide-react';
+import { useMemo, useState, type FormEvent, type ReactElement } from 'react';
+import { ArrowUpRight, Plus, Search, Trash2 } from 'lucide-react';
 import type { Agent, Project, Repository, Task, TaskPriority, TaskStatus, UserPublic } from '../../../../shared/commandCenter';
 import { api } from '../apiClient';
+import { sliceWithShowMore } from '../uiPrimitives';
+import { EmptyStateCard, FilterChipBar, ListShowMore, SideSheet } from '../components/UiStates';
 
 interface TasksViewProps {
   tasks: Task[];
@@ -56,15 +58,27 @@ export function TasksView({
   const [blockedBy, setBlockedBy] = useState('');
   const [evidenceInput, setEvidenceInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [listLimit, setListLimit] = useState(15);
 
-  const filtered = tasks.filter((t) => {
-    if (projectFilter !== 'all' && t.projectId !== projectFilter) return false;
-    if (viewTab === 'my_work') return t.assigneeUserId === currentUser.id && t.status !== 'done';
-    if (viewTab === 'team_work') return t.status !== 'done';
-    if (viewTab === 'blocked') return t.status === 'blocked';
-    if (viewTab === 'completed') return t.status === 'done';
-    return true;
-  });
+  const projectScoped = useMemo(
+    () => tasks.filter((t) => projectFilter === 'all' || t.projectId === projectFilter),
+    [tasks, projectFilter],
+  );
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return projectScoped.filter((t) => {
+      if (viewTab === 'my_work' && !(t.assigneeUserId === currentUser.id && t.status !== 'done')) return false;
+      if (viewTab === 'team_work' && t.status === 'done') return false;
+      if (viewTab === 'blocked' && t.status !== 'blocked') return false;
+      if (viewTab === 'completed' && t.status !== 'done') return false;
+      if (!q) return true;
+      return `${t.key} ${t.title} ${t.description ?? ''} ${t.priority} ${t.status}`.toLowerCase().includes(q);
+    });
+  }, [projectScoped, viewTab, currentUser.id, searchQuery]);
+
+  const listSlice = sliceWithShowMore(filtered, listLimit);
 
   const activeTask = tasks.find((t) => t.id === selectedTaskId) ?? null;
 
@@ -156,90 +170,111 @@ export function TasksView({
   }
 
   return (
-    <div className="cc-container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+    <div className="kp-view-page">
+      <header className="kp-view-header">
         <div>
-          <div style={{ fontSize: 16, fontWeight: 600 }}>Engineering Tasks</div>
-          <div className="cc-topbar-meta">Multi-project engineering backlog, dependencies, human/agent assignment, PRs, runs, and evidence</div>
+          <h1 className="kp-view-title">Tasks</h1>
+          <p className="kp-view-subtitle">
+            Engineering backlog, human and agent assignment, linked pull requests, and verification evidence.
+          </p>
         </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <select className="cc-select" style={{ width: 170 }} value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)}>
+        <div className="kp-view-actions">
+          <select
+            aria-label="Filter by project"
+            className="cc-select"
+            style={{ width: 176 }}
+            value={projectFilter}
+            onChange={(e) => setProjectFilter(e.target.value)}
+          >
             <option value="all">All Projects</option>
             {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
+              <option key={p.id} value={p.id}>{p.key} · {p.name}</option>
             ))}
           </select>
-          <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowCreate((v) => !v)}>
-            <Plus size={14} /> New Task
+          <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowCreate(true)}>
+            <Plus size={14} aria-hidden="true" />
+            <span>New Task</span>
           </button>
         </div>
+      </header>
+
+      <div className="kp-view-toolbar">
+        <label className="kp-search-field">
+          <Search size={14} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Search tasks"
+            placeholder="Search tasks by key, title, priority, or status..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </label>
+        <FilterChipBar
+          label="Task views"
+          activeId={viewTab}
+          onChange={(id) => setViewTab(id as ViewTab)}
+          chips={[
+            { id: 'list', label: 'List', count: projectScoped.length },
+            { id: 'board', label: 'Board', count: projectScoped.length },
+            { id: 'timeline', label: 'Timeline', count: projectScoped.length },
+            { id: 'my_work', label: 'My Work', count: projectScoped.filter((t) => t.assigneeUserId === currentUser.id && t.status !== 'done').length },
+            { id: 'team_work', label: 'Team Work', count: projectScoped.filter((t) => t.status !== 'done').length },
+            { id: 'blocked', label: 'Blocked', count: projectScoped.filter((t) => t.status === 'blocked').length },
+            { id: 'completed', label: 'Completed', count: projectScoped.filter((t) => t.status === 'done').length },
+          ]}
+        />
       </div>
 
-      {/* 7 Requested View Modes */}
-      <div className="cc-tabs" style={{ flexWrap: 'wrap' }}>
-        {(
-          [
-            ['list', 'List'],
-            ['board', 'Board'],
-            ['timeline', 'Timeline'],
-            ['my_work', 'My Work'],
-            ['team_work', 'Team Work'],
-            ['blocked', 'Blocked'],
-            ['completed', 'Completed'],
-          ] as Array<[ViewTab, string]>
-        ).map(([id, label]) => (
-          <button key={id} type="button" className={`cc-tab ${viewTab === id ? 'active' : ''}`} onClick={() => setViewTab(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {showCreate && (
-        <form className="cc-panel cc-panel-body" onSubmit={handleCreate}>
-          <div className="cc-grid-2">
-            <div className="cc-field">
-              <label className="cc-label">Task Title</label>
-              <input className="cc-input" placeholder="Implement EROS webhook signature verification" value={title} onChange={(e) => setTitle(e.target.value)} required />
-            </div>
-            <div className="cc-field">
-              <label className="cc-label">Project</label>
-              <select className="cc-select" value={projectId || projects[0]?.id || ''} onChange={(e) => setProjectId(e.target.value)} required>
-                {projects.length === 0 && <option value="">Create a project first</option>}
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
-                ))}
-              </select>
-            </div>
+      <SideSheet
+        open={showCreate}
+        title="New Task"
+        subtitle="Track scope, assignees, pull requests, and verification criteria."
+        onClose={() => setShowCreate(false)}
+      >
+        <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="cc-field">
+            <label className="cc-label">Task Title</label>
+            <input className="cc-input" placeholder="Implement webhook signature verification" value={title} onChange={(e) => setTitle(e.target.value)} required autoFocus />
           </div>
           <div className="cc-field">
-            <label className="cc-label">Description & Acceptance Criteria</label>
+            <label className="cc-label">Project</label>
+            <select className="cc-select" value={projectId || projects[0]?.id || ''} onChange={(e) => setProjectId(e.target.value)} required>
+              {projects.length === 0 && <option value="">Create a project first</option>}
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>{p.key} · {p.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="cc-field">
+            <label className="cc-label">Description &amp; Acceptance Criteria</label>
             <textarea className="cc-textarea" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Technical scope, verification steps, and rollback criteria" />
+          </div>
+          <div className="cc-field">
+            <label className="cc-label">Repository (optional)</label>
+            <select className="cc-select" value={repositoryId} onChange={(e) => setRepositoryId(e.target.value)}>
+              <option value="">None</option>
+              {repositories.map((r) => (
+                <option key={r.id} value={r.id}>{r.fullName}</option>
+              ))}
+            </select>
           </div>
           <div className="cc-grid-2">
             <div className="cc-field">
-              <label className="cc-label">Repository (optional)</label>
-              <select className="cc-select" value={repositoryId} onChange={(e) => setRepositoryId(e.target.value)}>
-                <option value="">None</option>
-                {repositories.map((r) => (
-                  <option key={r.id} value={r.id}>{r.fullName}</option>
-                ))}
+              <label className="cc-label">Priority</label>
+              <select className="cc-select" value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority)}>
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
               </select>
             </div>
             <div className="cc-field">
-              <label className="cc-label">Priority & Status</label>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <select className="cc-select" value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority)}>
-                  <option value="critical">Critical</option>
-                  <option value="high">High</option>
-                  <option value="medium">Medium</option>
-                  <option value="low">Low</option>
-                </select>
-                <select className="cc-select" value={status} onChange={(e) => setStatus(e.target.value as TaskStatus)}>
-                  {STATUSES.map((s) => (
-                    <option key={s} value={s}>{STATUS_LABELS[s]}</option>
-                  ))}
-                </select>
-              </div>
+              <label className="cc-label">Status</label>
+              <select className="cc-select" value={status} onChange={(e) => setStatus(e.target.value as TaskStatus)}>
+                {STATUSES.map((s) => (
+                  <option key={s} value={s}>{STATUS_LABELS[s]}</option>
+                ))}
+              </select>
             </div>
           </div>
           <div className="cc-grid-2">
@@ -253,7 +288,7 @@ export function TasksView({
               </select>
             </div>
             <div className="cc-field">
-              <label className="cc-label">Assigned AI Agent (optional)</label>
+              <label className="cc-label">Assigned AI Agent</label>
               <select className="cc-select" value={assigneeAgentId} onChange={(e) => setAssigneeAgentId(e.target.value)}>
                 <option value="">None</option>
                 {agents.map((a) => (
@@ -279,17 +314,17 @@ export function TasksView({
                 <input className="cc-input" value={blockedReason} onChange={(e) => setBlockedReason(e.target.value)} placeholder="Waiting on staging DB migration" />
               </div>
               <div className="cc-field">
-                <label className="cc-label">Blocked By (Team / Person / External)</label>
+                <label className="cc-label">Blocked By</label>
                 <input className="cc-input" value={blockedBy} onChange={(e) => setBlockedBy(e.target.value)} placeholder="Infra Security" />
               </div>
             </div>
           )}
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
             <button type="submit" className="cc-btn cc-btn-primary" disabled={busy || projects.length === 0}>Create Task</button>
             <button type="button" className="cc-btn" onClick={() => setShowCreate(false)}>Cancel</button>
           </div>
         </form>
-      )}
+      </SideSheet>
 
       {viewTab === 'board' ? (
         <div className="cc-board">
@@ -350,61 +385,71 @@ export function TasksView({
             <div className="cc-panel-head">
               <h2 className="cc-panel-title">Tasks ({filtered.length})</h2>
             </div>
-            {filtered.length === 0 ? (
-              <div className="cc-empty">
-                <strong>No tasks in this view</strong>
-                Create an engineering task to track deliverables, blockers, linked PRs, and agent runs.
-              </div>
+            {listSlice.visible.length === 0 ? (
+              <EmptyStateCard
+                title="No tasks in this view"
+                description="Create an engineering task to track deliverables, blockers, linked PRs, and agent runs."
+                actionLabel="New Task"
+                onAction={() => setShowCreate(true)}
+              />
             ) : (
-              <table className="cc-table">
-                <thead>
-                  <tr>
-                    <th>Key</th>
-                    <th>Title</th>
-                    <th>Status</th>
-                    <th>Priority</th>
-                    <th>Assignee</th>
-                    <th>Due</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((t) => (
-                    <tr
-                      key={t.id}
-                      onClick={() => setSelectedTaskId(t.id)}
-                      style={{ cursor: 'pointer', background: activeTask?.id === t.id ? 'var(--cc-accent-subtle)' : undefined }}
-                    >
-                      <td className="cc-mono" style={{ fontWeight: 600 }}>{t.key}</td>
-                      <td>
-                        <div style={{ fontWeight: 500 }}>{t.title}</div>
-                        {t.status === 'blocked' && t.blockedReason && (
-                          <div className="cc-row-meta" style={{ color: 'var(--cc-warn)' }}>Blocked: {t.blockedReason}</div>
-                        )}
-                      </td>
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <select
-                          className="cc-select"
-                          style={{ padding: '3px 6px', fontSize: 12 }}
-                          value={t.status}
-                          onChange={(e) => void handleStatusChange(t.id, e.target.value as TaskStatus)}
-                        >
-                          {STATUSES.map((s) => (
-                            <option key={s} value={s}>{STATUS_LABELS[s]}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <span className={`cc-status ${t.priority === 'critical' ? 'danger' : t.priority === 'high' ? 'warn' : ''}`}>
-                          <span className="cc-status-dot" />
-                          {t.priority}
-                        </span>
-                      </td>
-                      <td>{userName(t.assigneeUserId)}</td>
-                      <td className="cc-mono" style={{ fontSize: 12 }}>{t.dueDate || '—'}</td>
+              <>
+                <table className="cc-table">
+                  <thead>
+                    <tr>
+                      <th>Key</th>
+                      <th>Title</th>
+                      <th>Status</th>
+                      <th>Priority</th>
+                      <th>Assignee</th>
+                      <th>Due</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {listSlice.visible.map((t) => (
+                      <tr
+                        key={t.id}
+                        onClick={() => setSelectedTaskId(t.id)}
+                        style={{ cursor: 'pointer', background: activeTask?.id === t.id ? 'var(--cc-accent-subtle)' : undefined }}
+                      >
+                        <td className="cc-mono" style={{ fontWeight: 600 }}>{t.key}</td>
+                        <td>
+                          <div style={{ fontWeight: 500 }}>{t.title}</div>
+                          {t.status === 'blocked' && t.blockedReason && (
+                            <div className="cc-row-meta" style={{ color: 'var(--cc-warn)' }}>Blocked: {t.blockedReason}</div>
+                          )}
+                        </td>
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <select
+                            aria-label={`Status for ${t.key}`}
+                            className="cc-select"
+                            style={{ padding: '3px 6px', fontSize: 12 }}
+                            value={t.status}
+                            onChange={(e) => void handleStatusChange(t.id, e.target.value as TaskStatus)}
+                          >
+                            {STATUSES.map((s) => (
+                              <option key={s} value={s}>{STATUS_LABELS[s]}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <span className={`cc-status ${t.priority === 'critical' ? 'danger' : t.priority === 'high' ? 'warn' : ''}`}>
+                            <span className="cc-status-dot" aria-hidden="true" />
+                            {t.priority}
+                          </span>
+                        </td>
+                        <td>{userName(t.assigneeUserId)}</td>
+                        <td className="cc-mono" style={{ fontSize: 12 }}>{t.dueDate || 'None'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <ListShowMore
+                  remaining={listSlice.remaining}
+                  total={listSlice.total}
+                  onShowMore={() => setListLimit((n) => n + 15)}
+                />
+              </>
             )}
           </div>
 

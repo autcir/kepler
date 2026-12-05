@@ -3,6 +3,7 @@ import { OpenVsxCatalog } from './OpenVsxCatalog';
 import { McpCatalog } from './McpCatalog';
 import { useId, useState, type FormEvent } from 'react';
 import { api } from '../apiClient';
+import { EmptyStateCard, ErrorStateCard } from '../components/UiStates';
 import type { DockerContainer, GitHubWorkspace, WorkspaceUpdateInfo } from '../../../../shared/workspaceTools';
 
 function githubUrl(value: string): string | undefined {
@@ -103,9 +104,19 @@ export function WorkspaceToolsView({ desktop }: { desktop: boolean }) {
   }
 
   return (
-    <div className="vdo-workspace-tools-view">
-      <h1>GitHub &amp; Docker</h1>
-      {!desktop ? <p>Open Kepler desktop to use your local GitHub CLI and Docker daemon.</p> : (
+    <div className="kp-view-page vdo-workspace-tools-view">
+      <header className="kp-view-header">
+        <div>
+          <h1 className="kp-view-title">GitHub &amp; Docker</h1>
+          <p className="kp-view-subtitle">Inspect local GitHub activity, MCP servers, OpenVSX extensions, updates, and Docker containers.</p>
+        </div>
+      </header>
+      {!desktop ? (
+        <EmptyStateCard
+          title="Desktop runtime required"
+          description="Open Kepler desktop to connect to your local GitHub CLI and Docker daemon."
+        />
+      ) : (
         <>
           <section aria-labelledby="vdo-github-heading">
             <h2 id="vdo-github-heading">GitHub</h2>
@@ -114,11 +125,11 @@ export function WorkspaceToolsView({ desktop }: { desktop: boolean }) {
               <div className="vdo-workspace-actions">
                 <input id={repositoryId} value={repository} onChange={(event) => setRepository(event.target.value)}
                   className="cc-input" placeholder="owner/repository" required maxLength={140} />
-                <button className="cc-btn cc-btn-primary" disabled={githubBusy}>Open</button>
+                <button className="cc-btn cc-btn-primary kp-touch-btn" disabled={githubBusy}>Open</button>
               </div>
             </form>
-            {githubBusy && <p>Loading GitHub activity…</p>}
-            <div role="status">{githubError}</div>
+            {githubBusy && <p role="status">Loading GitHub activity...</p>}
+            {githubError && <ErrorStateCard message={githubError} onRetry={() => setGitHubError('')} retryLabel="Dismiss" />}
             {github && (
               <>
                 <a href={githubUrl(github.repository.url)} target="_blank" rel="noreferrer">{github.repository.nameWithOwner}</a>
