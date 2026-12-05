@@ -146,11 +146,11 @@ alter table :GRAPHILE_WORKER_SCHEMA.job_queues enable row level security;
 
 **Perché:** un vincolo nel database vale per ogni client. Un controllo nel codice vale solo per quel codice.
 
-### P6. Ogni funzione fissa il suo `search_path` (5/10)
+### P6. Ogni funzione fissa il suo `search_path` (4/10)
 
 Una funzione con privilegi, o che gira per conto di un altro ruolo, dichiara `set search_path`. Il valore sicuro è `pg_catalog, pg_temp`. `security definer` senza `search_path` è un difetto.
 
-Chi lo fa: `supabase-postgres` (10 file su 11 con `security definer` hanno anche `search_path`; l'ultima migrazione, `20261016000001`, esiste solo per metterlo), `splinter` (lint 0011 trova le funzioni senza; 0010 e 0028 trovano viste e funzioni `security definer` esposte), `pgmq` (156 righe `SET search_path`, e una convenzione scritta), `pgtap`, `pgroll`.
+Chi lo fa: `supabase-postgres` (10 file su 11 con `security definer` hanno anche `search_path`; l'ultima migrazione, `20261016000001`, esiste solo per metterlo), `splinter` (lint 0011 trova le funzioni senza; 0010 e 0028 trovano viste e funzioni `security definer` esposte), `pgmq` (77 righe `SET search_path` in `pgmq.sql`, altrettante nel file di aggiornamento 1.13.0→1.13.1, e una convenzione scritta), `pgroll` (`pkg/state/init.sql`, due funzioni `security definer` con `search_path`). `pgtap` non lo fa: le sue funzioni di test non sono `security definer` e le poche righe `search_path` stanno nei test.
 
 **Esempio** `pgmq` `pgmq-extension/sql/pgmq.sql:154-159` (PostgreSQL)
 ```sql
@@ -177,7 +177,7 @@ as $func$
 
 Dopo ogni `create table` di uno schema raggiungibile dall'esterno c'è `enable row level security`. Un controllo automatico cerca le tabelle che l'hanno dimenticata.
 
-Chi lo fa: `graphile-worker` (12 righe, una per tabella), `splinter` (lint 0007, 0008, 0013 e altri, 44 righe di prova), `postgres` (7 file di regressione sulle policy), `pgroll` (prove di integrazione con RLS).
+Chi lo fa: `graphile-worker` (6 righe `enable row level security` in `sql/`, una per tabella creata; 4 tabelle nello schema finale), `splinter` (12 lint e 10 test che nominano RLS o policy), `postgres` (7 file di regressione con `row level security`, il principale `rowsecurity.sql` con 112 `create policy`), `pgroll` (1 test di integrazione, `pkg/roll/execute_test.go`, e 1 punto in `execute.go`).
 
 **Esempio** `graphile-worker` `sql/000011.sql:44-48` (MIT)
 ```sql
@@ -194,7 +194,7 @@ alter table :GRAPHILE_WORKER_SCHEMA.tasks enable row level security;
 
 Nei file SQL i commenti spiegano un rischio, un compromesso o un ordine obbligato. Non ripetono il nome della colonna. Per gli oggetti del catalogo si usa anche `COMMENT ON`, che resta nel database.
 
-Chi lo fa (righe di commento con parole come «because», «required», «intentionally», «race»): `pgmq` 101, `graphile-worker` 42, `splinter` 7, `pgtap` 7. `COMMENT ON` in file di schema: `postgres` (124), `pgvector` (299), `supabase-postgres` (49).
+Chi lo fa (almeno 4 righe di commento SQL `--` con `because`, `required`, `intentionally` o `race`, nei file `.sql` fuori da `test/`): `postgres` 71, `pgmq` 14, `graphile-worker` 8, `splinter` 4. Sotto la soglia: `supabase-postgres` 3, `pgtap` 1. `COMMENT ON` in file `.sql` fuori da `test/`: `pgvector` 299, `postgres` 57, `supabase-postgres` 49.
 
 **Esempio** `pgmq` `pgmq-extension/sql/pgmq.sql:139-149` (PostgreSQL)
 ```sql
@@ -220,8 +220,6 @@ Chi lo fa (righe di commento con parole come «because», «required», «intent
 ```sql
 comment on table auth.users is 'Auth: Stores user login data within a secure schema.';
 ```
-
-**Cosa non scrivono mai:** niente banner decorativi lunghi come intestazione di funzione, niente commento che ripete il nome della tabella, niente `-- TODO` senza motivo.
 
 ### P9. I test SQL girano su un Postgres vero e si annullano (6/10)
 
@@ -253,7 +251,7 @@ begin;
 
 Gli identificatori passano da `%I` o da `QuoteIdentifier`, i valori da `%L` o da `$1`. Una stringa che arriva da fuori non si incolla mai nella query.
 
-Chi lo fa: `pgmq` (tutte le query sulle code usano `FORMAT` con `%I` e `%L`), `pgroll` (`pq.QuoteIdentifier` in `pkg/backfill/trigger.go` e query con `$1`), `graphile-worker` (`$1::text` in `src/sql/getJobs.ts`), `postgres` (i test di `format`).
+Chi lo fa: `pgmq` (le query sulle code usano `FORMAT` con `%I` e `%L`; restano tre `EXECUTE` con `||` nella funzione di partizionamento, `pgmq-extension/sql/pgmq.sql:1736`, `:1747` e `:1748`: i pezzi sono già quotati con `%I`, ma la concatenazione resta), `pgroll` (`pq.QuoteIdentifier` in `pkg/backfill/trigger.go` e query con `$1`), `graphile-worker` (`$1::text` in `src/sql/getJobs.ts`), `postgres` (i test di `format`).
 
 **Esempio** `pgmq` `pgmq-extension/sql/pgmq.sql:386-399` (PostgreSQL)
 ```sql
@@ -273,7 +271,7 @@ Chi lo fa: `pgmq` (tutte le query sulle code usano `FORMAT` con `%I` e `%L`), `p
         )
 ```
 
-**Perché:** è l'unico modo che non lascia spazio all'iniezione.
+**Perché:** è l'unico modo che non lascia spazio all'iniezione. `pgmq` non è un esempio perfetto: le tre righe di partizionamento concatenano identificatori già quotati. La regola per noi non cambia: i valori esterni passano da `%L` o `$1`.
 
 ### P11. Le operazioni lente hanno una versione sicura scritta (3/10)
 
@@ -460,7 +458,7 @@ Tutti si possono fare con `grep`, `awk`, `psql` su un Postgres di prova, o con g
 | PG-09 | Ogni migrazione nuova ha un test SQL che finisce con `rollback` | script che confronta i nomi dei file | 100% | gate |
 | PG-10 | Le migrazioni si applicano da zero e il risultato di `pg_dump --schema-only` è uguale a quello dell'aggiornamento dalla versione precedente (come fa `pgmq`) | `psql`, `pg_dump`, `diff` su DB di prova | diff vuoto | gate prima del rilascio |
 | PG-11 | Le migrazioni che bloccano righe cominciano con `set local lock_timeout` | `grep` | 100% | gate |
-| PG-12 | Nessun `execute` con `||` dentro funzioni plpgsql, usare `format(%I, %L)` | `grep -E 'execute .*\|\|'` | 0 righe | pre-commit |
+| PG-12 | Nessun `execute` con `||` su valori esterni; un identificatore interno concatenato si annota con `-- safe: <motivo>` | `grep -E 'execute .*\|\|'` | 0 righe senza `-- safe:` | pre-commit |
 | PG-13 | Ogni tabella nuova nello schema pubblico ha `comment on table` | `grep` | avviso, poi 100% | revisione |
 | PG-14 | Le parole chiave SQL seguono una sola convenzione per repo, in un file `.sqlfluff` | `sqlfluff lint` (proposta, serve via libera: non è installato) | 0 errori | CI, solo dopo il via libera |
 
