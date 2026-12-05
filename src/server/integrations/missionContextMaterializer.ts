@@ -69,16 +69,19 @@ function ensureKeplerExcludedFromGit(worktreeDir: string): void {
     const dotGitPath = join(worktreeDir, '.git');
     if (!existsSync(dotGitPath)) return;
     let gitDir = dotGitPath;
+    let commonDir = dotGitPath;
     try {
       const content = readFileSync(dotGitPath, 'utf8').trim();
       if (content.startsWith('gitdir:')) {
         const target = content.slice('gitdir:'.length).trim();
         gitDir = resolve(worktreeDir, target);
+        // A linked worktree lives in <common>/.git/worktrees/<name>; git only reads the common exclude file.
+        commonDir = dirname(dirname(gitDir));
       }
     } catch {
       // .git is a normal directory
     }
-    const excludePath = join(gitDir, 'info', 'exclude');
+    const excludePath = join(commonDir, 'info', 'exclude');
     mkdirSync(dirname(excludePath), { recursive: true });
     const existing = existsSync(excludePath) ? readFileSync(excludePath, 'utf8') : '';
     const additions: string[] = [];

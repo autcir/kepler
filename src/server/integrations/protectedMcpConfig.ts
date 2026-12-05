@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -34,6 +34,13 @@ export function writeProtectedMcpConfig(
   writeFileSync(path, payload, { encoding: 'utf8', mode: 0o600 });
   chmodSync(path, 0o600);
   return { path, sha256: digest(payload) };
+}
+
+/** Deletes the per-session MCP folder once the pane that read it has finished. */
+export function removeProtectedMcpConfig(sessionId: string, baseDir = join(homedir(), '.vdo', 'mcp')): boolean {
+  if (!SAFE_ID.test(sessionId)) throw new Error('Invalid session id for the MCP config.');
+  rmSync(join(baseDir, sessionId), { recursive: true, force: true });
+  return true;
 }
 
 /** True only when the file on disk is byte-identical to what Kepler wrote. */
