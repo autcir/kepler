@@ -109,11 +109,11 @@ rule:
 
 Perché: gli `allow` vecchi non marciscono. Il compilatore ti avvisa quando l'eccezione non serve più.
 
-### P4. La superficie pubblica è piccola: moduli privati, re-export scelti (10/10)
+### P4. La superficie pubblica è piccola: moduli privati, re-export scelti (10/10 sul `pub(crate)`, 7/10 sui sigilli)
 
 Regola: tutto è privato di partenza. Si espone con `pub use` solo il tipo che serve a chi chiama, e il resto sta in `pub(crate)`. Dove c'è un trait che nessuno deve implementare fuori, si usa un modulo `sealed` o `private`.
 
-Chi lo fa: `pub(crate)` in tutti e 10 (da 105 usi in axum a 2479 in rust-analyzer). Moduli o trait sigillati in 8 (tokio, axum, hyper, tracing, rust-analyzer, cargo, uv, qdrant). Il lint `unreachable_pub` è acceso in 6 (tokio, axum, hyper, tracing, rust-analyzer, uv).
+Chi lo fa: `pub(crate)` in tutti e 10 (da 106 usi in axum a 2529 in rust-analyzer, contati nel codice di produzione). Moduli o trait sigillati in 7 (tokio, axum, hyper, tracing, rust-analyzer, uv, qdrant); cargo non ne ha. Il lint `unreachable_pub` è acceso in 6 (tokio, axum, hyper, tracing, rust-analyzer, uv).
 
 **Esempio**: `hyper` `src/lib.rs:125-141` (MIT)
 
@@ -136,11 +136,11 @@ pub mod upgrade;
 
 Perché: quello che non è pubblico si può cambiare senza rompere nessuno. Il numero di cose pubbliche è anche il numero di promesse che il crate fa.
 
-### P5. L'errore pubblico è opaco: un tipo solo con il `kind` privato (8/10)
+### P5. L'errore pubblico è opaco: un tipo solo con il `kind` privato (6/10)
 
 Regola: la libreria espone `pub struct Error` con i campi privati. Il dettaglio sta in un `Kind` interno che si può cambiare. Chi chiama usa metodi come `is_timeout()`.
 
-Chi lo fa: tokio, axum, hyper, tracing, ripgrep, rust-analyzer, cargo, uv. Non lo fanno sqlx e qdrant, che espongono l'enum.
+Chi lo fa: tokio, axum, hyper, ripgrep, rust-analyzer, uv (almeno un `pub struct Error` con campi privati nel cuore della libreria). Non lo fanno sqlx e qdrant, che espongono l'enum, tracing, che non ha un errore centrale, e cargo, che usa `anyhow` e un `CliError` con i campi pubblici.
 
 **Esempio**: `hyper` `src/error.rs:31-38` (MIT)
 
@@ -193,7 +193,7 @@ Stessa idea con un lint: in qdrant `clippy.toml` vieta `std::fs::File::open` e c
 
 Perché: un log che dice solo «No such file or directory» costa un'ora. Con il percorso costa un minuto.
 
-### P7. `unwrap` e `panic`: nessun lint li vieta, la convenzione sì (0/10 col lint, 10/10 per convenzione)
+### P7. `unwrap` e `panic`: nessun lint li vieta (0/10), due repo scrivono la regola (2/10)
 
 Qui conviene essere onesti. Nessuno dei dieci accende `clippy::unwrap_used`. Hyper scrive `expect_used = "allow" # expect is self-documenting`. Ma il codice di produzione ne usa poco, e la differenza la fa il messaggio.
 
@@ -210,7 +210,7 @@ Qui conviene essere onesti. Nessuno dei dieci accende `clippy::unwrap_used`. Hyp
 | ripgrep | 2.7 | 0.3 |
 | cargo | 5.2 | 1.5 |
 
-Dove ci sono, i casi sono questi: un `Mutex` avvelenato (`.lock().unwrap()`, 35 in tokio, 76 in qdrant), un invariante che il tipo non dice, un punto raggiunto solo con un bug. Le regole scritte vanno nella stessa direzione.
+Dove ci sono, i casi sono questi: un `Mutex` avvelenato (`.lock().unwrap()`, 35 in tokio, 76 in qdrant), un invariante che il tipo non dice, un punto raggiunto solo con un bug. Due repo scrivono la regola nero su bianco: uv e rust-analyzer.
 
 **Esempio**: `uv` `AGENTS.md:22-25` (Apache-2.0 o MIT)
 
@@ -292,11 +292,11 @@ let (optimization_finished_sender, optimization_finished_receiver) = watch::chan
 
 Perché: un pool senza limite o una chiamata senza timeout sono la causa più comune di un server fermo. Un valore sbagliato ma scritto si discute, uno nascosto no.
 
-### P10. Il lavoro asincrono si può fermare, e lo dice (5/10)
+### P10. Il lavoro asincrono si può fermare, e lo dice (4/10 con un token, 5/10 con la cancel safety scritta)
 
 Regola: un task che dura si avvia con un `CancellationToken` o con una chiusura ordinata (`with_graceful_shutdown`). Il lavoro bloccante o pesante va in `spawn_blocking`. Nella documentazione di una funzione async si scrive se è sicura da annullare («cancel safety»). Il lock non si tiene attraverso un `.await`.
 
-Chi lo fa: chiusura ordinata in axum (40 usi), hyper (23), sqlx (15), qdrant (83) e rust-analyzer (8); `CancellationToken` o equivalente in tokio (130), qdrant (159) e rust-analyzer (50); `spawn_blocking` in tokio (207), qdrant (103), uv (39), sqlx (21); documento «cancel safety» in tokio (279), qdrant (277), sqlx (7), axum (4), hyper (4). Il lint `await_holding_lock` è acceso in axum, e qdrant vieta in `clippy.toml` tipi precisi tenuti sopra un `.await`.
+Chi lo fa: un `CancellationToken` in tokio (`tokio-util`, 97 righe nel codice di produzione), axum (`tower-serve`, 2) e qdrant (43); una cancellazione cooperativa in rust-analyzer (la `Cancelled` di salsa, 28 righe); chiusura ordinata con `with_graceful_shutdown` in axum (6, l'unico dei dieci). `spawn_blocking` per il lavoro bloccante: tokio (186), qdrant (75), uv (34), sqlx (21). La cancel safety è scritta nella documentazione in tokio (249 righe), qdrant (260), sqlx (7), hyper (4) e axum (2). Il lint `await_holding_lock` è acceso in axum, e qdrant vieta in `clippy.toml` tipi precisi tenuti sopra un `.await`.
 
 **Esempio**: `qdrant` `lib/collection/src/common/stoppable_task_async.rs:9-15` (Apache-2.0)
 
@@ -363,7 +363,7 @@ Perché: il nome del test è la prima riga del bug report. Un test lungo 400 rig
 
 Regola: l'output di un comando o di un parser si confronta con un'istantanea (`insta`, `expect-test`, `snapbox`) invece di tante `assert`. Le proprietà sui dati si provano con `proptest` o `quickcheck`. Gli errori di compilazione attesi (macro, tipi) con `trybuild`.
 
-Chi lo fa: istantanee in uv (`insta` in 33 manifest), rust-analyzer (`expect-test` in 21) e cargo (`snapbox` in 8). Proprietà in tokio, axum, rust-analyzer, cargo, qdrant. `trybuild` in tokio, axum, sqlx, tracing. `nextest` configurato in tracing, rust-analyzer, uv, qdrant (e usato in CI da 5).
+Chi lo fa: istantanee in uv (`insta` in 33 manifest), rust-analyzer (`expect-test` in 21) e cargo (`snapbox` in 8). Proprietà in tokio, axum, rust-analyzer, cargo, qdrant. `trybuild` in tokio, axum, sqlx, tracing. `nextest` configurato in tracing, rust-analyzer, uv, qdrant (e usato in CI da 5: tokio, tracing, rust-analyzer, uv, qdrant).
 
 **Esempio**: `uv` `crates/uv/tests/it/version.rs:31-35` (Apache-2.0 o MIT)
 
@@ -381,7 +381,7 @@ Perché: l'istantanea mostra l'output intero e un cambio si vede nel diff. L'`AG
 
 Regola: ogni elemento pubblico ha una riga di `///`. Dove serve ci sono le sezioni `# Panics`, `# Errors`, `# Safety`. I file hanno un `//!` che spiega a cosa servono. Si scrive in inglese, a frasi complete, con il punto.
 
-Chi lo fa (almeno 10 sezioni `# Panics` nel codice): tokio (152), qdrant (63), rust-analyzer (23), tracing (17), sqlx (14), axum (11), uv (12), hyper (10). Elementi pubblici documentati: ripgrep 100%, tokio 96%, axum 92%, tracing 92%, hyper 88%, uv 81%, cargo 57%, sqlx 52%, qdrant 45%, rust-analyzer 17%. Le librerie partono dall'88%, i programmi stanno molto più in basso. `//!` all'inizio del file: tokio 117 file, rust-analyzer 558, qdrant 409, cargo 172. `missing_docs` acceso (`warn` o `deny`): axum, hyper, ripgrep, rust-analyzer, uv.
+Chi lo fa (almeno 10 sezioni `# Panics` nel codice): tokio (152), qdrant (63), rust-analyzer (23), tracing (17), sqlx (14), axum (11), uv (12), hyper (10). Elementi pubblici documentati: ripgrep 100%, tokio 96%, axum 92%, tracing 92%, hyper 88%, uv 81%, cargo 57%, sqlx 52%, qdrant 45%, rust-analyzer 17%. Le librerie partono dall'88%, i programmi stanno molto più in basso. `//!` all'inizio del file: tokio 117 file, rust-analyzer 558, qdrant 409, cargo 172. `missing_docs` acceso (`warn` o `deny`): tokio, axum, hyper, tracing, ripgrep, uv (6; in uv solo due crate su circa 90). rust-analyzer non usa il lint ma il controllo `xtask tidy` fallisce se un elemento pubblico non è documentato (7/10).
 
 **Esempio**: `tokio` `tokio/src/time/interval.rs:86-88` (MIT)
 
@@ -412,15 +412,21 @@ pub fn filled(&self) -> &[u8] {
 
 Perché: l'invariante scritto è quello che si controlla alla prossima modifica.
 
-### P16. I commenti spiegano il perché; non raccontano la storia né i passi (10/10 sul perché, banner rari)
+### P16. I commenti spiegano il perché; non raccontano la storia né i passi (regola scritta in 2/10, banner misurati)
 
-Regola: un commento di codice dice la ragione, un invariante o un vincolo che il codice non mostra. Non descrive cosa fa la riga, non numera i passi, non racconta chi lo ha chiesto o cosa c'era prima. Tre fonti scritte dicono la stessa cosa.
+Regola: un commento di codice dice la ragione, un invariante o un vincolo che il codice non mostra. Non descrive cosa fa la riga, non numera i passi, non racconta chi lo ha chiesto o cosa c'era prima. Due guide dei dieci repo lo scrivono; nextest, fuori dai dieci, dice lo stesso.
 
 - nextest (`AGENTS.md`): «Don't add narrative comments in function bodies. Only add a comment if what you're doing is non-obvious or special in some way, or if something needs a deeper "why" explanation.»
 - uv (`AGENTS.md:44-48`): niente storia della conversazione nei commenti, niente frasi come «preserve the existing behavior», si spiega il vincolo vero.
-- qdrant e uv: commenti con il motivo accanto al valore (esempio sqlx sopra).
+- qdrant (`lib/collection/src/wal_delta.rs:120`): «Lock highest and cutoff maps separately to avoid deadlocks».
 
-Banner come `// ======` si trovano in tutti i dieci repo tranne axum, ma pochissimi: da 0,0 a 0,5 ogni 1000 righe (tokio 100 in 192k righe, qdrant 127 in 630k), quasi sempre nei test o nei file generati. I passi numerati («// 1. ...») compaiono soprattutto nei test e nelle guide in `///`.
+**Esempio**: `qdrant` `lib/collection/src/wal_delta.rs:120-120` (Apache-2.0)
+
+```rust
+// Lock highest and cutoff maps separately to avoid deadlocks
+```
+
+Banner come `// ======` si trovano in 6 dei dieci repo (tokio 90, hyper 45, tracing 38, rust-analyzer 24, qdrant 10, cargo 7), spesso sopra un blocco `impl`. Sono radi, con l'eccezione di hyper: da 0,0 a 0,8 ogni 1000 righe negli altri cinque, 2,7 in hyper (45 in 16,9k righe di produzione). I passi numerati («// 1. ...») compaiono soprattutto nei test e nelle guide in `///`.
 
 Perché: un commento che ripete il codice invecchia e mente. Un commento sul perché è l'unico che non si ricava dal codice.
 
@@ -433,11 +439,13 @@ Regola: ogni PR passa `cargo fmt --check` e `cargo clippy -- -D warnings`. Il fo
 | `cargo fmt --check` | 10/10 |
 | `clippy` | 9/10 (non ripgrep) |
 | `-D warnings` sui lint | 8/10 |
-| versione minima del compilatore (`rust-version`, MSRV) | 7/10 |
-| audit o `cargo-deny` | 6/10 (tokio, axum, hyper, sqlx, cargo, uv) |
-| `nextest` | 5/10 |
-| controllo ortografico (`typos`, `codespell`) | 5/10 |
-| `miri`, `cargo-semver-checks`, fuzz | 3/10 ciascuno |
+| versione minima del compilatore (`rust-version`, MSRV) | 7/10 (tokio, axum, hyper, tracing, rust-analyzer, cargo, uv) |
+| audit o `cargo-deny` | 6/10 (tokio, axum, hyper, tracing, cargo, uv) |
+| `nextest` | 5/10 (tokio, tracing, rust-analyzer, uv, qdrant) |
+| controllo ortografico (`typos`, `codespell`) | 5/10 (axum, rust-analyzer, cargo, uv, qdrant) |
+| `miri` | 3/10 (tokio, hyper, rust-analyzer) |
+| `cargo-semver-checks` | 3/10 (tokio, hyper, cargo) |
+| fuzz | 3/10 (tokio, ripgrep, rust-analyzer) |
 
 `rustfmt.toml` esiste solo in 5 repo (ripgrep, rust-analyzer, cargo, uv, qdrant) e dice poco: `edition = "2024"`, `use_small_heuristics = "Max"`, `reorder_modules`. Qdrant è l'unico con `max_width = 79`.
 

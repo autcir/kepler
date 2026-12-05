@@ -11,18 +11,18 @@ Source of the rules and the code examples: `docs/scuola/rust-backend.md`. Each r
 
 1. Lints live in the workspace, not in each crate (9/10). Add `[workspace.lints]` once and `[lints] workspace = true` in every crate.
 2. Every lint exception carries a reason (7/10). Write `#[expect(lint, reason = "...")]`, not `#[allow]` (uv, qdrant, rust-analyzer, cargo: 4/10). A project rule that clippy cannot see goes in `clippy.toml` as `disallowed-methods` or `disallowed-types` with `reason` and `replacement` (6/10).
-3. Keep the public surface small (10/10). Modules are private, `pub use` only the types callers need, internal items are `pub(crate)`. Turn on `unreachable_pub` (6/10). Seal traits nobody else may implement (8/10).
-4. Public errors are opaque (8/10): `pub struct Error` with a private `kind`, plus methods such as `is_timeout()`. Internal enums are fine for a service whose callers are all in the workspace.
+3. Keep the public surface small (10/10). Modules are private, `pub use` only the types callers need, internal items are `pub(crate)`. Turn on `unreachable_pub` (6/10). Seal traits nobody else may implement (7/10).
+4. Public errors are opaque (6/10): `pub struct Error` with a private `kind`, plus methods such as `is_timeout()`. Internal enums are fine for a service whose callers are all in the workspace.
 5. Every boundary has a named error type (10/10), with `#[source]` for the cause and the object in the message (`failed to read `path``). Use `anyhow` with `.context()` only at the edge: `main`, commands, tests (6/10). Never use `Result<_, String>`.
 6. File errors carry the path (cargo `paths`, qdrant and uv `fs_err`).
-7. No `unwrap`, `expect`, `panic!`, `todo!` in production code. No reference repo enforces this with a lint (0/10), they keep it by convention (0 to 5 `unwrap` per 1000 lines), so we enforce it with clippy. A poisoned lock or a proven invariant gets `expect("<the invariant>")`, never `expect("x")`.
+7. No `unwrap`, `expect`, `panic!`, `todo!` in production code. No reference repo enforces this with a lint (0/10); two write the rule down (uv, rust-analyzer: 2/10), and production code keeps it rare (0 to 5 `unwrap` per 1000 lines). We enforce it with clippy. A poisoned lock or a proven invariant gets `expect("<the invariant>")`, never `expect("x")`.
 8. Functions are short and exit early (10/10): median 5 to 8 lines, `let ... else` and `return` first, happy path last and unindented. Three parameters or fewer in 89 to 98% of functions. From four parameters on, pass a config struct (rust-analyzer style guide). Push `if` to the caller.
 9. Every wait has a limit (8/10): timeout on network and pool acquire, bounded queues whose size is configuration. State the default and why, in a comment on the value.
-10. Long tasks take a `CancellationToken` or shut down gracefully (5/10). Blocking work goes to `spawn_blocking`. Document cancel safety on async functions that matter. Never hold a lock across `.await`.
+10. Long tasks take a `CancellationToken` or shut down gracefully (4/10); cancel safety is documented on async functions that matter (5/10). Blocking work goes to `spawn_blocking`. Never hold a lock across `.await`.
 11. Optional parts sit behind features (7/10). Keep `default` small or empty and add a `full` feature if users need everything.
 12. Every `unsafe` has a `// SAFETY:` comment stating the invariant (8/10). Use `unsafe_code = "forbid"` when you need none (axum, sqlx crates).
 13. Unit tests live in `#[cfg(test)] mod tests` in the same file, integration tests in `tests/` (10/10). Name tests after the behaviour (`escapes_double_quotes`). Keep a test under 80 lines. Output of commands and parsers is compared with a snapshot (3/10), data invariants with proptest (5/10), expected compile errors with trybuild (4/10).
-14. Public items have `///` (axum 92%, tokio 96%, ripgrep 100%). Add `# Panics`, `# Errors`, `# Safety` where they apply (8/10). Every file starts with a `//!` line saying what it is for. All comments in English, full sentences, ending with a period.
+14. Public items have `///` (axum 92%, tokio 96%, ripgrep 100%). Add `# Panics`, `# Errors`, `# Safety` where they apply (8/10). Turn on `missing_docs` (7/10). Every file starts with a `//!` line saying what it is for. All comments in English, full sentences, ending with a period.
 15. Comments say why: an invariant, a constraint, a reason for a value. Never narrate steps, never restate the code, never mention the conversation or what the code used to do (uv, nextest `AGENTS.md`).
 16. Match on our own enums without a `_` arm so a new variant forces a decision (uv).
 
