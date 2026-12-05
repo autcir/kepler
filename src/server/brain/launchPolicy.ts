@@ -14,8 +14,22 @@ const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
  */
 const REMOTE_PROOF_VERTICAL_IDS: ReadonlySet<string> = new Set(['v02-backend', 'v06-database', 'v07-qa']);
 
+/** The release vertical leads the single proof queue, ahead of corrections and normal work. */
+export const RELEASE_VERTICAL_ID = 'v12-release';
+
+/**
+ * Panes that compile, test or deploy on the shared machine and so pass the machine gate and join the
+ * single queue (`proofQueue.ts`). The release vertical deploys, so it is heavy too, even though it
+ * does not carry a soliso proof label of its own.
+ */
+const HEAVY_VERTICAL_IDS: ReadonlySet<string> = new Set([...REMOTE_PROOF_VERTICAL_IDS, RELEASE_VERTICAL_ID]);
+
 export function verticalNeedsRemoteProof(verticalId: string | undefined): boolean {
   return Boolean(verticalId && REMOTE_PROOF_VERTICAL_IDS.has(verticalId));
+}
+
+export function verticalIsHeavy(verticalId: string | undefined): boolean {
+  return Boolean(verticalId && HEAVY_VERTICAL_IDS.has(verticalId));
 }
 
 export function verticalIsReview(verticalId: string | undefined): boolean {
