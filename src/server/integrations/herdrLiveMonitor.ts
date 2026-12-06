@@ -7,6 +7,7 @@ import type {
   OrchestrationStep,
 } from '../../shared/commandCenter';
 import { dispatchPlanSteps } from '../brain/planDispatch';
+import { newestFileTouchMs, takeCensus } from '../guards/sessionCensus';
 import { modelVerdictAfterGrace, verifyPanelIdentity } from '../guards/modelCheck';
 import { verticalIsHeavy } from '../brain/launchPolicy';
 import { applyProofQueuePositions } from '../brain/proofQueue';
@@ -451,9 +452,49 @@ export class HerdrLiveMonitor {
         );
       await Promise.all(activeSessions.slice(0, 8).map((session) => this.pollSessionOnce(session)));
       this.warnStalledSteps();
+      await this.warnSessionCensus();
     } finally {
       this.ticking = false;
     }
+  }
+
+  /** Starts at construction: the first count comes after one interval, not in the first tick. */
+  private lastCensusAtMs = Date.now();
+  private readonly censusWarned = new Set<string>();
+
+  /**
+   * G-SESSIONI: every few minutes the live panes are counted at the source (Herdr), compared with Kepler's list, and
+   * each difference or idle session raises one warning. A session is idle after 20 minutes without a touched file.
+   */
+  private async warnSessionCensus(nowMs = Date.now()): Promise<void> {
+    if (nowMs - this.lastCensusAtMs < 5 * 60 * 1000) return;
+    this.lastCensusAtMs = nowMs;
+    const native = await listHerdrPanesAndAgents();
+    if (!native.ok) return;
+    const state = this.store.getState();
+    const census = takeCensus({
+      stored: state.herdrSessions
+        .filter((s) => s.executionMode !== 'herdr_not_installed' && HERDR_PANE_ID_REGEX.test(s.paneId) && !s.machineLabel)
+        .map((s) => ({ id: s.id, paneId: s.paneId, state: s.state, workingDirectory: s.workingDirectory, createdAt: s.createdAt })),
+      native: native.panes.map((pane) => ({ paneId: pane.paneId })),
+      nowMs,
+      lastTouchMs: newestFileTouchMs,
+    });
+    for (const issue of census.issues) {
+      const key = `${issue.kind}:${issue.paneId}`;
+      if (this.censusWarned.has(key)) continue;
+      this.censusWarned.add(key);
+      this.store.addNotification({
+        source: 'agent',
+        severity: 'warning',
+        title: `Sessions: ${issue.kind.replace(/_/g, ' ')}`,
+        body: `${issue.message} Alive at the source: ${census.liveAtSource}; Kepler lists ${census.liveInStore}.`,
+        entityType: 'run',
+        entityId: issue.sessionId,
+        mentionedUserIds: [],
+      });
+    }
+    if (census.issues.length > 0) this.store.save();
   }
 
   /**
