@@ -855,7 +855,7 @@ export class HerdrLiveMonitor {
             proofLogPath: proofLabel && headSha ? readRemoteProofOutcome(proofLabel, headSha).logPath : undefined,
           })
         : undefined;
-    const resolved = resolveWorktreeStep({ committed, errorsInText, proofLabel, headSha, readiness });
+    const resolved = resolveWorktreeStep({ committed, errorsInText, proofLabel, headSha, readiness, baseCommitSha: session.baseCommitSha });
     const proof = resolved.proof;
     if (hasWorktree) {
       step.status = resolved.status;
@@ -864,7 +864,9 @@ export class HerdrLiveMonitor {
     }
     step.completedAt = step.status === 'completed' ? ts : undefined;
     step.stallWarnedForActivityAt = undefined;
-    step.outputSummary = resolved.notReady
+    step.outputSummary = resolved.baseComparison?.baseRan && proof?.state === 'red'
+      ? `Herdr ${session.cliName} (${session.paneId}) committed; the proof is red, compared with the base: ${resolved.baseComparison.summary}. ${resolved.baseComparison.introduced.length === 0 ? 'Nothing is charged to this branch: review the environment.' : ''}`.trim()
+      : resolved.notReady
       ? `Herdr ${session.cliName} (${session.paneId}) committed, but the step is not done: ${resolved.notReady}.`
       : proof && step.status !== 'completed'
       ? `Herdr ${session.cliName} (${session.paneId}) committed, but the step is not done: ${proof.summary}`

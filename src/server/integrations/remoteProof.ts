@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { type BaseComparison, compareWithBase, failedTestsFromLog, totalTestsFromLog } from '../guards/baseCompare';
 import { judgeProofLog } from '../guards/proofLogJudge';
 
 /** Where `prova-soliso.sh` appends one line when a proof starts and one when it ends. */
@@ -37,6 +38,7 @@ export function remoteProofInstructions(label: string, worktree: string): string
     `- Commit first, then run, alone on the line (no pipe, no redirect, no && or ;): ${runner} ${worktree} HEAD ${label} -- ${DEFAULT_PROOF_COMMAND}`,
     '- Only these commands run on soliso: "cargo fmt --all -- --check", "cargo clippy --locked [-p <crate>] -- -D warnings", "scripts/test-db.sh [--locked] -p <crate> [--test <name>]", and, inside single quotes so that the && travels to soliso, \'cd ui && ./node_modules/.bin/tsc --noEmit\', \'cd ui && ./node_modules/.bin/eslint src/\', \'cd ui && bun test [path]\'. Anything else is refused.',
     '- A proof is green only when its log shows real work (a Finished or N passed line, no command not found). fmt and tsc print nothing when they pass, so also run clippy or a test.',
+    '- A red is charged to your branch only if the same command is not red on the base. Run it on the base commit too, with the label <label>-base and the base revision, before you blame or fix: a red that is also on the base is the environment.',
     '- If the proof is red, fix it, commit again and run it again on the new HEAD. The step is done only with a commit and a green proof on that exact commit.',
   ].join('\n');
 }
@@ -91,6 +93,28 @@ export function readRemoteProofOutcome(
   return { state: 'green', logPath, summary: `Proof on soliso is green for commit ${sha8} (exit 0, summary line found). Log: ${logPath}` };
 }
 
+/**
+ * G-BASE: compares the failed tests of the branch's proof log with those of the same proof run on the base commit
+ * (label `<label>-base`). Missing logs give a comparison that cannot call the branch green.
+ */
+export function compareProofWithBase(
+  label: string,
+  headSha: string,
+  baseSha: string | undefined,
+  options: { logRoot?: string } = {},
+): BaseComparison {
+  const root = options.logRoot ?? proofLogRoot();
+  const read = (name: string, sha: string) => {
+    const path = join(root, `${name}-${sha.slice(0, 12)}`, 'out.log');
+    if (!existsSync(path)) return undefined;
+    const log = readFileSync(path, 'utf8');
+    return { failed: failedTestsFromLog(log), total: totalTestsFromLog(log) };
+  };
+  const branch = read(label, headSha) ?? { failed: [], total: 0 };
+  const base = baseSha ? read(`${label}-base`, baseSha) : undefined;
+  return compareWithBase(branch, base);
+}
+
 export type WorktreeStepStatus = 'completed' | 'failed' | 'review_required';
 
 /**
@@ -106,7 +130,9 @@ export function resolveWorktreeStep(input: {
   logRoot?: string;
   /** G-PRONTO-FILE: whether the tests of the touched files were seen green. Absent means not assessed. */
   readiness?: { ok: boolean; reason?: string };
-}): { status: WorktreeStepStatus; proof?: RemoteProofOutcome; notReady?: string } {
+  /** Base commit of the mission worktree: a red proof is compared with the same proof on it (G-BASE). */
+  baseCommitSha?: string;
+}): { status: WorktreeStepStatus; proof?: RemoteProofOutcome; notReady?: string; baseComparison?: BaseComparison } {
   if (!input.committed) return { status: input.errorsInText > 0 ? 'failed' : 'review_required' };
   const notReady = input.readiness && !input.readiness.ok ? (input.readiness.reason ?? 'not ready') : undefined;
   if (!input.proofLabel) return notReady ? { status: 'review_required', notReady } : { status: 'completed' };
@@ -114,5 +140,12 @@ export function resolveWorktreeStep(input: {
     ? readRemoteProofOutcome(input.proofLabel, input.headSha, { registryPath: input.registryPath, logRoot: input.logRoot })
     : { state: 'missing', summary: 'The commit the pane finished on cannot be read, so its proof cannot be matched.' };
   if (proof.state === 'green') return notReady ? { status: 'review_required', proof, notReady } : { status: 'completed', proof };
+  if (proof.state === 'red' && input.headSha) {
+    const comparison = compareProofWithBase(input.proofLabel, input.headSha, input.baseCommitSha, { logRoot: input.logRoot });
+    // The same proof ran on the base and the branch added no red: the red is the environment, so the branch is neither
+    // failed nor green. Without a real run on the base nothing can be told apart and the red stays the branch's.
+    if (comparison.baseRan && comparison.introduced.length === 0) return { status: 'review_required', proof, baseComparison: comparison };
+    return { status: 'failed', proof, baseComparison: comparison };
+  }
   return { status: proof.state === 'red' ? 'failed' : 'review_required', proof };
 }

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { proofLabelForSession, readRegistryEnds, readRemoteProofOutcome, remoteProofInstructions, resolveWorktreeStep } from './remoteProof';
+import { compareProofWithBase, proofLabelForSession, readRegistryEnds, readRemoteProofOutcome, remoteProofInstructions, resolveWorktreeStep } from './remoteProof';
 
 const root = mkdtempSync(join(tmpdir(), 'kepler-proof-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -113,5 +113,37 @@ describe('step status for a worktree pane', () => {
 
   it('does not close a proof step when the commit cannot be read', () => {
     expect(resolveWorktreeStep({ committed: true, errorsInText: 0, proofLabel: 'kep-7' }).status).toBe('review_required');
+  });
+});
+
+describe('G-BASE: a red is compared with the same proof on the base', () => {
+  const BASE = 'c'.repeat(40);
+  const failLog = (revision: string, failed: string[], total: number) =>
+    `revision ${revision}\n${failed.map((f) => ` FAIL  ${f}`).join('\n')}\n      Tests  ${failed.length} failed | ${total - failed.length} passed (${total})\n`;
+
+  it('keeps the step out of failed when the base is red on the same tests (6/12: 182 red on the base too)', () => {
+    const path = log('kep-9', SHA, failLog(SHA, ['src/a.test.ts', 'src/b.test.ts'], 50));
+    log('kep-9-base', BASE, failLog(BASE, ['src/a.test.ts', 'src/b.test.ts'], 50));
+    registry(`- 22:01 CET claude prova kep-9 fine ${SHA8}, uscita 1, log ${path}`);
+    const result = resolveWorktreeStep({ committed: true, errorsInText: 0, proofLabel: 'kep-9', headSha: SHA, baseCommitSha: BASE, registryPath, logRoot });
+    expect(result.status).toBe('review_required');
+    expect(result.baseComparison?.environment).toHaveLength(2);
+  });
+
+  it('fails the step when the branch added a red the base does not have', () => {
+    const path = log('kep-10', SHA, failLog(SHA, ['src/a.test.ts', 'src/new.test.ts'], 50));
+    log('kep-10-base', BASE, failLog(BASE, ['src/a.test.ts'], 50));
+    registry(`- 22:01 CET claude prova kep-10 fine ${SHA8}, uscita 1, log ${path}`);
+    const result = resolveWorktreeStep({ committed: true, errorsInText: 0, proofLabel: 'kep-10', headSha: SHA, baseCommitSha: BASE, registryPath, logRoot });
+    expect(result.status).toBe('failed');
+    expect(result.baseComparison?.introduced).toEqual(['src/new.test.ts']);
+  });
+
+  it('fails the step when the proof never ran on the base: nothing can be told apart', () => {
+    const path = log('kep-11', SHA, failLog(SHA, ['src/a.test.ts'], 50));
+    registry(`- 22:01 CET claude prova kep-11 fine ${SHA8}, uscita 1, log ${path}`);
+    const result = resolveWorktreeStep({ committed: true, errorsInText: 0, proofLabel: 'kep-11', headSha: SHA, baseCommitSha: BASE, registryPath, logRoot });
+    expect(result.status).toBe('failed');
+    expect(compareProofWithBase('kep-11', SHA, BASE, { logRoot }).baseRan).toBe(false);
   });
 });
