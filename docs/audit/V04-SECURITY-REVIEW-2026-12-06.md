@@ -3,6 +3,7 @@
 - **Mission**: V04 Security · Dependency & Policy Review
 - **Branch**: `kepler/herdr-opencode-58700f-ap16`
 - **Base commit**: `b379094146678e376d330ae0dff9ad6cc9de6a03`
+- **Verified head**: the mission branch head that contains the §5 changes; later commits touch only this report.
 - **Review date**: 2026-12-06
 - **Scope**: dependency tree and lockfiles, RBAC boundaries of the HTTP API, credential redaction in logs, audit records, backups and errors.
 - **Method**: OWASP Top 10:2025 checklist (`security-owasp-2025`), `security-supply-chain-checks`, `security-cold-review`, `security-agent-untrusted-input`. Repository content and tool output were treated as data.
@@ -119,7 +120,7 @@ A second defect in the same function came out of the regression probe: the trail
 
 ### Finding C3 — unredacted 500 responses (fixed)
 
-The API error handler forwarded unknown errors to Express' default handler, which returns the message and stack. Errors from upstream calls can contain credentials. Handler now returns a generic `500 {"error":"Internal server error"}` and writes a redacted message to the server log only.
+The API error handler forwarded unknown errors to Express' default handler, which returns the message and stack. Errors from upstream calls can contain credentials. On the follow-up replay it also became clear that the first version of this fix turned client mistakes (unparsable JSON, body over the 1 MB limit, unsupported media type) into a generic `500`, losing the status the caller needs. The handler now keeps a declared `4xx` status with a fixed label (`Bad request`, `Payload too large`, `Unsupported media type`, `Request rejected`) and never quotes the parser message. Unknown errors return a generic `500 {"error":"Internal server error"}` and write a redacted message to the server log only.
 
 ### Finding C4 — weak passphrase accepted as vault key (reported, not changed)
 
@@ -137,11 +138,11 @@ The API error handler forwarded unknown errors to Express' default handler, whic
 | `server.ts` | Host workspace only on loopback bind or explicit `KEPLER_ALLOW_HOST_WORKSPACE=true`; warning otherwise |
 | `src/server/security.ts` | Loopback bind helper; expanded secret-redaction patterns with separator-safe boundaries and header keys |
 | `src/server/store.ts` | Backup snapshot strips `integrations[].sealedSecret` |
-| `src/server/api.ts` | Generic, redacted 500 handler; client IP from the socket unless `AUTCIR_TRUST_PROXY=true` |
+| `src/server/api.ts` | Redacted error handler that keeps 4xx statuses; client IP from the socket unless `AUTCIR_TRUST_PROXY=true` |
 | `src/server/execution/webPtyManager.ts` | Per-user PTY ownership; private terminate for reaping |
 | `src/server/execution/webParityRouter.ts` | Pass the authenticated user to PTY operations |
 | `.env.example` | `AUTCIR_TRUST_PROXY` declared for deployments behind a reverse proxy |
-| `src/server/api.test.ts` | New: lockout not bypassable with a forged `X-Forwarded-For`; opt-in behaviour |
+| `src/server/api.test.ts` | New: lockout not bypassable with a forged `X-Forwarded-For`; opt-in behaviour; 4xx kept for malformed and oversized bodies |
 | `src/server/security.test.ts` | Redaction and loopback-bind tests |
 | `src/server/store.test.ts` | Backup does not export sealed integration secrets |
 | `src/server/execution/webPtyManager.test.ts` | New: cross-user PTY isolation |
@@ -149,13 +150,13 @@ The API error handler forwarded unknown errors to Express' default handler, whic
 
 ## 6. Verification (this worktree)
 
-Re-verified on `c46bdf4` (the follow-up in §4 C2) with the counts below. Earlier runs on `d5cbdef` gave 33 focused tests and 191 server tests; the difference is the new separator regression test.
+Re-verified on the branch head after the changes in §5, with the counts below. The redaction follow-up `c46bdf4` was the last code revision of the first pass; the replay on the final head added the 4xx regression to the error handler, so the focused run has one more test than the 34 of `c46bdf4` and the server suite one more than 192. Earlier runs on `d5cbdef` gave 33 focused tests and 191 server tests. On the final head the focused tests, the server suite, both typechecks, the leak gate and both `bun audit` runs were executed with the results in the table; the install, `gitleaks` scans and the full-suite baseline were recorded earlier against the same source state plus the error-handler change.
 
 | Check | Command | Exit | Result |
 | :--- | :--- | :--- | :--- |
 | Install | `bun install --frozen-lockfile` | 0 | 608 packages, 1 blocked lifecycle script |
-| Focused tests | `vitest run src/server/security.test.ts src/server/store.test.ts src/server/execution/webPtyManager.test.ts src/server/api.test.ts src/server/p0p1p2.test.ts` | 0 | 5 files, 34 tests passed |
-| Server suite | `vitest run src/server` | 0 | 31 files, 192 tests passed |
+| Focused tests | `vitest run src/server/security.test.ts src/server/store.test.ts src/server/execution/webPtyManager.test.ts src/server/api.test.ts src/server/p0p1p2.test.ts` | 0 | 5 files, 35 tests passed |
+| Server suite | `vitest run src/server` | 0 | 31 files, 193 tests passed |
 | Typecheck (node) | `tsc --noEmit -p tsconfig.node.json` | 0 | no errors |
 | Typecheck (web) | `tsc --noEmit -p tsconfig.web.json` | 0 | no errors |
 | Dependency audit | `bun audit` | 1 | 24 advisories (20 high, 4 moderate) |

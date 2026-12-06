@@ -2904,6 +2904,17 @@ export function createApiRouter(
       res.status(409).json({ error: error.message });
       return;
     }
+    // A client mistake (unparsable JSON, body over the limit, unsupported media
+    // type) carries a 4xx status from Express. Keep the status so callers can
+    // react, but return a fixed label: the raw message can quote request data.
+    const candidate = error as { status?: unknown; statusCode?: unknown } | null;
+    const declared = candidate && typeof candidate.status === 'number' ? candidate.status : candidate?.statusCode;
+    if (typeof declared === 'number' && declared >= 400 && declared < 500) {
+      const label =
+        declared === 413 ? 'Payload too large' : declared === 415 ? 'Unsupported media type' : declared === 400 ? 'Bad request' : 'Request rejected';
+      res.status(declared).json({ error: label });
+      return;
+    }
     // Never echo a raw error (it can carry credentials from an upstream call) to the client.
     const message = error instanceof Error ? error.message : 'Unexpected error';
     console.error(`[api] ${redactSecrets(message)}`);

@@ -604,4 +604,24 @@ describe('AutCir /api/v1 Independent Verification Suite (Gates 2, 3, 4)', () => 
     // Each declared client address is its own bucket, so the lockout does not trip across them.
     expect(statuses).toEqual([401, 401, 401, 401, 401, 401]);
   });
+
+  it('answers malformed and oversized request bodies with a 4xx, not a generic 500', async () => {
+    const malformed = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"email":',
+    });
+    expect(malformed.status).toBe(400);
+    const malformedBody = (await malformed.json()) as { error: string };
+    expect(malformedBody.error).toBe('Bad request');
+
+    const oversized = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'x@autcir.dev', pad: 'x'.repeat(1_100_000) }),
+    });
+    expect(oversized.status).toBe(413);
+    const oversizedBody = (await oversized.json()) as { error: string };
+    expect(oversizedBody.error).toBe('Payload too large');
+  });
 });
