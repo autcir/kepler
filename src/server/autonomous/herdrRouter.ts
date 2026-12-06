@@ -47,9 +47,11 @@ import {
   mirrorHerdrEventToStreamTimeline,
   reconcileHerdrSessions,
 } from '../integrations/herdrLiveMonitor';
+import { confirmApply } from '../guards/publishDiff';
 import { materializeMissionContext } from '../integrations/missionContextMaterializer';
 import {
   applyMissionToBaseBranch,
+  previewMissionApply,
   commitMissionWorktree,
   createMissionWorktree,
   getMissionFullDiff,
@@ -1550,6 +1552,29 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
     res.status(result.ok ? 200 : 409).json({ ...result, session });
   });
 
+  router.post('/autonomous/herdr/sessions/:id/apply-preview', requirePerm('runs:manage', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
+    const user = req.autcirUser!;
+    const session = store.getState().herdrSessions.find((s) => s.id === paramStr(req.params.id));
+    if (!session) {
+      res.status(404).json({ error: 'Herdr session not found.' });
+      return;
+    }
+    if (session.projectId && !canAccessProjectId(user, session.projectId)) {
+      denyProjectAccess(user, res, 'herdr_session', session.id, session.projectId);
+      return;
+    }
+    if (!session.branchName || !session.baseBranch) {
+      res.status(409).json({ error: 'Session does not have a tracked mission branch to compare.' });
+      return;
+    }
+    const compared = await previewMissionApply(session.workingDirectory, session.branchName, session.baseBranch);
+    if (!compared.ok) {
+      res.status(409).json({ ok: false, error: compared.detail });
+      return;
+    }
+    res.json({ ok: true, preview: compared.preview });
+  });
+
   router.post('/autonomous/herdr/sessions/:id/apply', requirePerm('runs:manage', 'herdr_session'), async (req: AuthedHerdrRequest, res) => {
     const user = req.autcirUser!;
     const session = store.getState().herdrSessions.find((s) => s.id === paramStr(req.params.id));
@@ -1563,6 +1588,18 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
     }
     if (!session.branchName || !session.baseBranch) {
       res.status(409).json({ error: 'Session does not have a tracked mission branch to merge.' });
+      return;
+    }
+    // G-PUBBLICA: nothing is applied before the comparison. The person sees the list of files that change and sends
+    // back its hash; a list that changed since they looked is refused.
+    const compared = await previewMissionApply(session.workingDirectory, session.branchName, session.baseBranch);
+    if (!compared.ok) {
+      res.status(409).json({ ok: false, error: compared.detail });
+      return;
+    }
+    const confirmation = confirmApply(compared.preview, typeof req.body?.confirmChanges === 'string' ? req.body.confirmChanges : undefined);
+    if (!confirmation.ok) {
+      res.status(409).json({ ok: false, needsConfirmation: true, error: confirmation.reason, preview: compared.preview });
       return;
     }
     const result = await applyMissionToBaseBranch(session.workingDirectory, session.branchName, session.baseBranch);

@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { HerdrDiffFileSummary, HerdrDiffSummary } from '../../shared/commandCenter';
+import { type ApplyPreview, parseNameStatus, previewApply } from '../guards/publishDiff';
 import { redactSecrets } from '../security';
 
 const execFileAsync = promisify(execFile);
@@ -282,6 +283,26 @@ export async function commitMissionWorktree(
       ok: false,
       detail: redactSecrets(err instanceof Error ? err.message : 'Failed to commit worktree changes.'),
     };
+  }
+}
+
+/**
+ * G-PUBBLICA: what applying a mission branch would change in its base branch, file by file, before anything is merged.
+ * The three-dot form compares the branch with its merge base, so only the mission's own work is listed.
+ */
+export async function previewMissionApply(
+  workingDirectory: string,
+  branchName: string,
+  baseBranch: string,
+): Promise<{ ok: true; preview: ApplyPreview } | { ok: false; detail: string }> {
+  if (!/^[a-zA-Z0-9._/-]{1,120}$/.test(branchName) || !/^[a-zA-Z0-9._/-]{1,120}$/.test(baseBranch)) {
+    return { ok: false, detail: 'Invalid branch name.' };
+  }
+  try {
+    const out = await gitAsync(workingDirectory, ['--no-pager', 'diff', '--name-status', '--no-renames', `${baseBranch}...${branchName}`, '--']);
+    return { ok: true, preview: previewApply(parseNameStatus(out)) };
+  } catch (err) {
+    return { ok: false, detail: redactSecrets(err instanceof Error ? err.message : 'Could not compare the branch with its base.') };
   }
 }
 
