@@ -8,6 +8,7 @@ import type {
 } from '../../shared/commandCenter';
 import { dispatchPlanSteps } from '../brain/planDispatch';
 import { newestFileTouchMs, takeCensus } from '../guards/sessionCensus';
+import { dueWakeups, unwatchedSteps } from '../guards/wakeups';
 import { modelVerdictAfterGrace, verifyPanelIdentity } from '../guards/modelCheck';
 import { verticalIsHeavy } from '../brain/launchPolicy';
 import { applyProofQueuePositions } from '../brain/proofQueue';
@@ -454,6 +455,7 @@ export class HerdrLiveMonitor {
       await Promise.all(activeSessions.slice(0, 8).map((session) => this.pollSessionOnce(session)));
       this.warnStalledSteps();
       await this.warnSessionCensus();
+      this.raiseWakeups();
     } finally {
       this.ticking = false;
     }
@@ -461,6 +463,48 @@ export class HerdrLiveMonitor {
 
   /** Starts at construction: the first count comes after one interval, not in the first tick. */
   private lastCensusAtMs = Date.now();
+  private readonly unwatchedWarned = new Set<string>();
+
+  /**
+   * G-SVEGLIA: wakeups created for announced times fire once, and a running step with no pane and no run behind it
+   * (delegated work nobody watches) raises one warning.
+   */
+  raiseWakeups(nowMs = Date.now()): void {
+    const state = this.store.getState();
+    let changed = false;
+    for (const session of state.brainSessions) {
+      for (const wake of dueWakeups(session.wakeups ?? [], nowMs)) {
+        wake.firedAt = new Date(nowMs).toISOString();
+        changed = true;
+        this.store.addNotification({
+          source: 'agent',
+          severity: 'warning',
+          title: `Sveglia: ${session.title}`.slice(0, 160),
+          body: `${wake.note}. L'ora annunciata è arrivata: controlla lo stato del lavoro.`,
+          projectId: session.projectId,
+          mentionedUserIds: [],
+        });
+      }
+    }
+    for (const plan of state.orchestrationPlans) {
+      for (const step of unwatchedSteps(plan.steps, state.herdrSessions)) {
+        const key = `${plan.id}:${step.id}`;
+        if (this.unwatchedWarned.has(key)) continue;
+        this.unwatchedWarned.add(key);
+        changed = true;
+        this.store.addNotification({
+          source: 'agent',
+          severity: 'warning',
+          title: `Passo senza sorveglianza: ${step.title}`.slice(0, 160),
+          body: `Il passo "${step.title}" del piano ${plan.id} risulta in corso, ma non ha un pannello vivo né un'esecuzione collegata.`,
+          projectId: plan.projectId,
+          entityType: 'run',
+          mentionedUserIds: [],
+        });
+      }
+    }
+    if (changed) this.store.save();
+  }
   private readonly censusWarned = new Set<string>();
 
   /**

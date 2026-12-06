@@ -821,6 +821,8 @@ export interface BrainSession {
   status: 'active' | 'archived';
   messages: BrainMessage[];
   activePlanId?: string;
+  /** Wakeups Kepler created for the times announced in the messages (G-SVEGLIA): each fires once and tells the owner. */
+  wakeups?: { id: string; at: string; note: string; createdAt: string; firedAt?: string }[];
   createdAt: string;
   updatedAt: string;
 }
