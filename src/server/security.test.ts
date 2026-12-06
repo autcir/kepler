@@ -10,6 +10,7 @@ import {
   computeAuditHash,
   hasPermission,
   hashPassword,
+  isLoopbackBindHost,
   isPrivateOrLoopbackIp,
   redactSecrets,
   sealSecret,
@@ -86,6 +87,45 @@ describe('AutCir server security primitives (Gate 2 & Gate 4)', () => {
     expect(clean).toContain('Bearer [REDACTED]');
     expect(clean).toContain('[REDACTED_GITHUB_TOKEN]');
     expect(clean).toContain('[REDACTED_GITHUB_PAT]');
+  });
+
+  it('redacts Google, AWS, GitLab, npm, JWT, PEM, Basic auth and JSON credential fields', () => {
+    const googleKey = `AIza${'B'.repeat(35)}`;
+    const awsKey = 'AKIAIOSFODNN7EXAMPLE';
+    const gitlabToken = `glpat-${'C'.repeat(24)}`;
+    const npmToken = `npm_${'D'.repeat(36)}`;
+    const jwt = `eyJ${'E'.repeat(12)}.${'F'.repeat(12)}.${'G'.repeat(12)}`;
+    const pem = `-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA${'H'.repeat(40)}\n-----END RSA PRIVATE KEY-----`;
+    const raw = [
+      `key=${googleKey}`,
+      `aws ${awsKey} `,
+      `gitlab ${gitlabToken} `,
+      `npm ${npmToken} `,
+      `jwt ${jwt} `,
+      `Authorization: Basic dXNlcjpwYXNzd29yZA==`,
+      `{"password":"hunter2","token":"plain-token-value"}`,
+      `https://hooks.slack.com/services/T000/B000/secretpart`,
+      pem,
+    ].join('\n');
+    const clean = redactSecrets(raw);
+    for (const secret of [googleKey, awsKey, gitlabToken, npmToken, jwt, 'dXNlcjpwYXNzd29yZA==', 'hunter2', 'plain-token-value', 'secretpart', 'MIIEowIBAAKCAQEA']) {
+      expect(clean).not.toContain(secret);
+    }
+    expect(clean).toContain('[REDACTED_GOOGLE_API_KEY]');
+    expect(clean).toContain('[REDACTED_PRIVATE_KEY]');
+  });
+
+  it('treats only real loopback bind hosts as local for host-only capabilities', () => {
+    expect(isLoopbackBindHost('127.0.0.1')).toBe(true);
+    expect(isLoopbackBindHost('127.1.2.3')).toBe(true);
+    expect(isLoopbackBindHost('localhost')).toBe(true);
+    expect(isLoopbackBindHost('LOCALHOST')).toBe(true);
+    expect(isLoopbackBindHost('::1')).toBe(true);
+    expect(isLoopbackBindHost('[::1]')).toBe(true);
+    expect(isLoopbackBindHost('0.0.0.0')).toBe(false);
+    expect(isLoopbackBindHost('::')).toBe(false);
+    expect(isLoopbackBindHost('192.168.1.20')).toBe(false);
+    expect(isLoopbackBindHost('kepler.example.com')).toBe(false);
   });
 
   it('computes deterministic SHA-256 audit hashes sensitive to any modification', () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -293,7 +293,7 @@ rl.on('line', (line) => {
       updatedAt: now,
     });
     const prevSecret = process.env.GITHUB_WEBHOOK_SECRET;
-    process.env.GITHUB_WEBHOOK_SECRET = 'whsec_test_kepler_123456';
+    process.env.GITHUB_WEBHOOK_SECRET = `whsec_test_${randomBytes(16).toString('hex')}`;
 
     try {
       const { baseUrl } = await startTestApp(store);

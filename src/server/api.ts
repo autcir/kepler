@@ -2889,11 +2889,18 @@ export function createApiRouter(
   );
 
   router.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(error);
+      return;
+    }
     if (error instanceof WorkspaceWriteConflict) {
       res.status(409).json({ error: error.message });
       return;
     }
-    next(error);
+    // Never echo a raw error (it can carry credentials from an upstream call) to the client.
+    const message = error instanceof Error ? error.message : 'Unexpected error';
+    console.error(`[api] ${redactSecrets(message)}`);
+    res.status(500).json({ error: 'Internal server error' });
   });
 
   return router;

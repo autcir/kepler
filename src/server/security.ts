@@ -163,11 +163,23 @@ export function timingSafeStringEqual(a: string, b: string): boolean {
 // ---------------------------------------------------------------------------
 
 const REDACTION_PATTERNS: Array<[RegExp, string]> = [
+  // PEM-encoded private keys (multiline, before any single-token rule can split them)
+  [/-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]'],
+  // JSON fields that carry credentials verbatim (logs of request/response bodies)
+  [/(["'](?:password|passwd|secret|token|access_token|refresh_token|apiKey|api_key|client_secret)["']\s*:\s*["'])[^"']+(["'])/gi, '$1[REDACTED]$2'],
+  // Signed JSON Web Tokens
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_JWT]'],
   [/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]'],
+  [/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, 'Basic [REDACTED]'],
   [/\bghp_[A-Za-z0-9]{16,}\b/g, '[REDACTED_GITHUB_TOKEN]'],
   [/\bgithub_pat_[A-Za-z0-9_]{16,}\b/g, '[REDACTED_GITHUB_PAT]'],
+  [/\bglpat-[A-Za-z0-9_-]{20,}\b/g, '[REDACTED_GITLAB_TOKEN]'],
+  [/\bnpm_[A-Za-z0-9]{20,}\b/g, '[REDACTED_NPM_TOKEN]'],
   [/\bsk-[A-Za-z0-9_-]{16,}\b/g, '[REDACTED_API_KEY]'],
+  [/\bAIza[0-9A-Za-z_-]{30,}\b/g, '[REDACTED_GOOGLE_API_KEY]'],
+  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED_AWS_ACCESS_KEY]'],
   [/\bxox[baprs]-[A-Za-z0-9-]{12,}\b/g, '[REDACTED_SLACK_TOKEN]'],
+  [/(https:\/\/hooks\.slack\.com\/services\/)[A-Za-z0-9/_-]+/gi, '$1[REDACTED]'],
   [/autcir-enc:v1:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+/g, '[REDACTED_SEALED_SECRET]'],
   [/([?&](?:token|api_key|apikey|secret|password|key)=)[^&\s]+/gi, '$1[REDACTED]'],
   [/(https?:\/\/)[^:/\s@]+:[^/\s@]+@/gi, '$1[REDACTED]@'],
@@ -388,6 +400,17 @@ export function isCloudMetadataAddress(hostOrIp: string): boolean {
   if (clean.startsWith('169.254.')) return true;
   if (clean.startsWith('::ffff:')) return isCloudMetadataAddress(clean.slice(7));
   return false;
+}
+
+/**
+ * Bind-host check for host-only capabilities (workspace file editor, shell, PTY).
+ * True only when the server is reachable from this machine alone. `0.0.0.0` and
+ * `::` are match-any interfaces and must not count as loopback.
+ */
+export function isLoopbackBindHost(host: string): boolean {
+  const clean = host.trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (clean === 'localhost' || clean === '::1' || clean === '0:0:0:0:0:0:0:1') return true;
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(clean);
 }
 
 export function isPrivateOrLoopbackIp(host: string): boolean {
