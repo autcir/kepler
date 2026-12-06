@@ -149,6 +149,8 @@ The API error handler forwarded unknown errors to Express' default handler, whic
 
 ## 6. Verification (this worktree)
 
+Re-verified on `c46bdf4` (the follow-up in §4 C2) with the counts below. Earlier runs on `d5cbdef` gave 33 focused tests and 191 server tests; the difference is the new separator regression test.
+
 | Check | Command | Exit | Result |
 | :--- | :--- | :--- | :--- |
 | Install | `bun install --frozen-lockfile` | 0 | 608 packages, 1 blocked lifecycle script |
