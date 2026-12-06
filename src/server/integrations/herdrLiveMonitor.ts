@@ -7,6 +7,7 @@ import type {
   OrchestrationStep,
 } from '../../shared/commandCenter';
 import { dispatchPlanSteps } from '../brain/planDispatch';
+import { modelVerdictAfterGrace, verifyPanelIdentity } from '../guards/modelCheck';
 import { verticalIsHeavy } from '../brain/launchPolicy';
 import { applyProofQueuePositions } from '../brain/proofQueue';
 import { realtimeBus } from '../realtimeBus';
@@ -502,6 +503,46 @@ export class HerdrLiveMonitor {
     this.store.save();
   }
 
+  /** Compares the panel with the chosen model; on a mismatch stops the pane and sends the step to review. True when the session changed. */
+  private async verifyLaunchedModel(session: HerdrSession, lines: string[], ts: string): Promise<boolean> {
+    if (!session.expectedLaunch || session.modelVerifiedAt || session.modelMismatch) return false;
+    if (session.state === 'stopped' || session.state === 'completed' || session.state === 'failed') return false;
+    const raw = verifyPanelIdentity(session.expectedLaunch, lines);
+    const verdict = modelVerdictAfterGrace(raw, Date.parse(session.createdAt || ts), Date.now());
+    if (verdict.status === 'unknown') return false;
+    if (verdict.status === 'match') {
+      session.modelVerifiedAt = ts;
+      session.updatedAt = ts;
+      this.store.appendHerdrTerminalLines(session, [{ timestamp: ts, stream: 'system', text: `[Kepler] Model check passed: ${verdict.detail}.` }]);
+      return true;
+    }
+    session.modelMismatch = verdict.detail;
+    await stopHerdrPane(session.paneId, session.machineLabel);
+    session.state = 'stopped';
+    session.stoppedAt = ts;
+    session.updatedAt = ts;
+    this.store.appendHerdrTerminalLines(session, [
+      { timestamp: ts, stream: 'system', text: `[Kepler] Wrong model, pane stopped: chose ${session.expectedLaunch.model}, ${verdict.detail}.` },
+    ]);
+    const plan = session.planId ? this.store.getState().orchestrationPlans.find((p) => p.id === session.planId) : undefined;
+    const step = plan?.steps.find((candidate) => candidate.id === session.stepId);
+    if (step && step.status !== 'completed') {
+      step.status = 'review_required';
+      step.outputSummary = `Pane stopped: it did not start on the chosen model (${session.expectedLaunch.model}): ${verdict.detail}.`;
+    }
+    this.store.addNotification({
+      source: 'agent',
+      severity: 'critical',
+      title: `Wrong model: ${session.title}`,
+      body: `Chose ${session.expectedLaunch.model}; ${verdict.detail}. The pane was stopped.`,
+      projectId: session.projectId,
+      entityType: 'run',
+      entityId: session.id,
+      mentionedUserIds: [],
+    });
+    return true;
+  }
+
   private async pollSession(session: HerdrSession): Promise<void> {
     const capture = await captureHerdrPaneOutput(session.paneId, session.machineLabel);
     if (!capture.ok) {
@@ -539,6 +580,9 @@ export class HerdrLiveMonitor {
         });
       }
     }
+
+    // 1b. G-MODELLO: the panel must show the model and agent that were chosen, not only what the launch printed.
+    if (await this.verifyLaunchedModel(session, capture.lines, ts)) changed = true;
 
     // 2. Track real token/cost telemetry
     const telemetry = extractTelemetryFromHerdrOutput(capture.lines);

@@ -14,7 +14,7 @@ import { retrieveScopedMemory, selectBestAgentForVertical } from './engine';
 import { type ProtectedGuardConfig, verifyProtectedGuardConfig, writeProtectedGuardConfig } from '../integrations/protectedGuardConfig';
 import { readRulesBundle } from '../integrations/repoRules';
 import { proofLabelForSession, remoteProofInstructions } from '../integrations/remoteProof';
-import { buildClaudeLaunchArgs, verticalIsHeavy, verticalIsReview, verticalNeedsRemoteProof } from './launchPolicy';
+import { buildClaudeLaunchArgs, selectClaudeModel, verticalIsHeavy, verticalIsReview, verticalNeedsRemoteProof } from './launchPolicy';
 import { annotateStepRoutes, chooseRoute, loadEnginesState, loadRouteTable } from './routeTable';
 import { PROOF_QUEUE_RANK, proofQueueClassOf, proofQueueLineForStep } from './proofQueue';
 
@@ -224,6 +224,13 @@ export async function dispatchPlanSteps(
       });
       const resolvedPaneId = launch.nativePaneId || requestedPaneId;
 
+      // G-MODELLO: remember what was chosen; the monitor reads the panel and compares it with this.
+      const chosenModel =
+        profile?.binary === 'claude'
+          ? selectClaudeModel(vertical?.id, step.route?.agent === 'claude-code' ? step.route.model : agent?.model)
+          : step.route?.agent === 'opencode'
+            ? step.route.model
+            : undefined;
       const herdrSession: import('../../shared/commandCenter').HerdrSession = {
         id: sessionId,
         paneId: resolvedPaneId,
@@ -239,6 +246,7 @@ export async function dispatchPlanSteps(
         baseCommitSha,
         baseBranch,
         remoteProofLabel,
+        expectedLaunch: launch.ok && chosenModel ? { model: chosenModel, agentName: step.route?.agent === 'opencode' ? agent?.name : undefined } : undefined,
         briefPath,
         planId: plan.id,
         stepId: step.id,
