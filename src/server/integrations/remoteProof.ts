@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { judgeProofLog } from '../guards/proofLogJudge';
 
 /** Where `prova-soliso.sh` appends one line when a proof starts and one when it ends. */
 export const proofRegistryPath = (): string => join(homedir(), '.cache', 'er0s-coda', 'turno-soliso.md');
@@ -20,8 +21,11 @@ export function proofLabelForSession(sessionId: string): string {
   return `kep-${sessionId.replace(/^hsess-/, '').replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}`;
 }
 
-/** Default command of the lightest proof: enough to prove the proof path works, the pane may run more. */
-export const DEFAULT_PROOF_COMMAND = 'cargo fmt --all -- --check';
+/**
+ * Default command of the lightest proof. It is clippy, not `cargo fmt --check`: fmt prints nothing when it passes,
+ * and a proof is green only when its log shows real work (G-PROVA-VERDE: a `Finished` or `N passed` line).
+ */
+export const DEFAULT_PROOF_COMMAND = 'cargo clippy --locked --workspace -- -D warnings';
 
 /** Instructions appended to the prompt of a step whose vertical needs a remote proof. */
 export function remoteProofInstructions(label: string, worktree: string): string {
@@ -32,6 +36,7 @@ export function remoteProofInstructions(label: string, worktree: string): string
     '- This vertical does not compile on the PC. Never run cargo, rustc or the gate here.',
     `- Commit first, then run, alone on the line (no pipe, no redirect, no && or ;): ${runner} ${worktree} HEAD ${label} -- ${DEFAULT_PROOF_COMMAND}`,
     '- Only these commands run on soliso: "cargo fmt --all -- --check", "cargo clippy --locked [-p <crate>] -- -D warnings", "scripts/test-db.sh [--locked] -p <crate> [--test <name>]", and, inside single quotes so that the && travels to soliso, \'cd ui && ./node_modules/.bin/tsc --noEmit\', \'cd ui && ./node_modules/.bin/eslint src/\', \'cd ui && bun test [path]\'. Anything else is refused.',
+    '- A proof is green only when its log shows real work (a Finished or N passed line, no command not found). fmt and tsc print nothing when they pass, so also run clippy or a test.',
     '- If the proof is red, fix it, commit again and run it again on the new HEAD. The step is done only with a commit and a green proof on that exact commit.',
   ].join('\n');
 }
@@ -78,7 +83,12 @@ export function readRemoteProofOutcome(
   if (!log.includes(`revision ${headSha}`)) {
     return { state: 'missing', logPath, summary: `The registry reports a green run for ${sha8} but its log does not name that revision: not trusted. Log: ${logPath}` };
   }
-  return { state: 'green', logPath, summary: `Proof on soliso is green for commit ${sha8} (exit 0). Log: ${logPath}` };
+  // G-PROVA-VERDE: an exit code of 0 with a log that shows no work (empty grep, command not found) is not green.
+  const verdict = judgeProofLog(log);
+  if (!verdict.ok) {
+    return { state: 'missing', logPath, summary: `Exit 0 for ${sha8} but ${verdict.reason}: not green. Log: ${logPath}` };
+  }
+  return { state: 'green', logPath, summary: `Proof on soliso is green for commit ${sha8} (exit 0, summary line found). Log: ${logPath}` };
 }
 
 export type WorktreeStepStatus = 'completed' | 'failed' | 'review_required';

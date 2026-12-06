@@ -35,11 +35,21 @@ describe('remote proof outcome', () => {
   });
 
   it('is green only with exit 0 and a log that names the full revision', () => {
-    const path = log('kep-1', SHA, `revision ${SHA}\nDiff in nothing\n`);
+    const path = log('kep-1', SHA, `revision ${SHA}\n    Finished \`dev\` profile in 3s\n`);
     registry(`- 22:01 CET claude prova kep-1 fine ${SHA8}, uscita 0, log ${path}`);
     const outcome = readRemoteProofOutcome('kep-1', SHA, { registryPath, logRoot });
     expect(outcome.state).toBe('green');
     expect(outcome.summary).toContain('green');
+  });
+
+  it('does not call a proof green when exit 0 comes with a log that shows no work (6/12)', () => {
+    for (const body of ['CLIPPY-FINE 0\n', 'bash: bunx: command not found\n', '']) {
+      const path = log('kep-8', SHA, `revision ${SHA}\n${body}`);
+      registry(`- 22:01 CET claude prova kep-8 fine ${SHA8}, uscita 0, log ${path}`);
+      const outcome = readRemoteProofOutcome('kep-8', SHA, { registryPath, logRoot });
+      expect(outcome.state).toBe('missing');
+      expect(outcome.summary).toContain('not green');
+    }
   });
 
   it('does not trust a registry line whose log is missing or names another revision', () => {
@@ -51,7 +61,7 @@ describe('remote proof outcome', () => {
   });
 
   it('is red when the last run of that commit failed, and a later green run wins', () => {
-    const path = log('kep-3', SHA, `revision ${SHA}\n`);
+    const path = log('kep-3', SHA, `revision ${SHA}\n    Finished \`dev\` profile in 3s\n`);
     registry(`- 22:01 CET claude prova kep-3 fine ${SHA8}, uscita 1, log ${path}`);
     expect(readRemoteProofOutcome('kep-3', SHA, { registryPath, logRoot }).state).toBe('red');
     registry(`- 22:01 CET claude prova kep-3 fine ${SHA8}, uscita 1, log ${path}`, `- 22:05 CET claude prova kep-3 fine ${SHA8}, uscita 0, log ${path}`);
@@ -67,7 +77,7 @@ describe('remote proof outcome', () => {
 
   it('tells the pane the exact runner command', () => {
     const text = remoteProofInstructions('kep-5', '/w/repo');
-    expect(text).toContain('prova-soliso.sh /w/repo HEAD kep-5 -- cargo fmt --all -- --check');
+    expect(text).toContain('prova-soliso.sh /w/repo HEAD kep-5 -- cargo clippy --locked --workspace -- -D warnings');
     expect(text).toContain('alone on the line');
   });
 });
@@ -83,7 +93,7 @@ describe('step status for a worktree pane', () => {
     const base = { committed: true, errorsInText: 0, proofLabel: 'kep-6', headSha: SHA, registryPath, logRoot };
     registry();
     expect(resolveWorktreeStep(base).status).toBe('review_required');
-    const path = log('kep-6', SHA, `revision ${SHA}\n`);
+    const path = log('kep-6', SHA, `revision ${SHA}\n    Finished \`dev\` profile in 3s\n`);
     registry(`- 22:01 CET claude prova kep-6 fine ${SHA8}, uscita 2, log ${path}`);
     expect(resolveWorktreeStep(base).status).toBe('failed');
     registry(`- 22:01 CET claude prova kep-6 fine ${SHA8}, uscita 0, log ${path}`);
