@@ -64,6 +64,8 @@ Poi il giro intero (`bun run test`), da confrontare con la stessa prova su `e5db
 
 ## Registro
 
+PR: #20 (https://github.com/autcir/kepler/pull/20), base `main`.
+
 ```
 SPINTO 1a0f086 G-PROVA-VERDE
 SPINTO 40120f1 G-MODELLO
