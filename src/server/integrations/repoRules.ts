@@ -31,8 +31,8 @@ const MAX_FILE_CHARS = 20_000;
 const MAX_DECISIONS = 30;
 const MAX_LESSONS = 100;
 const SAFE_WORD = /^[A-Za-z0-9._/@:=+,%~-]{1,80}$/;
-/** `NON FARE: \`git pull --rebase\` — reason`; VIETATO and MAI work too. */
-const LESSON_LINE = /^\s*(?:[-*]\s*)?(?:\*\*)?(?:NON FARE|VIETATO|MAI)(?:\*\*)?\s*:\s*`([^`\n]+)`(?:\s*(?:—|–|-|:)\s*(.*))?$/i;
+/** `NON FARE: \`git pull --rebase\` — reason`; VIETATO and MAI work too, and the reason may follow without a separator. */
+const LESSON_LINE = /^\s*(?:[-*]\s*)?(?:\*\*)?(?:NON FARE|VIETATO|MAI)(?:\*\*)?\s*:\s*`([^`\n]+)`(?:\s*(?:—|–|-|:)\s*|\s+)?(.*)$/i;
 
 function readCapped(path: string): string | null {
   try {

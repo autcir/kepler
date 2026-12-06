@@ -66,7 +66,7 @@ describe('chooseRoute', () => {
   });
 
   it('picks the first route, falling back from the specific kind to the generic one', () => {
-    const r = chooseRoute(step('v02-backend'), table, null)!;
+    const r = chooseRoute(step('v05-devops'), table, null)!;
     expect(r.agent).toBe('opencode');
     expect(r.model).toBe('opencode/big-pickle');
     expect(r.routeKey).toBe('codice:medio:breve');
@@ -79,7 +79,7 @@ describe('chooseRoute', () => {
 
   it('skips a stopped provider and takes the next one', () => {
     const engines: EnginesState = { motori: { 'OpenCode [opencode/big-pickle]': 'FERMO' } };
-    const r = chooseRoute(step('v07-qa'), table, engines)!;
+    const r = chooseRoute(step('v05-devops'), table, engines)!;
     expect(r.agent).toBe('claude-code');
     expect(r.model).toBe('sonnet');
     expect(r.skipped).toEqual(['opencode opencode/big-pickle']);
