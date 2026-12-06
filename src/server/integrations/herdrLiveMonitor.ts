@@ -23,6 +23,7 @@ import {
   parseHerdrOsc7501Events,
   stopHerdrPane,
 } from './herdr';
+import { HerdrEventStream, type HerdrPaneEvent } from './herdrEvents';
 import { machineWaitReason, readMachine, runningHeavyPanes } from './machineLoad';
 import { hasCommitsSince, headCommitSha, cleanupMissionWorktree } from './missionWorktree';
 import { removeProtectedMcpConfig } from './protectedMcpConfig';
@@ -334,18 +335,75 @@ export class HerdrLiveMonitor {
     this.intervalMs = Math.max(2000, intervalMs);
   }
 
+  private readonly events = new HerdrEventStream({ onEvent: (event) => this.handlePaneEvent(event) });
+  private readonly polling = new Set<string>();
+
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
       void this.tick();
     }, this.intervalMs);
     this.timer.unref?.();
+    // After a restart of the backend, re-attach the panes that are still alive and close the ones that are gone.
+    void reconcileHerdrSessions(this.store, 'herdr-monitor@kepler.local').catch(() => undefined);
+    // Herdr pushes pane events over its socket: a pane closed by hand shows up at once, the poll stays as the fallback.
+    this.events.start();
   }
 
   stop(): void {
+    this.events.stop();
     if (!this.timer) return;
     clearInterval(this.timer);
     this.timer = null;
+  }
+
+  /**
+   * A pushed Herdr event for a local pane that Kepler tracks. A closed or exited pane stops its session and, when a
+   * step was still running there, hands the step to review instead of leaving it «running» forever. A status change
+   * reads the pane at once, so a finished or blocked agent is seen without waiting for the next tick.
+   */
+  handlePaneEvent(event: HerdrPaneEvent): void {
+    const session = this.store
+      .getState()
+      .herdrSessions.find(
+        (s) =>
+          s.paneId === event.paneId &&
+          !s.machineLabel &&
+          (s.state === 'running' || s.state === 'awaiting_input' || s.state === 'idle'),
+      );
+    if (!session) return;
+    if (event.kind === 'status') {
+      void this.pollSessionOnce(session);
+      return;
+    }
+    const ts = nowIso();
+    session.state = 'stopped';
+    session.stoppedAt = ts;
+    session.updatedAt = ts;
+    this.store.appendHerdrTerminalLines(session, [
+      { timestamp: ts, stream: 'system', text: `[Herdr Events] Pane ${event.paneId} ${event.kind === 'closed' ? 'was closed' : 'exited'} — session stopped.` },
+    ]);
+    const step = this.store
+      .getState()
+      .orchestrationPlans.find((p) => p.id === session.planId)
+      ?.steps.find((st) => st.id === session.stepId);
+    if (step && step.status === 'running') {
+      step.status = 'review_required';
+      step.outputSummary = `Herdr pane ${event.paneId} ${event.kind === 'closed' ? 'was closed' : 'exited'} before the step finished: review the worktree before it counts as done.`;
+    }
+    this.cleanupStepArtifacts(session);
+    this.store.save();
+    realtimeBus.publish('herdr:updated', session.id, { sessionId: session.id, paneId: session.paneId, state: 'stopped', event: event.kind });
+  }
+
+  private async pollSessionOnce(session: HerdrSession): Promise<void> {
+    if (this.polling.has(session.id)) return;
+    this.polling.add(session.id);
+    try {
+      await this.pollSession(session);
+    } finally {
+      this.polling.delete(session.id);
+    }
   }
 
   /** Starts the steps that waited for a quieter machine; dispatch checks the machine again before each launch. */
@@ -390,7 +448,7 @@ export class HerdrLiveMonitor {
             HERDR_PANE_ID_REGEX.test(s.paneId) &&
             (s.state === 'running' || s.state === 'awaiting_input' || s.state === 'idle'),
         );
-      await Promise.all(activeSessions.slice(0, 8).map((session) => this.pollSession(session)));
+      await Promise.all(activeSessions.slice(0, 8).map((session) => this.pollSessionOnce(session)));
       this.warnStalledSteps();
     } finally {
       this.ticking = false;
