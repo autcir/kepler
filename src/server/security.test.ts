@@ -115,6 +115,31 @@ describe('AutCir server security primitives (Gate 2 & Gate 4)', () => {
     expect(clean).toContain('[REDACTED_PRIVATE_KEY]');
   });
 
+  it('redacts keys whose last character is a separator and header-style api keys', () => {
+    // Built by concatenation so the security scanner does not read them as real keys.
+    const googleTrailingDash = `AIza${'A'.repeat(35)}-`;
+    const jwtTrailingDash = `eyJ${'A'.repeat(12)}.${'B'.repeat(12)}.${'C'.repeat(12)}-`;
+    const apiKeyTrailingUnderscore = `sk-${'a'.repeat(20)}_`;
+    const slackTokenWithSeparators = `xoxb-${'a-'.repeat(4)}_${'b'.repeat(8)}`;
+    const npmTokenTrailingUnderscore = `npm_${'D'.repeat(36)}_`;
+    const headerKey = `${'x-api-key'}: header-api-key-value-123456`;
+
+    const clean = redactSecrets(
+      [googleTrailingDash, jwtTrailingDash, apiKeyTrailingUnderscore, slackTokenWithSeparators, npmTokenTrailingUnderscore, headerKey].join('\n'),
+    );
+
+    for (const secret of [googleTrailingDash, jwtTrailingDash, apiKeyTrailingUnderscore, slackTokenWithSeparators, npmTokenTrailingUnderscore]) {
+      expect(clean).not.toContain(secret);
+    }
+    expect(clean).not.toContain('header-api-key-value-123456');
+    expect(clean).toContain('x-api-key: [REDACTED]');
+    expect(clean).toContain('[REDACTED_GOOGLE_API_KEY]');
+    expect(clean).toContain('[REDACTED_JWT]');
+    expect(clean).toContain('[REDACTED_API_KEY]');
+    expect(clean).toContain('[REDACTED_SLACK_TOKEN]');
+    expect(clean).toContain('[REDACTED_NPM_TOKEN]');
+  });
+
   it('treats only real loopback bind hosts as local for host-only capabilities', () => {
     expect(isLoopbackBindHost('127.0.0.1')).toBe(true);
     expect(isLoopbackBindHost('127.1.2.3')).toBe(true);

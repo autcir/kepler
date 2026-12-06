@@ -167,18 +167,23 @@ const REDACTION_PATTERNS: Array<[RegExp, string]> = [
   [/-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]'],
   // JSON fields that carry credentials verbatim (logs of request/response bodies)
   [/(["'](?:password|passwd|secret|token|access_token|refresh_token|apiKey|api_key|client_secret)["']\s*:\s*["'])[^"']+(["'])/gi, '$1[REDACTED]$2'],
+  // Token patterns close with a negative lookahead instead of \b: a trailing
+  // word boundary does not exist after '-' or '_', which are part of these
+  // alphabets, so the last separator would stay in the clear.
   // Signed JSON Web Tokens
-  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_JWT]'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g, '[REDACTED_JWT]'],
   [/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]'],
   [/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, 'Basic [REDACTED]'],
-  [/\bghp_[A-Za-z0-9]{16,}\b/g, '[REDACTED_GITHUB_TOKEN]'],
-  [/\bgithub_pat_[A-Za-z0-9_]{16,}\b/g, '[REDACTED_GITHUB_PAT]'],
-  [/\bglpat-[A-Za-z0-9_-]{20,}\b/g, '[REDACTED_GITLAB_TOKEN]'],
-  [/\bnpm_[A-Za-z0-9]{20,}\b/g, '[REDACTED_NPM_TOKEN]'],
-  [/\bsk-[A-Za-z0-9_-]{16,}\b/g, '[REDACTED_API_KEY]'],
-  [/\bAIza[0-9A-Za-z_-]{30,}\b/g, '[REDACTED_GOOGLE_API_KEY]'],
-  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED_AWS_ACCESS_KEY]'],
-  [/\bxox[baprs]-[A-Za-z0-9-]{12,}\b/g, '[REDACTED_SLACK_TOKEN]'],
+  [/\bghp_[A-Za-z0-9]{16,}(?![A-Za-z0-9])/g, '[REDACTED_GITHUB_TOKEN]'],
+  [/\bgithub_pat_[A-Za-z0-9_]{16,}(?![A-Za-z0-9_])/g, '[REDACTED_GITHUB_PAT]'],
+  [/\bglpat-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g, '[REDACTED_GITLAB_TOKEN]'],
+  [/\bnpm_[A-Za-z0-9]{20,}(?![A-Za-z0-9])/g, '[REDACTED_NPM_TOKEN]'],
+  [/\bsk-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, '[REDACTED_API_KEY]'],
+  [/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}(?![A-Za-z0-9])/g, '[REDACTED_STRIPE_KEY]'],
+  [/\bAIza[0-9A-Za-z_-]{30,}(?![A-Za-z0-9_-])/g, '[REDACTED_GOOGLE_API_KEY]'],
+  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])/g, '[REDACTED_AWS_ACCESS_KEY]'],
+  [/\bxox[baprs]-[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, '[REDACTED_SLACK_TOKEN]'],
+  [/(\b(?:x-api-key|api-key|api_key)\b\s*[:=]\s*["']?)[^\s"',;}]+/gi, '$1[REDACTED]'],
   [/(https:\/\/hooks\.slack\.com\/services\/)[A-Za-z0-9/_-]+/gi, '$1[REDACTED]'],
   [/autcir-enc:v1:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+/g, '[REDACTED_SEALED_SECRET]'],
   [/([?&](?:token|api_key|apikey|secret|password|key)=)[^&\s]+/gi, '$1[REDACTED]'],

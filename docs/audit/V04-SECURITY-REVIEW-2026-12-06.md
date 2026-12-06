@@ -115,6 +115,8 @@ Fix: the backup maps integrations without `sealedSecret`. Test: `src/server/stor
 
 Fix: patterns added in `src/server/security.ts`; positive/negative cases in `src/server/security.test.ts`.
 
+A second defect in the same function came out of the regression probe: the trailing `\b` after a character class that includes `-` or `_` never closes a token whose last character is a separator. A Google key ending in `-` was not redacted, a JWT or `sk-` key ending in `-`/`_` kept its last character, and a Slack token with `_` or an npm token followed by `_` was left whole. The affected patterns now end with a negative lookahead `(?![A-Za-z0-9_-])`, the Slack class also accepts `_`, and a header rule redacts `x-api-key:`/`api-key:` values (the app sends `x-api-key` to the model gateway) plus Stripe `sk_live_`/`rk_live_` keys. Test: `src/server/security.test.ts` "redacts keys whose last character is a separator and header-style api keys". The old patterns failed this test; a manual probe over the same shapes now returns only the markers.
+
 ### Finding C3 — unredacted 500 responses (fixed)
 
 The API error handler forwarded unknown errors to Express' default handler, which returns the message and stack. Errors from upstream calls can contain credentials. Handler now returns a generic `500 {"error":"Internal server error"}` and writes a redacted message to the server log only.
@@ -133,7 +135,7 @@ The API error handler forwarded unknown errors to Express' default handler, whic
 | File | Change |
 | :--- | :--- |
 | `server.ts` | Host workspace only on loopback bind or explicit `KEPLER_ALLOW_HOST_WORKSPACE=true`; warning otherwise |
-| `src/server/security.ts` | Loopback bind helper; expanded secret-redaction patterns |
+| `src/server/security.ts` | Loopback bind helper; expanded secret-redaction patterns with separator-safe boundaries and header keys |
 | `src/server/store.ts` | Backup snapshot strips `integrations[].sealedSecret` |
 | `src/server/api.ts` | Generic, redacted 500 handler; client IP from the socket unless `AUTCIR_TRUST_PROXY=true` |
 | `src/server/execution/webPtyManager.ts` | Per-user PTY ownership; private terminate for reaping |
@@ -150,8 +152,8 @@ The API error handler forwarded unknown errors to Express' default handler, whic
 | Check | Command | Exit | Result |
 | :--- | :--- | :--- | :--- |
 | Install | `bun install --frozen-lockfile` | 0 | 608 packages, 1 blocked lifecycle script |
-| Focused tests | `vitest run src/server/security.test.ts src/server/store.test.ts src/server/execution/webPtyManager.test.ts src/server/api.test.ts src/server/p0p1p2.test.ts` | 0 | 5 files, 33 tests passed |
-| Server suite | `vitest run src/server` | 0 | 31 files, 191 tests passed |
+| Focused tests | `vitest run src/server/security.test.ts src/server/store.test.ts src/server/execution/webPtyManager.test.ts src/server/api.test.ts src/server/p0p1p2.test.ts` | 0 | 5 files, 34 tests passed |
+| Server suite | `vitest run src/server` | 0 | 31 files, 192 tests passed |
 | Typecheck (node) | `tsc --noEmit -p tsconfig.node.json` | 0 | no errors |
 | Typecheck (web) | `tsc --noEmit -p tsconfig.web.json` | 0 | no errors |
 | Dependency audit | `bun audit` | 1 | 24 advisories (20 high, 4 moderate) |
