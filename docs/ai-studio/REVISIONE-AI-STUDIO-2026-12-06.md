@@ -132,3 +132,6 @@ in questa macchina (convex, main, script), non introdotti dai due commit.
 - `build:electron` e la creazione dei pacchetti restano rotti su main, prima di questi commit.
 - Le firme DCO dei due commit di AI Studio mancano: non le aggiungo perché vorrebbe dire
   riscrivere commit già presenti su main.
+- La CI di GitHub non è partita: i due lavori `check` e `windows` si fermano in 2 secondi con
+  «The job was not started because your account is locked due to a billing issue». Non dipende
+  dal codice; serve il titolare. Per questo i controlli qui sopra sono locali.
