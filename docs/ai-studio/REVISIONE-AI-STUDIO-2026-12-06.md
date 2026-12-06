@@ -7,7 +7,8 @@ Ramo: `lavoro/revisione-ai-studio`, partito da `568c9b6` (main). Commit esaminat
 
 Verdetto: **la grafica è un passo avanti, il "refactor" ha rotto sei cose: quattro le
 prendevano i test, due le ho viste leggendo il diff.** Ho ripristinato traduzioni, cataloghi,
-chiave salvata, font e impianto pnpm con sette commit piccoli. Dopo le correzioni il ramo non introduce nessun test rosso nuovo: 181 rossi
+chiave salvata, font e impianto pnpm con sei commit, più uno per il lockfile. Dopo le
+correzioni il ramo non introduce nessun test rosso nuovo: 181 rossi
 contro 182 della base, tutti già presenti su main in questa macchina. Non ho fuso niente.
 
 ## 1. Cosa è cambiato
