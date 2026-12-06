@@ -16,6 +16,7 @@ interface PtyLike {
 
 interface ManagedTerminalSession {
   id: string;
+  ownerUserId: string;
   cwd: string;
   cwdLabel: string;
   mode: 'node-pty' | 'spawn-fallback';
@@ -80,12 +81,13 @@ class WebPtyManager {
     cwdInput: string,
     cols = 100,
     rows = 24,
+    ownerUserId = '',
   ): { ok: true; session: { id: string; cwdLabel: string; mode: string; createdAt: string } } | { ok: false; error: string } {
     this.reapIdleSessions();
     if (this.sessions.size >= MAX_CONCURRENT_SESSIONS) {
       // Evict oldest closed or least-recently-used session
       const oldest = [...this.sessions.values()].sort((a, b) => a.lastActivityAt - b.lastActivityAt)[0];
-      if (oldest) this.closeSession(oldest.id);
+      if (oldest) this.terminate(oldest.id);
     }
 
     const cwd = resolve(cwdInput);
@@ -126,6 +128,7 @@ class WebPtyManager {
     if (ptyInst) {
       session = {
         id,
+        ownerUserId,
         cwd,
         cwdLabel: basename(cwd) || cwd,
         mode: 'node-pty',
@@ -164,6 +167,7 @@ class WebPtyManager {
       });
       session = {
         id,
+        ownerUserId,
         cwd,
         cwdLabel: basename(cwd) || cwd,
         mode: 'spawn-fallback',
@@ -202,22 +206,28 @@ class WebPtyManager {
     };
   }
 
-  writeInput(sessionId: string, data: string): boolean {
+  private ownedBy(sessionId: string, ownerUserId: string): ManagedTerminalSession | null {
     const s = this.sessions.get(sessionId);
+    if (!s || !ownerUserId || s.ownerUserId !== ownerUserId) return null;
+    return s;
+  }
+
+  writeInput(sessionId: string, data: string, ownerUserId: string): boolean {
+    const s = this.ownedBy(sessionId, ownerUserId);
     if (!s || s.closed) return false;
     s.write(data.slice(0, 8192));
     return true;
   }
 
-  resize(sessionId: string, cols: number, rows: number): boolean {
-    const s = this.sessions.get(sessionId);
+  resize(sessionId: string, cols: number, rows: number, ownerUserId: string): boolean {
+    const s = this.ownedBy(sessionId, ownerUserId);
     if (!s || s.closed) return false;
     s.resize(cols, rows);
     return true;
   }
 
-  subscribeSse(sessionId: string, res: Response): boolean {
-    const s = this.sessions.get(sessionId);
+  subscribeSse(sessionId: string, res: Response, ownerUserId: string): boolean {
+    const s = this.ownedBy(sessionId, ownerUserId);
     if (!s) return false;
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -251,7 +261,12 @@ class WebPtyManager {
     return true;
   }
 
-  closeSession(sessionId: string): boolean {
+  closeSession(sessionId: string, ownerUserId: string): boolean {
+    if (!this.ownedBy(sessionId, ownerUserId)) return false;
+    return this.terminate(sessionId);
+  }
+
+  private terminate(sessionId: string): boolean {
     const s = this.sessions.get(sessionId);
     if (!s) return false;
     s.kill();
@@ -264,21 +279,23 @@ class WebPtyManager {
     return true;
   }
 
-  listSessions(): Array<{ id: string; cwdLabel: string; mode: string; createdAt: string; closed: boolean }> {
-    return [...this.sessions.values()].map((s) => ({
-      id: s.id,
-      cwdLabel: s.cwdLabel,
-      mode: s.mode,
-      createdAt: s.createdAt,
-      closed: s.closed,
-    }));
+  listSessions(ownerUserId: string): Array<{ id: string; cwdLabel: string; mode: string; createdAt: string; closed: boolean }> {
+    return [...this.sessions.values()]
+      .filter((s) => s.ownerUserId === ownerUserId)
+      .map((s) => ({
+        id: s.id,
+        cwdLabel: s.cwdLabel,
+        mode: s.mode,
+        createdAt: s.createdAt,
+        closed: s.closed,
+      }));
   }
 
   private reapIdleSessions(): void {
     const now = Date.now();
     for (const [id, s] of this.sessions.entries()) {
       if (s.closed || now - s.lastActivityAt > IDLE_TTL_MS) {
-        this.closeSession(id);
+        this.terminate(id);
       }
     }
   }

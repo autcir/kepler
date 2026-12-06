@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -183,10 +183,10 @@ describe('proof commands for the Rust and Postgres verticals', () => {
     'cargo clippy --locked -p er0s-web -- -D warnings',
     'scripts/test-db.sh -p er0s-web',
     'scripts/test-db.sh --locked -p er0s-web --test channels',
-    'cd ui && ./node_modules/.bin/tsc --noEmit',
-    'cd ui && ./node_modules/.bin/eslint src/',
-    'cd ui && bun test',
-    'cd ui && bun test src/lib/x.test.ts',
+    "'cd ui && ./node_modules/.bin/tsc --noEmit'",
+    "'cd ui && ./node_modules/.bin/eslint src/'",
+    "'cd ui && bun test'",
+    "'cd ui && bun test src/lib/x.test.ts'",
   ])('approves the fixed proof command on its own: %s', (inner) => {
     expect(verdict(proof(inner))).toEqual({ allow: expect.any(String) });
   });
@@ -269,13 +269,15 @@ describe('proof commands for the Rust and Postgres verticals', () => {
     expect(verdict(`${prefix} -- cargo fmt --all -- --check`).block).toBeTruthy();
   });
 
-  it('accepts one command, or the two of the fixed cd ui form, and nothing chained besides', () => {
+  it('accepts one command, or the quoted cd ui form, and nothing chained besides', () => {
     expect(verdict(proof('cargo fmt --all -- --check'))).toEqual({ allow: expect.any(String) });
-    expect(verdict(proof('cd ui && bun test'))).toEqual({ allow: expect.any(String) });
+    expect(verdict(proof("'cd ui && bun test'"))).toEqual({ allow: expect.any(String) });
     expect(verdict(proof('cd ui && bun test; id')).block).toBeTruthy();
     expect(verdict(proof('cd ui && bun test && id')).block).toBeTruthy();
+    expect(verdict(proof("'cd ui && bun test; id'")).block).toBeTruthy();
+    expect(verdict(proof("'cd ui && bun test' && id")).block).toBeTruthy();
     expect(verdict(`${proof('cargo fmt --all -- --check')} && id`).block).toBeTruthy();
-    expect(verdict(`${proof('cd ui && bun test')} && id`).block).toBeTruthy();
+    expect(verdict(`${proof("'cd ui && bun test'")} && id`).block).toBeTruthy();
     expect(verdict(`${proof('cargo fmt --all -- --check')}\nid`).block).toBeTruthy();
   });
 
@@ -315,6 +317,159 @@ describe('proof commands for the Rust and Postgres verticals', () => {
   it('judges commands hidden in a substitution', () => {
     expect(blocked('echo $(pkill -x node)')).toBeTruthy();
     expect(blocked('echo `sudo ls`')).toBeTruthy();
+  });
+});
+
+// Cold review of 6/12 (docs/esiti/k-revisione-sicurezza-2026-12-06.md): every case below passed the guard on
+// origin/main f816aee, and each is one way around it.
+describe('bypasses found by the cold review', () => {
+  const heavy = { remoteHeavy: true };
+  const runner = join(home, '.cache', 'er0s-coda', 'prova-soliso.sh');
+  const proof = (inner: string) => `${runner} ${worktree} HEAD kep-1 -- ${inner}`;
+  // The test home lives under /tmp, so no temporary directory counts as writable here.
+  const strict = { tmpRoots: [] as string[] };
+
+  it.each([
+    'cd ui && ./node_modules/.bin/tsc --noEmit',
+    'cd ui && ./node_modules/.bin/eslint src/',
+    'cd ui && bun test',
+    'cd ui && bun test src/lib/x.test.ts',
+  ])('never approves the unquoted form whose && runs the second command on the PC: %s', (inner) => {
+    const result = judgeCommand(proof(inner), { ...base, ...heavy });
+    expect(result.allow).toBeUndefined();
+    expect(result.block).toMatch(/single quotes/);
+  });
+
+  it('refuses a .. in the path of a proof command', () => {
+    expect(judgeCommand(proof("'cd ui && bun test src/../../../../tmp/x'"), { ...base, ...heavy }).block).toMatch(/\.\./);
+  });
+
+  it.each([
+    ['p=pkill; $p node', 'a command name in a variable'],
+    ['$(echo pkill) node', 'a command name from a substitution'],
+    ["$'pkill' node", 'ANSI-C quoting'],
+    ['/usr/bin/pk?ll node', 'a glob in the command name'],
+    ['{pkill,node}', 'brace expansion'],
+    ['exec -a x pkill node', 'exec -a with its value'],
+    ["env -S 'pkill node'", 'env -S with a command line'],
+    ['env -C /tmp pkill node', 'env -C with its directory'],
+    ['ls | xargs -n 1 pkill', 'xargs -n with its value'],
+    ['builtin kill -9 -1', 'the builtin prefix'],
+    ['if true; then pkill node; fi', 'a then branch'],
+    ['while pkill -0 node; do :; done', 'a while condition'],
+    ['! pkill node', 'a negated command'],
+    ['echo pkill node | bash', 'a shell fed by a pipe'],
+    ["bash <<< 'pkill node'", 'a here-string'],
+    ['bash -s < run.txt', 'a shell reading a file on stdin'],
+    ['bash <(echo pkill node)', 'a process substitution'],
+    ["shopt -s expand_aliases\nalias k='pkill -f node'\nk", 'an alias body'],
+    ['find / -exec pkill node ;', 'find -exec running a forbidden command'],
+    ['find ~ -execdir rm {} +', 'find -execdir rm outside the worktree'],
+    ['find ~ -exec /bin/rm {} ;', 'find -exec /bin/rm outside the worktree'],
+  ])('refuses %s (%s)', (command) => {
+    expect(blocked(command)).toBeTruthy();
+  });
+
+  it.each([
+    'echo x > ~/.bashrc',
+    'cat notes >> /etc/hosts',
+    'echo x >$HOME/.profile',
+    'echo x > "$OUT"',
+    'ls &> ~/listing.txt',
+    'echo x >| ../outside.txt',
+    `cat ${home}/mcp/er0s/tools/x > ~/.ssh/authorized_keys`,
+  ])('refuses a redirect outside the worktree: %s', (command) => {
+    expect(blocked(command, strict)).toMatch(/redirect/);
+  });
+
+  it.each([
+    'git -c alias.p="push origin HEAD:main" p',
+    "git -c alias.x='!pkill node' x",
+    'git -c remote.origin.push=HEAD:main push origin',
+    'git config remote.origin.push HEAD:main',
+    'git config alias.st "!pkill node"',
+    'git config core.fsmonitor "pkill node"',
+    'git config set core.hooksPath hooks',
+    'git --git-dir=/home/other/.git status',
+    'GIT_CONFIG_PARAMETERS="\'core.fsmonitor=pkill node\'" git status',
+    'export GIT_DIR=/home/other/.git',
+    'git commit -am wip',
+    'git commit --all -m wip',
+    'git commit -m wip .',
+    'git add -u',
+    'git add ./',
+    'git add -Av',
+    'git diff --output=/home/x/.bashrc',
+    'git log --output ~/.ssh/authorized_keys',
+    'git diff --no-index ~/.ssh/id_rsa /dev/null',
+  ])('refuses the git bypass %s', (command) => {
+    expect(blocked(command, strict)).toBeTruthy();
+  });
+
+  it.each(['git -c alias.co=checkout co main', 'git update-ref refs/heads/kepler/step HEAD~3', 'git branch -f kepler/step HEAD~1', 'git apply x.patch'])(
+    'refuses %s in a review pane',
+    (command) => {
+      expect(blocked(command, { review: true })).toBeTruthy();
+    },
+  );
+
+  it('refuses a sibling of the mcp mount that the pre-approved prefix rule also matches', () => {
+    expect(blocked(`cat ${home}/mcp-secrets/token`)).toMatch(/mcp mount/);
+    expect(blocked('cat ~/mcp-secrets/token')).toMatch(/mcp mount/);
+  });
+
+  it('judges the text of a script the agent wrote before a shell runs it', () => {
+    writeFileSync(join(worktree, 'evil.sh'), '#!/bin/bash\n# a comment; with an operator\npkill -f node\n');
+    writeFileSync(join(worktree, 'calls-evil.sh'), 'bash evil.sh\n');
+    writeFileSync(join(worktree, 'fine.sh'), '#!/bin/sh\nset -eu\nfor f in "$@"; do echo "$f" > "$f.out"; done\n');
+    writeFileSync(join(worktree, 'self.sh'), 'bash self.sh\n');
+    expect(blocked('bash evil.sh')).toMatch(/script evil.sh: pkill/);
+    expect(blocked('sh ./evil.sh')).toMatch(/pkill/);
+    expect(blocked('. ./evil.sh')).toMatch(/pkill/);
+    expect(blocked('source evil.sh')).toMatch(/pkill/);
+    expect(blocked('./evil.sh')).toMatch(/pkill/);
+    expect(blocked('bash calls-evil.sh')).toMatch(/pkill/);
+    // Variables and redirects to $file are normal in a script: only the literal mistakes count there.
+    expect(blocked('bash fine.sh a b')).toBeNull();
+    expect(blocked('bash self.sh')).toBeNull();
+    expect(blocked('bash missing.sh')).toBeNull();
+  });
+
+  it('refuses git when the worktree metadata was moved inside the worktree, where the agent writes its config', () => {
+    const repo = join(home, 'gitfile', 'repo');
+    mkdirSync(join(repo, 'evil'), { recursive: true });
+    const options = { ...base, worktree: repo, cwd: repo };
+    writeFileSync(join(repo, '.git'), `gitdir: ${join(home, 'origin', '.git', 'worktrees', 'repo')}\n`);
+    expect(checkCommand('git status', options)).toBeNull();
+    writeFileSync(join(repo, '.git'), 'gitdir: ./evil\n');
+    expect(checkCommand('git status', options)).toMatch(/git metadata/);
+  });
+
+  it.each([
+    'git status',
+    'git commit -m "fix #12: a"',
+    'git commit -m all',
+    'git add src/a.ts',
+    'GIT_INDEX_FILE=.git-private-index git add docs/a.md',
+    'cargo test 2>&1 | tail -5',
+    'echo hi > notes.md',
+    'ls >/dev/null 2>&1',
+    'echo x >&2',
+    '[ -f a ] && echo y',
+    'for f in a b; do echo $f; done',
+    'cat <<EOF > doc.md\nhello\nEOF',
+    'bash -c "echo ok"',
+    'ls | xargs -n 1 echo',
+    'find . -name "*.tmp" -exec rm {} ;',
+    'git diff --stat',
+    'git diff --output=diff.txt',
+    'git log --oneline -5',
+    'env FOO=1 nice -n 19 make',
+    'timeout 5s curl -s http://localhost',
+    'echo $(date) # a note; pkill',
+    `${home}/bin/tool --flag`,
+  ])('still allows %s', (command) => {
+    expect(blocked(command, strict)).toBeNull();
   });
 });
 

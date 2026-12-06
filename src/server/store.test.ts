@@ -36,6 +36,22 @@ it('starts with an empty workspace and reports unchecked connectors honestly', (
   expect(state.capabilities.find((item) => item.id === 'cap-github-mcp')).toMatchObject({ status: 'unverified' });
 });
 
+it('omits sealed integration credentials from exported operator backups', () => {
+  const store = new CommandCenterStore(join(directory, 'workspace.json'));
+  store.setIntegrationSecret('eros', 'sk-live-operator-secret-1234567890');
+  expect(store.getState().integrations.find((item) => item.id === 'eros')?.sealedSecret).toBeTruthy();
+
+  const backup = store.exportBackupSnapshot();
+  const integrations = backup.snapshot.integrations as Array<Record<string, unknown>>;
+  expect(integrations.length).toBeGreaterThan(0);
+  for (const integration of integrations) {
+    expect(integration).not.toHaveProperty('sealedSecret');
+  }
+  const serialized = JSON.stringify(backup.snapshot);
+  expect(serialized).not.toContain('sk-live-operator-secret-1234567890');
+  expect(serialized).not.toContain('autcir-enc:v1:');
+});
+
 it('clears inherited connection claims that had no verification', () => {
   const path = join(directory, 'workspace.json');
   const store = new CommandCenterStore(path);

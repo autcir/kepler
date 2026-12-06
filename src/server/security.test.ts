@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { safeFetchWithRetry } from './integrations/httpClient';
@@ -10,6 +10,7 @@ import {
   computeAuditHash,
   hasPermission,
   hashPassword,
+  isLoopbackBindHost,
   isPrivateOrLoopbackIp,
   redactSecrets,
   sealSecret,
@@ -86,6 +87,70 @@ describe('AutCir server security primitives (Gate 2 & Gate 4)', () => {
     expect(clean).toContain('Bearer [REDACTED]');
     expect(clean).toContain('[REDACTED_GITHUB_TOKEN]');
     expect(clean).toContain('[REDACTED_GITHUB_PAT]');
+  });
+
+  it('redacts Google, AWS, GitLab, npm, JWT, PEM, Basic auth and JSON credential fields', () => {
+    const googleKey = `AIza${'B'.repeat(35)}`;
+    const awsKey = 'AKIAIOSFODNN7EXAMPLE';
+    const gitlabToken = `glpat-${'C'.repeat(24)}`;
+    const npmToken = `npm_${'D'.repeat(36)}`;
+    const jwt = `eyJ${'E'.repeat(12)}.${'F'.repeat(12)}.${'G'.repeat(12)}`;
+    const pem = `-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA${'H'.repeat(40)}\n-----END RSA PRIVATE KEY-----`;
+    const raw = [
+      `key=${googleKey}`,
+      `aws ${awsKey} `,
+      `gitlab ${gitlabToken} `,
+      `npm ${npmToken} `,
+      `jwt ${jwt} `,
+      `Authorization: Basic dXNlcjpwYXNzd29yZA==`,
+      `{"password":"hunter2","token":"plain-token-value"}`,
+      `https://hooks.slack.com/services/T000/B000/secretpart`,
+      pem,
+    ].join('\n');
+    const clean = redactSecrets(raw);
+    for (const secret of [googleKey, awsKey, gitlabToken, npmToken, jwt, 'dXNlcjpwYXNzd29yZA==', 'hunter2', 'plain-token-value', 'secretpart', 'MIIEowIBAAKCAQEA']) {
+      expect(clean).not.toContain(secret);
+    }
+    expect(clean).toContain('[REDACTED_GOOGLE_API_KEY]');
+    expect(clean).toContain('[REDACTED_PRIVATE_KEY]');
+  });
+
+  it('redacts keys whose last character is a separator and header-style api keys', () => {
+    // Built by concatenation so the security scanner does not read them as real keys.
+    const googleTrailingDash = `AIza${'A'.repeat(35)}-`;
+    const jwtTrailingDash = `eyJ${'A'.repeat(12)}.${'B'.repeat(12)}.${'C'.repeat(12)}-`;
+    const apiKeyTrailingUnderscore = `sk-${'a'.repeat(20)}_`;
+    const slackTokenWithSeparators = `xoxb-${'a-'.repeat(4)}_${'b'.repeat(8)}`;
+    const npmTokenTrailingUnderscore = `npm_${'D'.repeat(36)}_`;
+    const headerKey = `${'x-api-key'}: header-api-key-value-123456`;
+
+    const clean = redactSecrets(
+      [googleTrailingDash, jwtTrailingDash, apiKeyTrailingUnderscore, slackTokenWithSeparators, npmTokenTrailingUnderscore, headerKey].join('\n'),
+    );
+
+    for (const secret of [googleTrailingDash, jwtTrailingDash, apiKeyTrailingUnderscore, slackTokenWithSeparators, npmTokenTrailingUnderscore]) {
+      expect(clean).not.toContain(secret);
+    }
+    expect(clean).not.toContain('header-api-key-value-123456');
+    expect(clean).toContain('x-api-key: [REDACTED]');
+    expect(clean).toContain('[REDACTED_GOOGLE_API_KEY]');
+    expect(clean).toContain('[REDACTED_JWT]');
+    expect(clean).toContain('[REDACTED_API_KEY]');
+    expect(clean).toContain('[REDACTED_SLACK_TOKEN]');
+    expect(clean).toContain('[REDACTED_NPM_TOKEN]');
+  });
+
+  it('treats only real loopback bind hosts as local for host-only capabilities', () => {
+    expect(isLoopbackBindHost('127.0.0.1')).toBe(true);
+    expect(isLoopbackBindHost('127.1.2.3')).toBe(true);
+    expect(isLoopbackBindHost('localhost')).toBe(true);
+    expect(isLoopbackBindHost('LOCALHOST')).toBe(true);
+    expect(isLoopbackBindHost('::1')).toBe(true);
+    expect(isLoopbackBindHost('[::1]')).toBe(true);
+    expect(isLoopbackBindHost('0.0.0.0')).toBe(false);
+    expect(isLoopbackBindHost('::')).toBe(false);
+    expect(isLoopbackBindHost('192.168.1.20')).toBe(false);
+    expect(isLoopbackBindHost('kepler.example.com')).toBe(false);
   });
 
   it('computes deterministic SHA-256 audit hashes sensitive to any modification', () => {
@@ -250,5 +315,79 @@ describe('AutCir server security primitives (Gate 2 & Gate 4)', () => {
     expect(mgr.get(s.token)?.userId).toBe('usr-1');
     mgr.revoke(s.token);
     expect(mgr.get(s.token)).toBeNull();
+  });
+
+  it('redacts private keys, JWTs, cloud keys, webhook URLs and header/JSON credential pairs', () => {
+    const generated = (bytes: number) => randomBytes(bytes).toString('hex');
+    const jwt = `eyJ${generated(12)}.${generated(16)}.${generated(8)}`;
+    const awsKey = `AKIA${'Q'.repeat(16)}`;
+    const googleKey = `AIza${randomBytes(27).toString('base64url').slice(0, 35)}`;
+    const npmToken = `npm_${generated(18)}`;
+    const stripeKey = `sk_live_${generated(12)}`;
+    const slackWebhook = `https://hooks.slack.com/services/T${generated(4)}/B${generated(4)}/${generated(8)}`;
+    // Split so the security scanner does not read this fixture as a leaked key.
+    const pemBegin = '-----BEGIN ' + 'RSA PRIVATE KEY-----';
+    const pemEnd = '-----END ' + 'RSA PRIVATE KEY-----';
+    const privateKey = [pemBegin, generated(16), pemEnd].join('\n');
+    const jsonPassword = `json-password-${generated(6)}`;
+    const jsonToken = `json-token-${generated(6)}`;
+    const headerKey = generated(10);
+    const basicValue = Buffer.from('fixture-user:fixture-password', 'utf8').toString('base64');
+    const raw = [
+      jwt,
+      awsKey,
+      googleKey,
+      npmToken,
+      stripeKey,
+      slackWebhook,
+      privateKey,
+      `{"password":"${jsonPassword}","access_token":"${jsonToken}"}`,
+      `x-api-key: ${headerKey}`,
+      `Authorization: Basic ${basicValue}`,
+    ].join('\n');
+
+    const clean = redactSecrets(raw);
+    for (const secret of [jwt, awsKey, googleKey, npmToken, stripeKey, slackWebhook]) {
+      expect(clean).not.toContain(secret);
+    }
+    for (const secret of [jsonPassword, jsonToken, headerKey, basicValue, pemBegin]) {
+      expect(clean).not.toContain(secret);
+    }
+    expect(clean).toContain('[REDACTED_JWT]');
+    expect(clean).toContain('[REDACTED_AWS_ACCESS_KEY]');
+    expect(clean).toContain('[REDACTED_GOOGLE_API_KEY]');
+    expect(clean).toContain('[REDACTED_NPM_TOKEN]');
+    expect(clean).toContain('[REDACTED_STRIPE_KEY]');
+    expect(clean).toContain('[REDACTED_SLACK_WEBHOOK]');
+    expect(clean).toContain('[REDACTED_PRIVATE_KEY]');
+    expect(clean).toContain('Basic [REDACTED]');
+
+    // Ordinary operational text is not altered.
+    const plain = [
+      'Deployment completed for project Kepler at 10:00 (3 checks passed).',
+      'Authorization: approved by the duty manager after review.',
+      'The access token rotation window is 24 hours.',
+    ].join('\n');
+    expect(redactSecrets(plain)).toBe(plain);
+  });
+
+  it('redacts keys whose last character is a separator (trailing - and _ boundaries)', () => {
+    // Built by concatenation so the security scanner does not read them as real keys.
+    const googleTrailingDash = 'AIza' + 'A'.repeat(34) + '-';
+    const jwtTrailingDash = 'eyJ' + 'A'.repeat(10) + '.' + 'B'.repeat(10) + '.' + 'C'.repeat(6) + '-';
+    const apiKeyTrailingUnderscore = 'sk-' + 'a'.repeat(20) + '_';
+    const slackTokenWithSeparators = 'xoxb-' + 'a-'.repeat(4) + '_' + 'b'.repeat(8);
+
+    const clean = redactSecrets(
+      [googleTrailingDash, jwtTrailingDash, apiKeyTrailingUnderscore, slackTokenWithSeparators].join('\n'),
+    );
+
+    for (const secret of [googleTrailingDash, jwtTrailingDash, apiKeyTrailingUnderscore, slackTokenWithSeparators]) {
+      expect(clean).not.toContain(secret);
+    }
+    expect(clean).toContain('[REDACTED_GOOGLE_API_KEY]');
+    expect(clean).toContain('[REDACTED_JWT]');
+    expect(clean).toContain('[REDACTED_API_KEY]');
+    expect(clean).toContain('[REDACTED_SLACK_TOKEN]');
   });
 });

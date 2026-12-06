@@ -18,6 +18,18 @@ describe('selectClaudeModel', () => {
 
   it('accepts an explicit safe alias', () => {
     expect(selectClaudeModel('v02-backend', 'opus')).toBe('opus');
+    expect(selectClaudeModel('v02-backend', 'haiku')).toBe('haiku');
+    expect(selectClaudeModel('v02-backend', 'claude-sonnet-5-5')).toBe('claude-sonnet-5-5');
+  });
+
+  // Cold review 6/12: a denylist on "fable" let through aliases the CLI resolves on its own.
+  it.each(['default', 'best', 'opusplan', 'sonnet[1m]', 'gpt-5', 'claude-mythos-1', 'f\u0061ble'])('never passes the alias %s to the CLI', (alias) => {
+    expect(selectClaudeModel('v02-backend', alias)).toBe('sonnet');
+  });
+
+  it('keeps Opus on a review vertical whatever the profile asks', () => {
+    expect(selectClaudeModel('v04-security', 'haiku')).toBe('opus');
+    expect(selectClaudeModel('v09-code-review', 'sonnet')).toBe('opus');
   });
 });
 
@@ -36,6 +48,11 @@ describe('buildClaudeLaunchArgs', () => {
     expect(joined).not.toContain('.mcp.json');
     expect(args[args.indexOf('--mcp-config') + 1]).toBe('/home/u/.vdo/mcp/hsess-1/mcp.json');
     expect(args).toContain('--strict-mcp-config');
+  });
+
+  it('loads settings only from the user file and the protected --settings file, never from the worktree', () => {
+    const args = buildClaudeLaunchArgs({ id: 'v02-backend' }, undefined, undefined, '/home/u/.vdo/guard/hsess-1/settings.json');
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('user');
   });
 
   it('still passes strict mode with no file, so a worktree .mcp.json is ignored', () => {

@@ -939,8 +939,8 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
   );
 
   // 8D. Real Live Interactive Web Terminal (PTY / SSE Stream)
-  router.get('/workspace/pty/sessions', requireRead, (_req: AuthedReq, res: Response) => {
-    res.json({ sessions: webPtyManager.listSessions() });
+  router.get('/workspace/pty/sessions', requireRead, (req: AuthedReq, res: Response) => {
+    res.json({ sessions: webPtyManager.listSessions(req.autcirUser!.id) });
   });
 
   router.post(
@@ -955,7 +955,7 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
       const cwd = found?.root ?? resolve(process.cwd());
       const cols = typeof req.body?.cols === 'number' ? req.body.cols : 100;
       const rows = typeof req.body?.rows === 'number' ? req.body.rows : 24;
-      const created = webPtyManager.createSession(cwd, cols, rows);
+      const created = webPtyManager.createSession(cwd, cols, rows, req.autcirUser!.id);
       if (!created.ok) {
         res.status(400).json({ error: created.error });
         return;
@@ -966,7 +966,7 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
 
   router.get('/workspace/pty/sessions/:id/stream', requireRead, (req: AuthedReq, res: Response) => {
     const id = str(req.params.id, 60);
-    if (!webPtyManager.subscribeSse(id, res)) {
+    if (!webPtyManager.subscribeSse(id, res, req.autcirUser!.id)) {
       res.status(404).json({ error: 'Terminal session not found.' });
     }
   });
@@ -977,7 +977,7 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
     (req: AuthedReq, res: Response) => {
       const id = str(req.params.id, 60);
       const data = typeof req.body?.data === 'string' ? req.body.data : '';
-      if (!webPtyManager.writeInput(id, data)) {
+      if (!webPtyManager.writeInput(id, data, req.autcirUser!.id)) {
         res.status(404).json({ error: 'Terminal session is closed or not found.' });
         return;
       }
@@ -992,7 +992,7 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
       const id = str(req.params.id, 60);
       const cols = typeof req.body?.cols === 'number' ? req.body.cols : 100;
       const rows = typeof req.body?.rows === 'number' ? req.body.rows : 24;
-      webPtyManager.resize(id, cols, rows);
+      webPtyManager.resize(id, cols, rows, req.autcirUser!.id);
       res.json({ ok: true });
     },
   );
@@ -1002,7 +1002,7 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
     requirePerm('runs:manage', 'workspace_shell'),
     (req: AuthedReq, res: Response) => {
       const id = str(req.params.id, 60);
-      webPtyManager.closeSession(id);
+      webPtyManager.closeSession(id, req.autcirUser!.id);
       res.json({ ok: true });
     },
   );

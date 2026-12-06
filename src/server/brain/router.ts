@@ -578,6 +578,8 @@ export function createBrainRouter(store: CommandCenterStore, helpers: BrainRoute
         title: `[Brain System 3] ${prompt.slice(0, 88)}`,
         requesterName: `AutCir Brain (for ${user.name})`,
         requesterType: 'agent',
+        // The person who asked the Brain for the risky work cannot also clear its gate.
+        requesterUserId: user.id,
         projectId: project?.id,
         resource: project ? `${project.key} (${project.environment})` : 'workspace',
         riskLevel: classification.risk.riskLevel,

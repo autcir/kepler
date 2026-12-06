@@ -6,7 +6,7 @@ import { createApiRouter } from './src/server/api';
 import { AutonomousGovernorDaemon } from './src/server/autonomous/daemon';
 import { HerdrLiveMonitor } from './src/server/integrations/herdrLiveMonitor';
 import { shutdownMcpStdioPool } from './src/server/integrations/mcpStdio';
-import { configureVaultKeyFile } from './src/server/security';
+import { configureVaultKeyFile, isLoopbackBindHost } from './src/server/security';
 import { CommandCenterStore } from './src/server/store';
 
 function resolveServerArgs(): { port: number; host: string } {
@@ -98,7 +98,16 @@ async function startServer(): Promise<void> {
   const herdrMonitor = new HerdrLiveMonitor(store, 4500);
   herdrMonitor.start();
 
-  app.use('/api/v1', createApiRouter(store, undefined, daemon, { allowHostWorkspace: ['127.0.0.1', 'localhost', '::1', '0.0.0.0'].includes(host) }));
+  // Host-only capabilities (file editor, shell, PTY) stay off when the server is
+  // reachable from other machines. Binding 0.0.0.0/:: is not loopback: allow it
+  // only with an explicit operator opt-in.
+  const allowHostWorkspace = process.env.KEPLER_ALLOW_HOST_WORKSPACE === 'true' || isLoopbackBindHost(host);
+  if (!allowHostWorkspace) {
+    console.warn(
+      `[Kepler] Host workspace controls are disabled because the server binds ${host}. Set KEPLER_ALLOW_HOST_WORKSPACE=true only on a machine you control.`,
+    );
+  }
+  app.use('/api/v1', createApiRouter(store, undefined, daemon, { allowHostWorkspace }));
 
   const isProd = process.env.NODE_ENV === 'production';
   const webDist = resolve(process.cwd(), 'out', 'web');

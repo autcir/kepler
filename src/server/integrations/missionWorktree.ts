@@ -8,8 +8,12 @@ import { redactSecrets } from '../security';
 
 const execFileAsync = promisify(execFile);
 
+// The agent writes inside the worktree; if it points the worktree's .git at a directory of its own, that config
+// would run programs here as the Kepler user. Hooks and the fsmonitor hook never run from these calls.
+const SAFE_GIT_CONFIG = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+
 function git(cwd: string, args: string[]): string {
-  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-C', cwd, ...args], {
+  return execFileSync('git', [...SAFE_GIT_CONFIG, '-C', cwd, ...args], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 15_000,
@@ -17,7 +21,7 @@ function git(cwd: string, args: string[]): string {
 }
 
 async function gitAsync(cwd: string, args: string[], timeoutMs = 20_000): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['-c', 'core.hooksPath=/dev/null', '-C', cwd, ...args], {
+  const { stdout } = await execFileAsync('git', [...SAFE_GIT_CONFIG, '-C', cwd, ...args], {
     encoding: 'utf8',
     timeout: timeoutMs,
     maxBuffer: 4 * 1024 * 1024,
@@ -185,7 +189,7 @@ export function inspectMissionDiff(workingDirectory: string, baseCommitSha: stri
   ]);
   const diffCheck = spawnSync(
     'git',
-    ['-C', workingDirectory, 'diff', '--no-ext-diff', '--no-textconv', '--check', baseCommitSha, '--'],
+    [...SAFE_GIT_CONFIG, '-C', workingDirectory, 'diff', '--no-ext-diff', '--no-textconv', '--check', baseCommitSha, '--'],
     {
       encoding: 'utf8',
       timeout: 15_000,

@@ -12,7 +12,7 @@ import type {
   RiskLevel,
   TaskPriority,
 } from '../../shared/commandCenter';
-import { redactSecrets, validateExternalUrl } from '../security';
+import { redactSecrets, selfApprovalBlocked, validateExternalUrl } from '../security';
 import type { CommandCenterStore, StoredUser } from '../store';
 import { runAutCirModelBenchmark } from './benchmarkHarness';
 import { runContinuousEngineeringScan } from './continuousEngineering';
@@ -235,6 +235,7 @@ export function createGovernorRouter(store: CommandCenterStore, helpers: Governo
         title: `Governor Decision Gate: ${title}`,
         requesterName: user.name,
         requesterType: proposedBy === 'human' ? 'user' : 'agent',
+        requesterUserId: proposedBy === 'human' ? user.id : undefined,
         projectId,
         resource: `governor:decision:${responsibility.toLowerCase()}`,
         riskLevel,
@@ -319,6 +320,23 @@ export function createGovernorRouter(store: CommandCenterStore, helpers: Governo
     }
     if (decision.policyEvaluation.verdict === 'deny') {
       res.status(400).json({ error: 'Policy-denied decisions cannot be authorized without modifying policy or tool scope.' });
+      return;
+    }
+
+    // A decision proposed by a person is not authorized by that same person while another approver exists.
+    const linkedApproval = decision.approvalId ? state.approvals.find((a) => a.id === decision.approvalId) : undefined;
+    if (selfApprovalBlocked(linkedApproval?.requesterUserId, user.id, state.users, (u) => canAccessProjectId(u, decision.projectId))) {
+      store.appendAudit({
+        actorUserId: user.id,
+        actorEmail: user.email,
+        actorRole: user.role,
+        action: 'governor:decision:self_authorization_denied',
+        resourceType: 'governor_decision',
+        resourceId: decision.id,
+        outcome: 'denied',
+        details: `Blocked self-authorization of decision "${decision.title}": the proposer cannot authorize it while another approver exists`,
+      });
+      res.status(403).json({ error: 'Self-approval is blocked: the proposer cannot authorize their own decision while another approver exists' });
       return;
     }
 

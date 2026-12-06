@@ -42,7 +42,7 @@
 | Manage Policies, Budgets & Team Roles | Yes | Yes | No | No | No | No | No |
 | View Immutable Audit Logs | Yes | Yes | Yes | No | Yes | Yes | No |
 
-Every denied request returns `403 Forbidden` and appends a `denied` record to the immutable audit log.
+Every denied request returns `403 Forbidden` and appends a `denied` record to the immutable audit log. Approval independence is enforced in code: the account that opened an approval (`requesterUserId`) cannot decide it, and a Governor decision proposed by a person cannot be authorized by that same person, while another active account with `approvals:decide` can see the approval's project. With a single eligible approver (one person working alone) that person still decides, so a gate never becomes impossible to clear.
 
 ---
 
@@ -50,6 +50,9 @@ Every denied request returns `403 Forbidden` and appends a `denied` record to th
 
 - **Input Validation**: All request bodies are strictly validated for types, allowed enum values, string lengths, and identifier formats (e.g., GitHub `owner/repo` regex `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`).
 - **Safe Rendering**: React JSX escaping is used everywhere; Markdown rendering sanitizes/escapes raw HTML and restricts clickable links to `https:` and `http:` schemes (blocking `javascript:` and `data:` URIs).
-- **Dependency Audit (`bun audit` Baseline)**:
-  - Observed 1 moderate advisory: `minimatch` (`GHSA-g3hv-75wg-m249`) transitive inside `electron-builder` packaging tooling. Not loaded by the web BFF or Electron renderer runtime.
-  - Added dependencies (`express`, `@types/express`, `tsx`) are minimal, industry-standard server dependencies required for the Express + Vite BFF architecture.
+- **Client identity and rate limits**: Sockets, not request headers, identify a client by default. `X-Forwarded-For` is honoured only when `AUTCIR_TRUST_PROXY=true`, and then only its rightmost hop (the address the appending proxy saw), so a client cannot reset the API rate limit or the sign-in lockout by spoofing the header.
+- **Host workspace controls**: the file editor, shell and PTY are on only when the server binds a loopback address, or with `KEPLER_ALLOW_HOST_WORKSPACE=true`; `0.0.0.0` is not loopback. A PTY session belongs to the user who opened it.
+- **Dependency Audit (2026-12-06)**: evidence, commands and exit codes are in [`docs/audit/V04-DEPENDENCIES-RBAC-REDACTION-2026-12-06.md`](../audit/V04-DEPENDENCIES-RBAC-REDACTION-2026-12-06.md).
+  - `pnpm audit --prod`: no advisory in the graph the pnpm lockfile describes, but that lockfile omits `@google/genai`, so the result is not a reliable production check.
+  - `bun audit --prod`: one high advisory, `ws@8.21.0` (`GHSA-37g9-w4hg-h9qr`), reachable from `@google/genai`. `bun audit` over the whole tree reports 24 advisories (20 high, 4 moderate), mostly in `electron-builder` packaging tooling (`tar`, `minimatch`, `glob`) and `cross-spawn` (Windows-only).
+  - `pnpm-lock.yaml` is out of sync with `package.json` (`@google/genai` is missing) and `pnpm-workspace.yaml` has no `packages` field; `pnpm install --frozen-lockfile` therefore cannot reproduce the tree. Both need an owner-approved dependency change, not a silent edit.

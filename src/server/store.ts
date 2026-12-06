@@ -642,6 +642,7 @@ export class CommandCenterStore {
       ...this.state,
       // Never include raw password hashes or sealed secrets in downloadable operator backups
       users: this.state.users.map((u) => this.toPublicUser(u)),
+      integrations: this.state.integrations.map(({ sealedSecret: _sealed, ...integration }) => integration),
       sealedModelSecrets: {},
       sealedMcpSecrets: {},
       otlpConfig: { endpointUrl: this.state.otlpConfig.endpointUrl },

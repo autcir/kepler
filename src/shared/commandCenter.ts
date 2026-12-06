@@ -314,6 +314,8 @@ export interface Approval {
   title: string;
   requesterName: string;
   requesterType: 'user' | 'agent';
+  /** Account that opened the request, when a signed-in person did. Used to block self-approval. */
+  requesterUserId?: string;
   projectId?: string;
   repositoryId?: string;
   runId?: string;

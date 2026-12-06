@@ -45,6 +45,7 @@ import {
   parseCookieHeader,
   redactSecrets,
   sanitizeHttpUrl,
+  selfApprovalBlocked,
   timingSafeStringEqual,
   validateExternalUrl,
   validateGitHubRepoSlug,
@@ -96,9 +97,16 @@ function nowIso(): string {
 }
 
 function clientIp(req: Request): string {
+  // X-Forwarded-For is chosen by the caller unless a reverse proxy rewrites it.
+  // Trusting it by default let a client reset every rate-limit and lockout bucket
+  // by sending a new address on each attempt. Honour the header only when the
+  // deployment opts in, and then take the rightmost hop: an appending proxy
+  // (nginx $proxy_add_x_forwarded_for) appends the address it actually saw, while
+  // anything to its left is client-supplied.
   const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.trim()) {
-    return fwd.split(',')[0].trim();
+  if (process.env.AUTCIR_TRUST_PROXY === 'true' && typeof fwd === 'string' && fwd.trim()) {
+    const hops = fwd.split(',').map((hop) => hop.trim()).filter(Boolean);
+    if (hops.length > 0) return hops[hops.length - 1];
   }
   return req.socket.remoteAddress || 'unknown';
 }
@@ -2100,6 +2108,7 @@ export function createApiRouter(
       title,
       requesterName: str(req.body?.requesterName, 100) || user.name,
       requesterType: req.body?.requesterType === 'agent' ? 'agent' : 'user',
+      requesterUserId: user.id,
       projectId,
       repositoryId: str(req.body?.repositoryId, 64) || undefined,
       runId: str(req.body?.runId, 64) || undefined,
@@ -2149,6 +2158,21 @@ export function createApiRouter(
     }
     if (!canAccessProjectId(req.autcirUser!, approval.projectId)) {
       denyProjectAccess(req.autcirUser!, res, 'approval', approval.id, approval.projectId);
+      return;
+    }
+    // Independence of review: the requester cannot decide their own request while another eligible approver exists.
+    if (selfApprovalBlocked(approval.requesterUserId, req.autcirUser!.id, store.getState().users, (u) => canAccessProjectId(u, approval.projectId))) {
+      store.appendAudit({
+        actorUserId: req.autcirUser!.id,
+        actorEmail: req.autcirUser!.email,
+        actorRole: req.autcirUser!.role,
+        action: 'approval:self_approval_denied',
+        resourceType: 'approval',
+        resourceId: approval.id,
+        outcome: 'denied',
+        details: `Blocked self-approval of "${approval.title}": the requester cannot decide their own request while another approver exists`,
+      });
+      res.status(403).json({ error: 'Self-approval is blocked: the requester cannot decide their own approval while another approver exists' });
       return;
     }
     if (approval.status !== 'pending') {
@@ -2889,11 +2913,29 @@ export function createApiRouter(
   );
 
   router.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(error);
+      return;
+    }
     if (error instanceof WorkspaceWriteConflict) {
       res.status(409).json({ error: error.message });
       return;
     }
-    next(error);
+    // A client mistake (unparsable JSON, body over the limit, unsupported media
+    // type) carries a 4xx status from Express. Keep the status so callers can
+    // react, but return a fixed label: the raw message can quote request data.
+    const candidate = error as { status?: unknown; statusCode?: unknown } | null;
+    const declared = candidate && typeof candidate.status === 'number' ? candidate.status : candidate?.statusCode;
+    if (typeof declared === 'number' && declared >= 400 && declared < 500) {
+      const label =
+        declared === 413 ? 'Payload too large' : declared === 415 ? 'Unsupported media type' : declared === 400 ? 'Bad request' : 'Request rejected';
+      res.status(declared).json({ error: label });
+      return;
+    }
+    // Never echo a raw error (it can carry credentials from an upstream call) to the client.
+    const message = error instanceof Error ? error.message : 'Unexpected error';
+    console.error(`[api] ${redactSecrets(message)}`);
+    res.status(500).json({ error: 'Internal server error' });
   });
 
   return router;
