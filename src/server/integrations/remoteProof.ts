@@ -104,12 +104,15 @@ export function resolveWorktreeStep(input: {
   headSha?: string;
   registryPath?: string;
   logRoot?: string;
-}): { status: WorktreeStepStatus; proof?: RemoteProofOutcome } {
+  /** G-PRONTO-FILE: whether the tests of the touched files were seen green. Absent means not assessed. */
+  readiness?: { ok: boolean; reason?: string };
+}): { status: WorktreeStepStatus; proof?: RemoteProofOutcome; notReady?: string } {
   if (!input.committed) return { status: input.errorsInText > 0 ? 'failed' : 'review_required' };
-  if (!input.proofLabel) return { status: 'completed' };
+  const notReady = input.readiness && !input.readiness.ok ? (input.readiness.reason ?? 'not ready') : undefined;
+  if (!input.proofLabel) return notReady ? { status: 'review_required', notReady } : { status: 'completed' };
   const proof: RemoteProofOutcome = input.headSha
     ? readRemoteProofOutcome(input.proofLabel, input.headSha, { registryPath: input.registryPath, logRoot: input.logRoot })
     : { state: 'missing', summary: 'The commit the pane finished on cannot be read, so its proof cannot be matched.' };
-  if (proof.state === 'green') return { status: 'completed', proof };
+  if (proof.state === 'green') return notReady ? { status: 'review_required', proof, notReady } : { status: 'completed', proof };
   return { status: proof.state === 'red' ? 'failed' : 'review_required', proof };
 }

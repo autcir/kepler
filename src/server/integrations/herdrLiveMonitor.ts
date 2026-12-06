@@ -30,7 +30,8 @@ import { machineWaitReason, readMachine, runningHeavyPanes } from './machineLoad
 import { hasCommitsSince, headCommitSha, cleanupMissionWorktree } from './missionWorktree';
 import { removeProtectedMcpConfig } from './protectedMcpConfig';
 import { removeProtectedGuardConfig } from './protectedGuardConfig';
-import { resolveWorktreeStep } from './remoteProof';
+import { assessReadiness } from '../guards/readyGate';
+import { readRemoteProofOutcome, resolveWorktreeStep } from './remoteProof';
 import { dispatchOperationalAlert, emitOtelSpan } from './telemetryAndAlerts';
 
 function nowIso(): string {
@@ -842,7 +843,19 @@ export class HerdrLiveMonitor {
     const errorsInText = evidence.errorsDetected.length;
     // A vertical that proves on soliso closes only with a commit and a green proof on that exact commit.
     const headSha = committed && session.remoteProofLabel ? headCommitSha(session.workingDirectory) : undefined;
-    const resolved = resolveWorktreeStep({ committed, errorsInText, proofLabel: session.remoteProofLabel, headSha });
+    // G-PRONTO-FILE: a committed branch is ready only with the tests of the files it touches seen green, and a new
+    // route with its tool and its roles row. The proof log of the exact commit counts as one of the sources.
+    const proofLabel = session.remoteProofLabel;
+    const readiness =
+      committed && hasWorktree
+        ? assessReadiness({
+            workingDirectory: session.workingDirectory,
+            baseCommitSha: session.baseCommitSha ?? '',
+            terminalText: session.terminalBuffer.map((line) => line.text).join('\n'),
+            proofLogPath: proofLabel && headSha ? readRemoteProofOutcome(proofLabel, headSha).logPath : undefined,
+          })
+        : undefined;
+    const resolved = resolveWorktreeStep({ committed, errorsInText, proofLabel, headSha, readiness });
     const proof = resolved.proof;
     if (hasWorktree) {
       step.status = resolved.status;
@@ -851,7 +864,9 @@ export class HerdrLiveMonitor {
     }
     step.completedAt = step.status === 'completed' ? ts : undefined;
     step.stallWarnedForActivityAt = undefined;
-    step.outputSummary = proof && step.status !== 'completed'
+    step.outputSummary = resolved.notReady
+      ? `Herdr ${session.cliName} (${session.paneId}) committed, but the step is not done: ${resolved.notReady}.`
+      : proof && step.status !== 'completed'
       ? `Herdr ${session.cliName} (${session.paneId}) committed, but the step is not done: ${proof.summary}`
       : proof
         ? `Herdr ${session.cliName} (${session.paneId}) finished with a commit and ${proof.summary}`

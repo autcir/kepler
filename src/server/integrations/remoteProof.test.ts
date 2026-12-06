@@ -102,6 +102,15 @@ describe('step status for a worktree pane', () => {
     expect(done.proof?.state).toBe('green');
   });
 
+  it('keeps a committed step open when the tests of the touched files were not seen green (G-PRONTO-FILE)', () => {
+    const notReady = { ok: false, reason: 'not ready: 1 test file of the touched files not seen green in the round (src/a.test.ts)' };
+    const noProof = resolveWorktreeStep({ committed: true, errorsInText: 0, readiness: notReady });
+    expect(noProof.status).toBe('review_required');
+    expect(noProof.notReady).toContain('not ready');
+    expect(resolveWorktreeStep({ committed: true, errorsInText: 0, readiness: { ok: true } }).status).toBe('completed');
+    expect(resolveWorktreeStep({ committed: true, errorsInText: 0 }).status).toBe('completed');
+  });
+
   it('does not close a proof step when the commit cannot be read', () => {
     expect(resolveWorktreeStep({ committed: true, errorsInText: 0, proofLabel: 'kep-7' }).status).toBe('review_required');
   });
