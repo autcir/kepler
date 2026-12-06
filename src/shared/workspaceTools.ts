@@ -1,41 +1,4 @@
-export const WORKSPACE_AUTO_UPDATE_KEY = 'kepler:workspace-auto-update';
-
-export interface McpRegistryEntry {
-  name: string;
-  version: string;
-  description: string;
-  source?: string;
-  remote?: string;
-}
-
-export interface OpenVsxExtension {
-  namespace: string;
-  name: string;
-  version: string;
-  title: string;
-  description: string;
-}
-
-export interface DockerContainer {
-  ID: string;
-  Names: string;
-  Image: string;
-  Status: string;
-  State: string;
-  Ports?: string;
-}
-
-export interface GitHubWorkspace {
-  repository: {
-    nameWithOwner: string;
-    url: string;
-    description?: string | null;
-    hasIssuesEnabled: boolean;
-  };
-  pulls: Array<{ number: number; title: string; state: string; url: string }>;
-  issues: Array<{ number: number; title: string; state: string; url: string }>;
-  runs: Array<{ displayTitle: string; status: string; conclusion?: string | null; url: string }>;
-}
+export const WORKSPACE_AUTO_UPDATE_KEY = 'kepler_workspace_auto_update';
 
 export interface WorkspaceUpdateInfo {
   current: string;
@@ -47,28 +10,68 @@ export interface WorkspaceUpdateInfo {
   };
 }
 
+export interface GitHubWorkspace {
+  repository: {
+    nameWithOwner: string;
+    url: string;
+    description?: string;
+    hasIssuesEnabled?: boolean;
+  };
+  pulls: Array<{ number: number; title: string; state: string; url: string }>;
+  issues: Array<{ number: number; title: string; state: string; url: string }>;
+  runs: Array<{ displayTitle: string; status: string; conclusion?: string | null; url: string }>;
+}
+
+export interface DockerContainer {
+  ID: string;
+  Names: string;
+  Image: string;
+  State: string;
+  Status: string;
+  Ports?: string;
+}
+
+export interface OpenVsxExtension {
+  namespace: string;
+  name: string;
+  version: string;
+  title: string;
+  description: string;
+}
+
+export interface McpRegistryEntry {
+  name: string;
+  version: string;
+  description: string;
+  source?: string;
+  remote?: string;
+}
+
 export type ComparableReleaseVersion = [number, number, number, number];
 
-export function releaseVersion(version: string): ComparableReleaseVersion | null {
-  const trimmed = version.trim().replace(/^v/, '');
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-(?:[a-zA-Z-]+\.)?(\d+))?$/.exec(trimmed);
+export function releaseVersion(raw: string): ComparableReleaseVersion | null {
+  const match = raw.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/);
   if (!match) return null;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-  const pre = match[4] !== undefined ? Number(match[4]) : trimmed.includes('-') ? 0 : Infinity;
-  if (![major, minor, patch].every(Number.isSafeInteger)) return null;
-  return [major, minor, patch, pre];
+  return [
+    Number(match[1]),
+    Number(match[2]),
+    Number(match[3]),
+    match[4] !== undefined ? Number(match[4]) : Infinity,
+  ];
 }
 
 export function compareReleaseVersions(a: ComparableReleaseVersion, b: ComparableReleaseVersion): number {
   for (let i = 0; i < 4; i += 1) {
-    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    if (a[i] !== b[i]) return a[i] - b[i];
   }
   return 0;
 }
 
 export function workspaceAppImageNames(version: string): string[] {
-  const clean = version.trim().replace(/^v/, '');
-  return [`Kepler-${clean}-x86_64.AppImage`, `Kepler-${clean}.AppImage`];
+  return [
+    `Kepler-${version}.AppImage`,
+    `Kepler-${version}-x86_64.AppImage`,
+    `kepler-${version}.AppImage`,
+    `kepler-${version}-x86_64.AppImage`,
+  ];
 }

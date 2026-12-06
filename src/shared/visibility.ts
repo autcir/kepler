@@ -2,6 +2,7 @@ let appVisible = true;
 const listeners = new Set<(visible: boolean) => void>();
 
 export function setAppVisible(visible: boolean): void {
+  if (appVisible === visible) return;
   appVisible = visible;
   for (const listener of listeners) {
     try {
