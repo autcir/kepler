@@ -45,6 +45,7 @@ import {
   parseCookieHeader,
   redactSecrets,
   sanitizeHttpUrl,
+  selfApprovalBlocked,
   timingSafeStringEqual,
   validateExternalUrl,
   validateGitHubRepoSlug,
@@ -2107,6 +2108,7 @@ export function createApiRouter(
       title,
       requesterName: str(req.body?.requesterName, 100) || user.name,
       requesterType: req.body?.requesterType === 'agent' ? 'agent' : 'user',
+      requesterUserId: user.id,
       projectId,
       repositoryId: str(req.body?.repositoryId, 64) || undefined,
       runId: str(req.body?.runId, 64) || undefined,
@@ -2156,6 +2158,21 @@ export function createApiRouter(
     }
     if (!canAccessProjectId(req.autcirUser!, approval.projectId)) {
       denyProjectAccess(req.autcirUser!, res, 'approval', approval.id, approval.projectId);
+      return;
+    }
+    // Independence of review: the requester cannot decide their own request while another eligible approver exists.
+    if (selfApprovalBlocked(approval.requesterUserId, req.autcirUser!.id, store.getState().users, (u) => canAccessProjectId(u, approval.projectId))) {
+      store.appendAudit({
+        actorUserId: req.autcirUser!.id,
+        actorEmail: req.autcirUser!.email,
+        actorRole: req.autcirUser!.role,
+        action: 'approval:self_approval_denied',
+        resourceType: 'approval',
+        resourceId: approval.id,
+        outcome: 'denied',
+        details: `Blocked self-approval of "${approval.title}": the requester cannot decide their own request while another approver exists`,
+      });
+      res.status(403).json({ error: 'Self-approval is blocked: the requester cannot decide their own approval while another approver exists' });
       return;
     }
     if (approval.status !== 'pending') {

@@ -386,6 +386,31 @@ describe('Phase 8 — Central Brain, Verticals, Memory & Model Router HTTP APIs'
     expect(completeOk.status).toBe(200);
     expect((completeOk.data.plan as { stage: string }).stage).toBe('completion');
     expect((completeOk.data.memoryEntry as { type: string }).type).toBe('run_history');
+
+    // The gate the Brain opens for a person names that person as requester. The developer here cannot decide
+    // approvals, so the owner is the only eligible approver and still clears the gate (single-person rule);
+    // the 403 with a second approver is covered in api.test.ts.
+    const ownerSes = await jsonReq(baseUrl, '/brain/sessions', {
+      method: 'POST',
+      token: ownerToken,
+      body: { projectId: projectAId },
+    });
+    expect(ownerSes.status).toBe(201);
+    const ownerSessionId = (ownerSes.data.session as { id: string }).id;
+    const ownerMsg = await jsonReq(baseUrl, `/brain/sessions/${ownerSessionId}/messages`, {
+      method: 'POST',
+      token: ownerToken,
+      body: { content: 'Deploy payments service to production and rotate JWT secret keys' },
+    });
+    expect(ownerMsg.status).toBe(201);
+    const ownerGate = ownerMsg.data.approval as { id: string } | null;
+    expect(ownerGate?.id).toBeTruthy();
+    const ownerSelfApprove = await jsonReq(baseUrl, `/approvals/${ownerGate!.id}/decide`, {
+      method: 'POST',
+      token: ownerToken,
+      body: { decision: 'approved' },
+    });
+    expect(ownerSelfApprove.status).toBe(200);
   });
 
   it('enforces Brain Memory immutability (409 on overwrite, supersede creates v2), secret redaction, and project IDOR isolation', async () => {

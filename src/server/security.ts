@@ -97,6 +97,22 @@ export function hasPermission(role: Role, permission: Permission): boolean {
   return ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
 }
 
+/**
+ * Independence of review. The account that opened an approval cannot decide it while another active account could:
+ * one with `approvals:decide` that can see the approval's project. With a single eligible person (the desktop owner,
+ * the er0s owner working alone) that person still decides: decision 0063 wants a person on every risky action, and a
+ * gate nobody may open would only push people to work around it.
+ */
+export function selfApprovalBlocked<U extends { id: string; role: Role; status: string }>(
+  requesterUserId: string | undefined,
+  deciderUserId: string,
+  users: readonly U[],
+  canSee: (user: U) => boolean,
+): boolean {
+  if (!requesterUserId || requesterUserId !== deciderUserId) return false;
+  return users.some((u) => u.id !== deciderUserId && u.status === 'active' && hasPermission(u.role, 'approvals:decide') && canSee(u));
+}
+
 export function isValidRole(value: unknown): value is Role {
   return typeof value === 'string' && (ALL_ROLES as readonly string[]).includes(value);
 }
@@ -166,13 +182,16 @@ const REDACTION_PATTERNS: Array<[RegExp, string]> = [
   // PEM-encoded private keys (multiline, before any single-token rule can split them)
   [/-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]'],
   // JSON fields that carry credentials verbatim (logs of request/response bodies)
-  [/(["'](?:password|passwd|secret|token|access_token|refresh_token|apiKey|api_key|client_secret)["']\s*:\s*["'])[^"']+(["'])/gi, '$1[REDACTED]$2'],
+  [
+    /(["'](?:password|passwd|secret|token|access_token|accessToken|refresh_token|refreshToken|apiKey|api_key|client_secret|clientSecret|authorization|authHeader)["']\s*:\s*["'])[^"']+(["'])/gi,
+    '$1[REDACTED]$2',
+  ],
   // Token patterns close with a negative lookahead instead of \b: a trailing
   // word boundary does not exist after '-' or '_', which are part of these
   // alphabets, so the last separator would stay in the clear.
   // Signed JSON Web Tokens
-  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g, '[REDACTED_JWT]'],
-  [/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}(?![A-Za-z0-9_-])/g, '[REDACTED_JWT]'],
+  [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]'],
   [/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, 'Basic [REDACTED]'],
   [/\bghp_[A-Za-z0-9]{16,}(?![A-Za-z0-9])/g, '[REDACTED_GITHUB_TOKEN]'],
   [/\bgithub_pat_[A-Za-z0-9_]{16,}(?![A-Za-z0-9_])/g, '[REDACTED_GITHUB_PAT]'],
@@ -183,10 +202,11 @@ const REDACTION_PATTERNS: Array<[RegExp, string]> = [
   [/\bAIza[0-9A-Za-z_-]{30,}(?![A-Za-z0-9_-])/g, '[REDACTED_GOOGLE_API_KEY]'],
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])/g, '[REDACTED_AWS_ACCESS_KEY]'],
   [/\bxox[baprs]-[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, '[REDACTED_SLACK_TOKEN]'],
-  [/(\b(?:x-api-key|api-key|api_key)\b\s*[:=]\s*["']?)[^\s"',;}]+/gi, '$1[REDACTED]'],
-  [/(https:\/\/hooks\.slack\.com\/services\/)[A-Za-z0-9/_-]+/gi, '$1[REDACTED]'],
+  [/(\b(?:x-api-key|x-auth-token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret)\b\s*[:=]\s*["']?)[^\s"',;}&]+/gi, '$1[REDACTED]'],
+  [/https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/_-]+/gi, '[REDACTED_SLACK_WEBHOOK]'],
   [/autcir-enc:v1:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+/g, '[REDACTED_SEALED_SECRET]'],
   [/([?&](?:token|api_key|apikey|secret|password|key)=)[^&\s]+/gi, '$1[REDACTED]'],
+  [/([?&](?:access_token|refresh_token|auth|auth_token|signature|sig|credential|session|code)=)[^&\s]+/gi, '$1[REDACTED]'],
   [/(https?:\/\/)[^:/\s@]+:[^/\s@]+@/gi, '$1[REDACTED]@'],
 ];
 

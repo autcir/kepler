@@ -576,6 +576,108 @@ describe('AutCir /api/v1 Independent Verification Suite (Gates 2, 3, 4)', () => 
     expect(verifyBroken.brokenAtId).toBe(targetEntry.id);
   });
 
+  it('blocks self-approval on approvals and governor decisions while another eligible approver exists', async () => {
+    const claim = await apiCall('/auth/claim', {
+      method: 'POST',
+      body: { email: 'independence-owner@autcir.dev', name: 'Independence Owner', password: 'Independence-Owner-2026!' },
+    });
+    const { token: ownerToken } = (await claim.json()) as { token: string };
+    const reviewerEmail = 'independence-reviewer@autcir.dev';
+    const reviewerPassword = 'Independence-Reviewer-2026!';
+    expect((await apiCall('/team/members', {
+      method: 'POST',
+      token: ownerToken,
+      body: { email: reviewerEmail, name: 'Independent Reviewer', password: reviewerPassword, role: 'reviewer' },
+    })).status).toBe(201);
+    const reviewerLogin = await apiCall('/auth/login', {
+      method: 'POST',
+      body: { email: reviewerEmail, password: reviewerPassword },
+    });
+    const { token: reviewerToken } = (await reviewerLogin.json()) as { token: string };
+
+    // 1. Generic approval: the requester cannot decide their own request even with approvals:decide.
+    const created = await apiCall('/approvals', {
+      method: 'POST',
+      token: ownerToken,
+      body: { type: 'deployment', title: 'Rotate production credentials', resource: 'prod-cluster', riskLevel: 'high' },
+    });
+    expect(created.status).toBe(201);
+    const { approval } = (await created.json()) as { approval: { id: string } };
+    const selfDecision = await apiCall(`/approvals/${approval.id}/decide`, {
+      method: 'POST',
+      token: ownerToken,
+      body: { decision: 'approved' },
+    });
+    expect(selfDecision.status).toBe(403);
+    expect((await selfDecision.json()).error).toContain('Self-approval is blocked');
+    const denied = store.getState().auditLogs.find(
+      (entry) => entry.action === 'approval:self_approval_denied' && entry.resourceId === approval.id,
+    );
+    expect(denied?.outcome).toBe('denied');
+    const independentDecision = await apiCall(`/approvals/${approval.id}/decide`, {
+      method: 'POST',
+      token: reviewerToken,
+      body: { decision: 'approved', note: 'Independent review complete' },
+    });
+    expect(independentDecision.status).toBe(200);
+
+    // 2. Governor decision proposed by a person: the proposer cannot authorize it.
+    const decisionRes = await apiCall('/governor/decisions', {
+      method: 'POST',
+      token: ownerToken,
+      body: {
+        title: 'Apply production firewall change',
+        objective: 'Replace the ingress firewall rules with a reviewed rule set',
+        responsibility: 'COMMAND',
+        riskLevel: 'critical',
+        destructive: true,
+        proposedBy: 'human',
+      },
+    });
+    expect(decisionRes.status).toBe(201);
+    const { decision } = (await decisionRes.json()) as { decision: { id: string; status: string } };
+    expect(decision.status).toBe('awaiting_approval');
+    const selfAuthorize = await apiCall(`/governor/decisions/${decision.id}/authorize`, {
+      method: 'POST',
+      token: ownerToken,
+      body: { decision: 'approve' },
+    });
+    expect(selfAuthorize.status).toBe(403);
+    const independentAuthorize = await apiCall(`/governor/decisions/${decision.id}/authorize`, {
+      method: 'POST',
+      token: reviewerToken,
+      body: { decision: 'approve', note: 'Independently authorized' },
+    });
+    expect(independentAuthorize.status).toBe(200);
+  });
+
+  it('lets the only eligible approver decide their own request, as one person working alone does', async () => {
+    const claim = await apiCall('/auth/claim', {
+      method: 'POST',
+      body: { email: 'solo-owner@autcir.dev', name: 'Solo Owner', password: 'Solo-Owner-Password-2026!' },
+    });
+    const { token: ownerToken } = (await claim.json()) as { token: string };
+    // An observer cannot decide approvals, so the owner stays the only eligible approver.
+    expect((await apiCall('/team/members', {
+      method: 'POST',
+      token: ownerToken,
+      body: { email: 'solo-observer@autcir.dev', name: 'Observer', password: 'Solo-Observer-Password-2026!', role: 'observer' },
+    })).status).toBe(201);
+    const created = await apiCall('/approvals', {
+      method: 'POST',
+      token: ownerToken,
+      body: { type: 'deployment', title: 'Ship the weekly release', resource: 'prod-cluster', riskLevel: 'high' },
+    });
+    expect(created.status).toBe(201);
+    const { approval } = (await created.json()) as { approval: { id: string } };
+    const decided = await apiCall(`/approvals/${approval.id}/decide`, {
+      method: 'POST',
+      token: ownerToken,
+      body: { decision: 'approved' },
+    });
+    expect(decided.status).toBe(200);
+  });
+
   it('keys login lockout on the socket address so a spoofed X-Forwarded-For cannot reset it', async () => {
     const statuses: number[] = [];
     for (let attempt = 0; attempt < 6; attempt += 1) {
