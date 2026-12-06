@@ -11,6 +11,8 @@ export interface GuardScope {
   review: boolean;
   /** Rust and Postgres verticals prove on soliso: cargo and friends are refused on the PC. */
   remoteHeavy: boolean;
+  /** A customer's node: a SQL client there may print only counts, hashes and ids, never names (G-DATI-CLIENTI). */
+  customerNode?: boolean;
   /** Commands the owner's rules forbid (KS-5): the guard blocks them with the lesson as the reason. */
   lessons?: Array<{ words: string[]; reason: string }>;
 }
@@ -38,7 +40,7 @@ function shellQuote(value: string): string {
 
 /** The hook line Claude runs before every Bash command of the pane. */
 export function buildGuardHookCommand(scriptPath: string, scope: GuardScope, mcpRoot: string, lessonsPath?: string): string {
-  const flags = [scope.review ? '--review' : '', scope.remoteHeavy ? '--remote-heavy' : '', ...(lessonsPath ? ['--lessons', shellQuote(lessonsPath)] : [])].filter(Boolean);
+  const flags = [scope.review ? '--review' : '', scope.remoteHeavy ? '--remote-heavy' : '', scope.customerNode ? '--customer-node' : '', ...(lessonsPath ? ['--lessons', shellQuote(lessonsPath)] : [])].filter(Boolean);
   return ['node', shellQuote(scriptPath), '--worktree', shellQuote(scope.worktree), '--mcp-root', shellQuote(mcpRoot), ...flags].join(' ');
 }
 

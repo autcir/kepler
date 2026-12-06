@@ -602,3 +602,52 @@ describe('G-HOTSPOT: no heavy transfer through a phone hotspot', () => {
     expect(blocked('rsync -a a b', { routeProbe: () => '' })).toBeNull();
   });
 });
+
+describe('G-DATI-CLIENTI: a customer node prints counts and fingerprints, never names', () => {
+  const customer = { customerNode: true };
+
+  it.each([
+    `psql -c "select name from drive_files limit 15"`,
+    `psql -c "select id, name from drive_files"`,
+    `ssh node "psql -d er0s -c 'select name, owner from people'"`,
+    `psql -c "select min(name) from drive_files"`,
+    'psql',
+    'sqlite3 data.db',
+  ])('blocks %s on a customer node (6/12: 15 file names with a surname)', (command) => {
+    expect(blocked(command, customer)).not.toBeNull();
+  });
+
+  it.each([
+    `psql -c "select count(*) from drive_files where name ilike '%richieste%'"`,
+    `psql -c "select left(md5(name),6), count(*) from drive_files group by 1"`,
+    `psql -c "select id from drive_files limit 5"`,
+    `ssh node "psql -d er0s -c 'select count(*) from people'"`,
+    'git status',
+  ])('lets the legitimate form through: %s', (command) => {
+    expect(blocked(command, customer)).toBeNull();
+  });
+
+  it('leaves the owner own machine alone', () => {
+    expect(blocked(`psql -c "select name from drive_files"`)).toBeNull();
+  });
+
+  it('is switched on by the --customer-node flag of the hook', () => {
+    const input = JSON.stringify({ tool_input: { command: `psql -c "select name from t"` }, cwd: worktree });
+    const run = (flags: string[]) => spawnSync('node', [GUARD, '--worktree', worktree, ...flags], { input, encoding: 'utf8' });
+    expect(run(['--customer-node']).status).toBe(2);
+    expect(run([]).status).toBe(0);
+  });
+});
+
+describe('C14: secrets files are not printed whole', () => {
+  it.each(['cat .env', 'head -5 ~/.config/er0s/prod.env', 'tail -n 3 credenziali-nodo.txt', 'less secrets.json', 'cat deploy/.env.production', 'cat key.pem', 'source .env', '. ./.env', 'sed -n 1,5p .env'])(
+    'blocks %s',
+    (command) => {
+      expect(blocked(command)).toContain('secret');
+    },
+  );
+
+  it.each(['grep -c TOKEN .env', 'cut -d= -f1 .env', 'cat .env.example', 'cat README.md', 'head -3 notes.txt'])('lets %s through', (command) => {
+    expect(blocked(command)).toBeNull();
+  });
+});

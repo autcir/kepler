@@ -222,6 +222,7 @@ export async function dispatchPlanSteps(
             worktree: workingDirectory,
             review: verticalIsReview(step.verticalId),
             remoteHeavy: needsRemoteProof,
+            customerNode: customerPlan,
             lessons: rules.lessons,
           });
           if (!verifyProtectedGuardConfig(protectedGuard)) mcpConfigError = 'The command guard changed before launch; the pane was not started.';
