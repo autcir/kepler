@@ -5,9 +5,10 @@ Ramo: `lavoro/revisione-ai-studio`, partito da `568c9b6` (main). Commit esaminat
 - `8fe1501` feat(ui): implement design token system and UI components
 - `362dfa3` refactor(ui): update styles and project dependencies
 
-Verdetto: **la grafica è un passo avanti, il "refactor" ha rotto quattro cose che i test
-prendevano.** Ho ripristinato traduzioni, cataloghi, chiave salvata e impianto pnpm con sei
-commit piccoli. Dopo le correzioni il ramo non introduce nessun test rosso nuovo: 181 rossi
+Verdetto: **la grafica è un passo avanti, il "refactor" ha rotto sei cose: quattro le
+prendevano i test, due le ho viste leggendo il diff.** Ho ripristinato traduzioni, cataloghi,
+chiave salvata, font e impianto pnpm con sei commit, più uno per il lockfile. Dopo le
+correzioni il ramo non introduce nessun test rosso nuovo: 181 rossi
 contro 182 della base, tutti già presenti su main in questa macchina. Non ho fuso niente.
 
 ## 1. Cosa è cambiato
@@ -69,12 +70,12 @@ Funzioni davvero sparite e già ripristinate:
 | 1. Nessuna funzione tolta | **Non rispettata, corretta** | Traduzioni, cataloghi, chiave salvata e nomi AppImage erano spariti; ripristinati nei commit qui sotto. Tutte le viste e le scorciatoie restano. |
 | 2. Contratto dati in sola lettura | Rispettata | Nessuna modifica a `src/shared/commandCenter.ts`, `apiClient.ts`, `src/server/**`, `src/main/**`, `src/preload/**`, `convex/**`. Sono cambiati altri moduli `src/shared/*` (tipi e cataloghi), non elencati nella regola. |
 | 3. Licenza, marchio, firma DCO | **Non rispettata** | `LICENSE`, `NOTICE` e intestazioni intatti; ma `8fe1501` e `362dfa3` non hanno `Signed-off-by`, come chiede la DCO. Non si corregge senza riscrivere commit già su main: decide il titolare. |
-| 4. Nessuna dipendenza, font o icona nuova | Rispettata nella sostanza | `git diff 568c9b6 362dfa3 -- package.json` non aggiunge né toglie librerie e i lockfile non cambiano. Però il refactor ha cambiato gestore e versione di Node: ripristinati. `index.html` carica ancora Google Fonts (era così prima). |
+| 4. Nessuna dipendenza, font o icona nuova | Rispettata nella sostanza | `git diff 568c9b6 362dfa3 -- package.json` non aggiunge né toglie librerie e i lockfile non cambiano. Però il refactor ha cambiato gestore e versione di Node: ripristinati. `index.html` carica ancora Google Fonts (era così prima). Il lockfile di pnpm, indietro già su main, lo sistemo a parte con `1d93759`. |
 | 5. Solo token `--cc-*` | Rispettata | Zero `#hex`, `rgb()` o `hsl()` nei `.tsx` del command center. La scala è in `commandCenter.css:10-45`; i 12 temi restano su `data-cc-theme`. |
-| 6. Testo inglese, breve, senza emoji | Rispettata | Aggiunte solo stringhe in inglese; nessuna emoji. Due trattini lunghi restano in commenti, non nel testo mostrato. Alcune etichette sono state chiarite (`Filter` → `Filter conversations`) e questo va detto. |
+| 6. Testo inglese, breve, senza emoji | Rispettata | Aggiunte solo stringhe in inglese; nessuna emoji. Cinque trattini lunghi restano in commenti, non nel testo mostrato. Alcune etichette sono state chiarite (`Filter` → `Filter conversations`) e questo va detto. |
 | 7. Caricamento, vuoto, errore | Rispettata | `UiStates.tsx` fornisce `ViewSkeleton`, `EmptyStateCard`, `ErrorStateCard`, `FilterChipBar`, `ListShowMore`, `SideSheet`; usati in Overview, Brain, Governor, Approvazioni, Agenti, Documenti, Store, Workflows, thread. |
 | 8. Accessibilità | Rispettata, misurata | Anello di fuoco visibile (`commandCenter.css:4752`), `prefers-reduced-motion` (`:4803`), bersagli da 44 px (`:4825`), 301 righe con `aria-*` o `role`. Contrasto calcolato sui 12 temi: testo del corpo da 9,14:1 a 16,27:1; testo secondario da 6,19:1 a 10,36:1. Tutti sopra 7:1 e 4,5:1. |
-| 9. Sei larghezze | Non verificata a occhio | Le regole ci sono (`commandCenter.css:6147` elenca 1920, 1440, 1180, 1024, 1020, 820, 768, 600, 390; il pannello destro diventa foglio sotto 1020 px, la barra sinistra cassetto sotto 820 px). Non ho potuto aprire l'app con dati veri in un browser. |
+| 9. Sei larghezze | Rispettata e verificata | `commandCenter.css:6147` elenca 1920, 1440, 1180, 1024, 1020, 820, 768, 600, 390. Ho aperto l'app vera a 1920, 1440, 1180, 1024, 940, 820, 768, 600 e 390 px (sezione 5.1): nessuno scorrimento orizzontale, nessun elemento oltre il bordo. La barra sinistra passa a cassetto sotto 820. |
 | 10. Sicurezza | Rispettata | Nessun `dangerouslySetInnerHTML` nel command center. `localStorage` contiene solo tema, layout, filtro missione e l'interruttore aggiornamenti: nessun token o segreto. `.env.example` aggiunge nomi di variabili, nessun valore. |
 
 Modifiche ai `tsconfig` non richieste dal brief: allargano i file controllati e aggiungono un
@@ -83,34 +84,59 @@ tolgono nulla; le lascio.
 
 ## 4. Dipendenze
 
-Nessuna libreria aggiunta, tolta o cambiata di versione. `pnpm-lock.yaml` e `bun.lock` sono
-identici alla base. Le tre correzioni di sicurezza (`undici@6`, `undici@7`, `fast-uri@3`) erano
+Nessuna libreria aggiunta, tolta o cambiata di versione dai due commit di AI Studio: `package.json`
+e i lockfile sono identici alla base. Il lockfile era però già indietro su main dal `47ed26e`
+(`@google/genai` solo in `bun.lock`), e il commit `1d93759` lo riallinea senza cambiare versioni. Le tre correzioni di sicurezza (`undici@6`, `undici@7`, `fast-uri@3`) erano
 state spostate da `pnpm-workspace.yaml` a un blocco `overrides` di `package.json` che pnpm
 ignora: il commit `a898463` le rimette dove pnpm le legge. Il progetto usa pnpm (CI, README,
 CONTRIBUTING, `release.yml`), non npm.
 
 ## 5. Controlli
 
-Macchina: Node v26.14.0. `pnpm` non è installato qui, quindi ho lanciato gli stessi script con
-`npm run` (il testo degli script è identico). La copia di base per il confronto è
-`git archive 568c9b6` in `/tmp/opencode/kepler-base`, con lo stesso `node_modules`.
+Macchina: Node v26.14.0. `pnpm` non è installato qui, quindi gli script sono lanciati con
+`npm run` (il testo è identico). La base di confronto è `git archive 568c9b6` in una cartella
+temporanea con lo stesso `node_modules` (collegamento). I numeri sono rimisurati sul ramo che
+contiene tutte le correzioni.
 
-| Controllo | Base `568c9b6` | Dopo le correzioni |
+| Controllo | Base `568c9b6` | Ramo corretto |
 |---|---|---|
 | `typecheck` (`tsc` node + web) | passa | passa |
-| test mirati command center + store | — | 5 file, 26 test, 26 passati |
+| test mirati command center, store, i18n | — | 6 file, 37 test, 37 passati |
 | `vitest run` completo | 373 file: 182 rossi, 2960 verdi, 1 saltato (3143) | 374 file: 181 rossi, 2966 verdi, 1 saltato (3148) |
 | Test rossi nuovi rispetto alla base | — | **0** |
+| `pnpm install --frozen-lockfile` | **fallisce**: manca `@google/genai` nel lockfile | **passa** con pnpm 10.34.9 |
 | `build` web (Vite) | passa | passa (2325 moduli; avviso: un blocco da 2,18 MB) |
-| `build:electron` | **fallisce** | **fallisce identicamente** |
+| `build:electron` | **fallisce** | **fallisce identicamente** (motivo nella sezione 7) |
 | `scripts/release.test.ts` | 1 rosso | 1 rosso, lo stesso |
 
-`build:electron` si ferma su main e sul ramo con lo stesso errore, quindi non viene da AI
-Studio: `src/shared/agents.ts:8` importa `withFiles`, che `src/shared/uploads.ts` non esporta.
-Nella stessa suite resta rosso, anche sulla base, `keeps every production dependency imported by
-the desktop and its API`: il `node_modules` di questa macchina non corrisponde al lockfile
-(extra `@babel/parser` e altri), non al codice dei due commit. I 181 rossi sono quelli già rossi su main
-in questa macchina (convex, main, script), non introdotti dai due commit.
+`pnpm install --frozen-lockfile` è stato provato in una cartella temporanea con
+`--lockfile-only --ignore-scripts`, per non toccare il `node_modules` condiviso. Sulla base
+fallisce perché `package.json` dichiara `@google/genai` dal commit `47ed26e` e quel commit
+aggiornò solo `bun.lock`. La correzione `1d93759` rigenera `pnpm-lock.yaml` con pnpm 10.34.9:
+le versioni dei pacchetti già presenti non cambiano, cambiano solo i suffissi dei peer e si
+aggiunge l'albero di `@google/genai` (32 pacchetti, fra cui `protobufjs`).
+
+### 5.1 Prova visiva nel browser
+
+Ho avviato l'app vera, non un disegno: `npx tsx server.ts --port 3124` con
+`AUTCIR_STATE_FILE` e `KEPLER_VAULT_KEY_PATH` in una cartella temporanea, poi ho creato
+l'account proprietario del primo avvio (`Initialize Workspace Owner`). Un browser Chromium
+guidato da Playwright ha visitato:
+
+- le 17 viste della palette a 1440x900: Agent Manager, Brain, Governor, Overview, Projects,
+  Editor, GitHub & Docker, Repositories, Workflows, Tasks, Agents, Verticals, Runs, Approvals,
+  Inbox, Knowledge, Governance;
+- Overview a 1920x1080, 1440x900, 1180x820, 1024x768, 940x800, 820x1180, 768x1024, 600x900,
+  390x844, ogni volta con una pagina nuova;
+- le 12 tematiche a 1440, cambiando tema dalla palette.
+
+Esito: in tutte le combinazioni `scrollWidth` è uguale a `clientWidth` (nessuno scorrimento
+orizzontale) e nessun elemento visibile esce dal bordo destro. La barra sinistra è larga
+256 px sopra 820 px e diventa una barra di icone sotto; a 390 e 600 il contenuto va a una o
+due colonne senza testo tagliato. I 12 temi cambiano senza ricaricare e restano leggibili,
+compresi i tre chiari (Claude Editorial, Catppuccin Latte, Antigravity Studio). Nessun errore
+di pagina o di console; solo i 401/404 attesi delle fonti non configurate. Gli screenshot sono
+in `/tmp/opencode/shots` (fuori dal repo, non committati).
 
 ## 6. Difetti corretti (un commit per difetto)
 
@@ -122,16 +148,24 @@ in questa macchina (convex, main, script), non introdotti dai due commit.
 | `f40665e` | tolto il permesso CSP per i font già collegati e spento l'HMR | ripristinato `vite.web.config.ts` |
 | `f23e5e9` | chiave `localStorage` rinominata, nomi AppImage ridotti | ripristinato `workspaceTools.ts` |
 | `eaeeb18` | avviso agli ascoltatori anche senza cambio di visibilità | rimesso il ritorno anticipato, tenuto il `try/catch` |
+| `1d93759` | `pnpm-lock.yaml` indietro rispetto a `package.json` dal 4/12: l'installazione bloccata falliva | rigenerato il lockfile; nessuna versione esistente cambia |
 
 ## 7. Lacune
 
-- Non ho aperto l'app in un browser con sessione e dati veri: le sei larghezze e i 12 temi sono
-  controllati solo nel codice e nel contrasto calcolato. Serve una prova visiva del titolare.
-- `pnpm install --frozen-lockfile` non è stato eseguito (pnpm assente): il lockfile non è stato
-  toccato, ma la coerenza va provata in CI.
-- `build:electron` e la creazione dei pacchetti restano rotti su main, prima di questi commit.
-- Le firme DCO dei due commit di AI Studio mancano: non le aggiungo perché vorrebbe dire
+- `build:electron` resta rotto su main anche dopo queste correzioni: in questo repo
+  `src/shared/uploads.ts` è un guscio di 24 righe (solo `mediaTypeOf`) mentre `agents.ts` e
+  vecchie schermate ne importano una ventina di funzioni. È l'esportazione open source che
+  lascia fuori il modulo privato, non i due commit di AI Studio. Non lo aggiungo perché
+  vorrebbe dire inventare codice privato.
+- Le firme DCO di `8fe1501` e `362dfa3` mancano: non le aggiungo perché vorrebbe dire
   riscrivere commit già presenti su main.
-- La CI di GitHub non è partita: i due lavori `check` e `windows` si fermano in 2 secondi con
-  «The job was not started because your account is locked due to a billing issue». Non dipende
-  dal codice; serve il titolare. Per questo i controlli qui sopra sono locali.
+- La CI di GitHub non è partita: `check` e `windows` si fermano in 2 secondi con «The job was
+  not started because your account is locked due to a billing issue». I numeri qui sopra sono
+  prove locali.
+- La prova visiva usa uno spazio di lavoro vuoto creato da me: verifica struttura, temi e
+  larghezze, non i dati veri del titolare.
+- Restano 181 test rossi già rossi sulla base (convex, main, script e `node_modules` non
+  allineato al lockfile); nessuno è causato dai due commit.
+- Osservazione non corretta: sotto 768 px la barra laterale si chiude e resta chiusa anche
+  tornando a una finestra larga, perché lo stato finisce in `localStorage`. Può essere voluto;
+  non lo cambio senza il sì del titolare.
