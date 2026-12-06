@@ -87,3 +87,13 @@ describe('command guard and approved commands', () => {
     expect(verticalNeedsRemoteProof('v03-frontend')).toBe(false);
   });
 });
+
+describe('G-TETTI: no subagent on a customer plan', () => {
+  it('adds --disallowedTools Task Agent only when asked', () => {
+    const on = buildClaudeLaunchArgs({ id: 'v02-backend' }, 'sonnet', undefined, undefined, true);
+    const at = on.indexOf('--disallowedTools');
+    expect(on.slice(at, at + 3)).toEqual(['--disallowedTools', 'Task', 'Agent']);
+    expect(at).toBeLessThan(on.indexOf('--allowedTools'));
+    expect(buildClaudeLaunchArgs({ id: 'v02-backend' }, 'sonnet')).not.toContain('--disallowedTools');
+  });
+});

@@ -1275,7 +1275,17 @@ export function MissionControlView({
   const handleApplySession = async (sessionId: string) => {
     setBusy(true);
     try {
-      const res = await api.applyHerdrSession(sessionId);
+      // The comparison comes first: the person reads the files that change (removals first) and confirms that list.
+      const { preview } = await api.previewHerdrApply(sessionId);
+      if (preview.changes.length > 0) {
+        const shown = preview.changes.slice(0, 25).map((c) => `${c.status} ${c.path}`);
+        const more = preview.changes.length > shown.length ? `\n... and ${preview.changes.length - shown.length} more` : '';
+        const removed = preview.removed.length > 0 ? `\nREMOVED: ${preview.removed.slice(0, 10).join(', ')}\n` : '';
+        if (!window.confirm(`Apply this branch?\n${preview.summary}${removed}\n${shown.join('\n')}${more}`)) {
+          return;
+        }
+      }
+      const res = await api.applyHerdrSession(sessionId, preview.hash);
       await loadData();
       onToast(`Merged ${res.mergedBranch || 'worktree branch'} into ${res.targetBranch || 'base branch'}.`);
     } catch (err) {

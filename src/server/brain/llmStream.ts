@@ -16,6 +16,7 @@ import type { CommandCenterStore } from '../store';
 import type { BrainArtifact, BrainToolTrace, RichBrainTurn } from '../sqliteStore';
 import { buildDynamicContextInjectionBlock } from '../../shared/storeCatalog';
 import { evaluateGovernanceProposal } from '../governor/policyEngine';
+import { wakeupsForMessage } from '../guards/wakeups';
 import {
   captureHerdrPaneOutput,
   getHerdrCliDefinition,
@@ -1898,6 +1899,11 @@ export async function runStreamingBrainTurn(
       existingSession = createdSession;
     }
     existingSession.updatedAt = assistantTurn.createdAt;
+    // G-SVEGLIA: every time the answer announces gets its own wakeup now, not when someone remembers.
+    existingSession.wakeups = [
+      ...(existingSession.wakeups ?? []),
+      ...wakeupsForMessage(assistantTurn.content, existingSession.wakeups ?? [], Date.now(), () => `wake-${randomUUID().slice(0, 8)}`),
+    ];
     existingSession.messages.push(
       {
         id: userTurnId,

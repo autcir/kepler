@@ -14,7 +14,8 @@ import { retrieveScopedMemory, selectBestAgentForVertical } from './engine';
 import { type ProtectedGuardConfig, verifyProtectedGuardConfig, writeProtectedGuardConfig } from '../integrations/protectedGuardConfig';
 import { readRulesBundle } from '../integrations/repoRules';
 import { proofLabelForSession, remoteProofInstructions } from '../integrations/remoteProof';
-import { buildClaudeLaunchArgs, verticalIsHeavy, verticalIsReview, verticalNeedsRemoteProof } from './launchPolicy';
+import { isCustomerNode, launchCapReason, readClaudeUsage } from '../guards/usageCaps';
+import { buildClaudeLaunchArgs, selectClaudeModel, verticalIsHeavy, verticalIsReview, verticalNeedsRemoteProof } from './launchPolicy';
 import { annotateStepRoutes, chooseRoute, loadEnginesState, loadRouteTable } from './routeTable';
 import { PROOF_QUEUE_RANK, proofQueueClassOf, proofQueueLineForStep } from './proofQueue';
 
@@ -119,6 +120,24 @@ export async function dispatchPlanSteps(
           continue;
         }
       }
+      // G-TETTI: the real plan usage is read before every Claude launch; near the ceiling nothing starts.
+      const planUsage = readClaudeUsage();
+      const customerPlan = isCustomerNode() || planUsage?.account === 'customer';
+      if (profile?.binary === 'claude') {
+        const liveClaude = state.herdrSessions.filter((x) => x.cliId === profile.id && (x.state === 'running' || x.state === 'awaiting_input')).length;
+        const capReason = launchCapReason({
+          usage: planUsage,
+          customer: customerPlan,
+          liveClaudeSessions: liveClaude,
+          model: selectClaudeModel(step.verticalId, step.route?.agent === 'claude-code' ? step.route.model : agent?.model),
+        });
+        if (capReason) {
+          step.status = 'ready';
+          step.outputSummary = `Not started: ${capReason}. Kepler tries again by itself.`;
+          runtimeNotice = step.outputSummary;
+          continue;
+        }
+      }
       step.waitingForMachine = undefined;
       step.waitingSince = undefined;
       const stepStarted = Date.now();
@@ -203,6 +222,7 @@ export async function dispatchPlanSteps(
             worktree: workingDirectory,
             review: verticalIsReview(step.verticalId),
             remoteHeavy: needsRemoteProof,
+            customerNode: customerPlan,
             lessons: rules.lessons,
           });
           if (!verifyProtectedGuardConfig(protectedGuard)) mcpConfigError = 'The command guard changed before launch; the pane was not started.';
@@ -220,10 +240,17 @@ export async function dispatchPlanSteps(
         workingDirectory,
         initialPrompt: promptText,
         machineLabel,
-        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, step.route?.agent === 'claude-code' ? step.route.model : agent?.model, protectedMcp?.path, protectedGuard?.settingsPath) : step.route?.agent === 'opencode' ? ['--model', step.route.model] : undefined,
+        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, step.route?.agent === 'claude-code' ? step.route.model : agent?.model, protectedMcp?.path, protectedGuard?.settingsPath, customerPlan) : step.route?.agent === 'opencode' ? ['--model', step.route.model] : undefined,
       });
       const resolvedPaneId = launch.nativePaneId || requestedPaneId;
 
+      // G-MODELLO: remember what was chosen; the monitor reads the panel and compares it with this.
+      const chosenModel =
+        profile?.binary === 'claude'
+          ? selectClaudeModel(vertical?.id, step.route?.agent === 'claude-code' ? step.route.model : agent?.model)
+          : step.route?.agent === 'opencode'
+            ? step.route.model
+            : undefined;
       const herdrSession: import('../../shared/commandCenter').HerdrSession = {
         id: sessionId,
         paneId: resolvedPaneId,
@@ -239,6 +266,7 @@ export async function dispatchPlanSteps(
         baseCommitSha,
         baseBranch,
         remoteProofLabel,
+        expectedLaunch: launch.ok && chosenModel ? { model: chosenModel, agentName: step.route?.agent === 'opencode' ? agent?.name : undefined } : undefined,
         briefPath,
         planId: plan.id,
         stepId: step.id,
