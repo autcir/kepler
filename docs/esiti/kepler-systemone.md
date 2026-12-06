@@ -43,6 +43,8 @@ Poi la prova dal vivo di `docs/PROVA-DAL-VIVO.md`.
 
 ## Registro
 
+PR: #18 (https://github.com/autcir/kepler/pull/18)
+
 ```
 SPINTO 4e2d8d6 KS-1
 SPINTO eb7812a KS-2
