@@ -6,6 +6,9 @@ import { TIMEOUT_FLOOR } from './scripts/testTimeout';
 
 export default defineConfig({
   plugins: [privateOverlay(__dirname)],
+  esbuild: {
+    jsx: 'automatic',
+  },
   resolve: {
     alias: [
       { find: /^@\/(.*)$/, replacement: resolve(__dirname, 'mobile/src/$1') },
