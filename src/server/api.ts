@@ -96,9 +96,16 @@ function nowIso(): string {
 }
 
 function clientIp(req: Request): string {
+  // X-Forwarded-For is chosen by the caller unless a reverse proxy rewrites it.
+  // Trusting it by default let a client reset every rate-limit and lockout bucket
+  // by sending a new address on each attempt. Honour the header only when the
+  // deployment opts in, and then take the rightmost hop: an appending proxy
+  // (nginx $proxy_add_x_forwarded_for) appends the address it actually saw, while
+  // anything to its left is client-supplied.
   const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.trim()) {
-    return fwd.split(',')[0].trim();
+  if (process.env.AUTCIR_TRUST_PROXY === 'true' && typeof fwd === 'string' && fwd.trim()) {
+    const hops = fwd.split(',').map((hop) => hop.trim()).filter(Boolean);
+    if (hops.length > 0) return hops[hops.length - 1];
   }
   return req.socket.remoteAddress || 'unknown';
 }

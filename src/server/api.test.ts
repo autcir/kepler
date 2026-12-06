@@ -48,6 +48,7 @@ describe('AutCir /api/v1 Independent Verification Suite (Gates 2, 3, 4)', () => 
   afterEach(async () => {
     delete process.env.GITHUB_WEBHOOK_SECRET;
     delete process.env.EROS_WEBHOOK_SECRET;
+    delete process.env.AUTCIR_TRUST_PROXY;
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -573,5 +574,34 @@ describe('AutCir /api/v1 Independent Verification Suite (Gates 2, 3, 4)', () => 
     };
     expect(verifyBroken.valid).toBe(false);
     expect(verifyBroken.brokenAtId).toBe(targetEntry.id);
+  });
+
+  it('keys login lockout on the socket address so a spoofed X-Forwarded-For cannot reset it', async () => {
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await apiCall('/auth/login', {
+        method: 'POST',
+        headers: { 'X-Forwarded-For': `203.0.113.${attempt + 1}` },
+        body: { email: 'lockout-target@autcir.dev', password: 'Definitely-Wrong-Password-2026!' },
+      });
+      statuses.push(response.status);
+    }
+    expect(statuses.slice(0, 5)).toEqual([401, 401, 401, 401, 401]);
+    expect(statuses[5]).toBe(429);
+  });
+
+  it('honours X-Forwarded-For only when the deployment opts in to a trusted proxy', async () => {
+    process.env.AUTCIR_TRUST_PROXY = 'true';
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await apiCall('/auth/login', {
+        method: 'POST',
+        headers: { 'X-Forwarded-For': `198.51.100.${attempt + 1}` },
+        body: { email: 'proxy-target@autcir.dev', password: 'Definitely-Wrong-Password-2026!' },
+      });
+      statuses.push(response.status);
+    }
+    // Each declared client address is its own bucket, so the lockout does not trip across them.
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 401]);
   });
 });

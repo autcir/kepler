@@ -9,7 +9,7 @@
 
 ## 1. Verdict
 
-**Approve with fixes.** Three defects were found and fixed in this branch. Dependency findings are reported, not changed: a dependency or lockfile change needs the owner's approval, so the reviewer decides.
+**Approve with fixes.** Six defects were found and fixed in this branch (R1, R2, R5, C1, C2, C3). Dependency findings are reported, not changed: a dependency or lockfile change needs the owner's approval, so the reviewer decides.
 
 ## 2. Dependency tree
 
@@ -79,6 +79,12 @@ Fix: `isLoopbackBindHost()` accepts only `127.0.0.0/8`, `localhost` and `::1`; `
 
 `/store/mcp` install, update, probe and delete use `requirePerm('docs:write', 'store')` (`src/server/storeCatalogRouter.ts:140`). A `reviewer` (docs:write, no `runs:manage`) can install an MCP stdio server and probe it, which spawns an allowlisted executable (`npx`, `node`, `uvx`, `python3`, `docker`) as the server user. Shell metacharacters are blocked by `parseSafeStdioCommand`, but the executable still fetches and runs third-party package code. Recommendation: require `runs:manage` or `integrations:write` for stdio install/probe, or route it through the governor approval gate.
 
+### Finding R5 — rate limits and login lockout trusted a spoofable header (fixed)
+
+`clientIp()` (`src/server/api.ts:98`) returned the first `X-Forwarded-For` value whenever the header was present. The caller chooses that header, so every request could pick a fresh bucket for the general API limit, the `accept-invite`/`claim` limits and the login lockout (`login:<ip>:<email>`), defeating the 300-write/minute cap and the 5-failure lockout (OWASP A07 Authentication Failures).
+
+Fix: key on `req.socket.remoteAddress` unless the deployment sets `AUTCIR_TRUST_PROXY=true`; with it on, take the rightmost hop, the address an appending proxy actually saw, never the client-supplied first entry. Documented in `.env.example`. Tests: `src/server/api.test.ts` "keys login lockout on the socket address so a spoofed X-Forwarded-For cannot reset it" (six wrong passwords with six different header values: five `401`, then `429`) and "honours X-Forwarded-For only when the deployment opts in to a trusted proxy".
+
 ## 4. Credential redaction and secret handling
 
 Verified:
@@ -129,9 +135,11 @@ The API error handler forwarded unknown errors to Express' default handler, whic
 | `server.ts` | Host workspace only on loopback bind or explicit `KEPLER_ALLOW_HOST_WORKSPACE=true`; warning otherwise |
 | `src/server/security.ts` | Loopback bind helper; expanded secret-redaction patterns |
 | `src/server/store.ts` | Backup snapshot strips `integrations[].sealedSecret` |
-| `src/server/api.ts` | Generic, redacted 500 handler |
+| `src/server/api.ts` | Generic, redacted 500 handler; client IP from the socket unless `AUTCIR_TRUST_PROXY=true` |
 | `src/server/execution/webPtyManager.ts` | Per-user PTY ownership; private terminate for reaping |
 | `src/server/execution/webParityRouter.ts` | Pass the authenticated user to PTY operations |
+| `.env.example` | `AUTCIR_TRUST_PROXY` declared for deployments behind a reverse proxy |
+| `src/server/api.test.ts` | New: lockout not bypassable with a forged `X-Forwarded-For`; opt-in behaviour |
 | `src/server/security.test.ts` | Redaction and loopback-bind tests |
 | `src/server/store.test.ts` | Backup does not export sealed integration secrets |
 | `src/server/execution/webPtyManager.test.ts` | New: cross-user PTY isolation |
@@ -142,8 +150,8 @@ The API error handler forwarded unknown errors to Express' default handler, whic
 | Check | Command | Exit | Result |
 | :--- | :--- | :--- | :--- |
 | Install | `bun install --frozen-lockfile` | 0 | 608 packages, 1 blocked lifecycle script |
-| Focused tests | `vitest run src/server/security.test.ts src/server/store.test.ts src/server/execution/webPtyManager.test.ts src/server/api.test.ts src/server/p0p1p2.test.ts` | 0 | 5 files, 31 tests passed |
-| Server suite | `vitest run src/server` | 0 | 31 files, 189 tests passed |
+| Focused tests | `vitest run src/server/security.test.ts src/server/store.test.ts src/server/execution/webPtyManager.test.ts src/server/api.test.ts src/server/p0p1p2.test.ts` | 0 | 5 files, 33 tests passed |
+| Server suite | `vitest run src/server` | 0 | 31 files, 191 tests passed |
 | Typecheck (node) | `tsc --noEmit -p tsconfig.node.json` | 0 | no errors |
 | Typecheck (web) | `tsc --noEmit -p tsconfig.web.json` | 0 | no errors |
 | Dependency audit | `bun audit` | 1 | 24 advisories (20 high, 4 moderate) |
