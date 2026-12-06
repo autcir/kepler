@@ -6,7 +6,7 @@
 // run time, shells fed from a pipe, scripts written by the agent, redirects outside the worktree, git aliases and
 // config): see docs/esiti/k-revisione-sicurezza-2026-12-06.md. It is still not a sandbox: an interpreter such as
 // python3 or node runs whatever it is given, so the real boundary stays the worktree and a separate Unix user.
-// Usage as a hook: node commandGuard.mjs --worktree <dir> [--review] [--remote-heavy] [--mcp-root <dir>] [--lessons <file>]
+// Usage as a hook: node commandGuard.mjs --worktree <dir> [--review] [--remote-heavy] [--customer-node] [--mcp-root <dir>] [--lessons <file>]
 // --lessons names a JSON file [{ "words": ["git", "pull"], "reason": "..." }] taken from the owner's rules (KS-5):
 // a command that starts with those words, in that order, is blocked with the lesson as the reason.
 // Reads the hook JSON on stdin; exit 2 plus a reason on stderr blocks the command.
@@ -38,7 +38,21 @@ const DELETERS = new Set(['rm', 'unlink', 'shred', 'rmdir']);
 const SAFE_DEVICES = new Set(['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty']);
 const MAX_SCRIPT_BYTES = 256 * 1024;
 const ROOT_TOOLS = new Set(['sudo', 'doas', 'su', 'pkexec', 'ufw', 'iptables', 'ip6tables', 'nft', 'nftables']);
+// G-SERVER (29/11 03:41, 28/11): `ufw reload` took two sites down for six hours and an nginx prefix opened auth/login. A
+// service that serves the public is not reloaded, restarted or stopped by an agent: it goes through the dry-run script.
+const SERVICE_TOOLS = new Set(['nginx', 'service']);
+const SERVICE_ACTIONS = new Set(['reload', 'restart', 'stop', 'disable', 'mask', 'kill', 'try-restart', 'reload-or-restart']);
 const KILL_BY_NAME = new Set(['pkill', 'killall', 'killall5']);
+// G-HOTSPOT (6/12 16:45): a 3.7 GB restore ran from the PC while its route went through the phone's hotspot and used
+// 1.8 GB of mobile data. Tools that move big data stop when the route to the internet is a hotspot.
+const TRANSFER_TOOLS = new Set(['scp', 'rsync', 'sftp', 'rclone', 'pg_dump', 'pg_dumpall', 'pg_restore', 'pg_basebackup', 'aria2c']);
+// G-DATI-CLIENTI (6/12 13:00, 29/11): on a customer's node only counts and reduced fingerprints are printed, never names.
+// A SQL client run on that node must aggregate (count, md5, sum...) or select only ids; a plain `select name` prints people.
+const SQL_CLIENTS = new Set(['psql', 'sqlite3', 'mysql', 'mariadb', 'mongosh', 'redis-cli']);
+const SQL_SAFE_COLUMN = /^(?:\d+$|count\(|left\(md5\(|md5\(|sum\(|avg\(|\*\s*\)|id\b|\w*_id\b|uuid\b|count\b)/i;
+// Files that hold secrets: reading one whole prints every secret in it (23/11 password in a log, 15/11 token file).
+const SECRET_FILE = /(?:^|\/)(?:[\w.-]*\.env(?:\.[\w.-]+)?|[\w.-]*\.pass|credenziali[\w.-]*|secrets?[\w.-]*|\.secrets|id_(?:rsa|ed25519|ecdsa)|[\w.-]*\.pem|[\w.-]*\.key|\.netrc|\.pgpass)$/i;
+const PRINT_TOOLS = new Set(['cat', 'head', 'tail', 'less', 'more', 'tac', 'nl', 'bat', 'strings', 'xxd', 'od', 'sed', 'awk']);
 const HEAVY_TOOLS = new Set(['cargo', 'rustc', 'rustfmt', 'clippy-driver', 'tsc', 'vitest', 'eslint', 'next']);
 const HEAVY_SCRIPTS = new Set(['gate.sh', 'test-db.sh', 'prova-mirata.sh']);
 const REVIEW_BLOCKED_GIT = new Set([
@@ -57,6 +71,33 @@ const PUSH_VALUE_OPTS = new Set(['-o', '--push-option', '--repo', '--receive-pac
 const READ_TOOLS = new Set(['ls', 'cat', 'head']);
 const PROOF_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/;
 const MAX_DEPTH = 6;
+
+/**
+ * True when the output of `ip route get 1.1.1.1` shows a phone hotspot: an iOS or Android tethering subnet, or a USB
+ * network card (`enp0s20f0u1c4i2` carries `u<port>`; usb0, rndis, wwan and ppp are the other tethering names).
+ */
+export function routeIsHotspot(routeText) {
+  const line = String(routeText).split('\n').find((l) => /\bdev\s+\S+/.test(l)) ?? '';
+  const dev = /\bdev\s+(\S+)/.exec(line)?.[1] ?? '';
+  const addresses = [/\bvia\s+(\S+)/.exec(line)?.[1], /\bsrc\s+(\S+)/.exec(line)?.[1]].filter(Boolean);
+  if (addresses.some((a) => /^172\.20\.10\./.test(a) || /^192\.168\.(?:43|42)\./.test(a))) return true;
+  return /^en[a-z0-9]*u\d/.test(dev) || /^(?:usb|rndis|wwan|ppp)/.test(dev);
+}
+
+/** Output of `ip route get 1.1.1.1`, or '' when it cannot be read (a node without `ip` is not blocked by a guess). */
+function probeRoute() {
+  try {
+    return execFileSync('ip', ['route', 'get', '1.1.1.1'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 });
+  } catch {
+    return '';
+  }
+}
+
+function checkTransfer(cmd, ctx) {
+  const probe = ctx.routeProbe ?? probeRoute;
+  if (!routeIsHotspot(probe())) return null;
+  return `${cmd} moves big data and the route to the internet goes through a phone hotspot (ip route get 1.1.1.1): it used 1.8 GB of mobile data on 6/12. Run backups and copies from soliso or between the servers, never through this PC on a hotspot.`;
+}
 
 /**
  * Splits a command line into simple commands (arrays of words), honoring quotes, comments and shell operators.
@@ -653,6 +694,57 @@ function judgeProofRunner(text, ctx) {
   return { allow: 'proof command on soliso within the fixed list' };
 }
 
+/**
+ * Splits a `select` list into its top-level expressions (commas inside parentheses do not split).
+ * Returns null when the text has no select.
+ */
+function selectColumns(sql) {
+  const match = /\bselect\b([\s\S]*?)(?:\bfrom\b|;|$)/i.exec(sql);
+  if (!match) return null;
+  const columns = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of match[1]) {
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (ch === ',' && depth === 0) {
+      columns.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  columns.push(current.trim());
+  return columns.filter(Boolean);
+}
+
+/** On a customer's node a query may only print counts, hashes, sums and ids. */
+function checkCustomerQuery(cmd, args, ctx) {
+  const text = args.join(' ');
+  const columns = selectColumns(text);
+  if (columns === null) {
+    // A client with no select in sight (interactive, a file, a backslash command) can print anything.
+    if (args.length && args.every((a) => /^--?(?:version|help|V|\?)$/.test(a))) return null;
+    return `${cmd} on a customer node: write the query on the line with count(*) or left(md5(col),6), so the guard can read it.`;
+  }
+  const unsafe = columns.filter((c) => !SQL_SAFE_COLUMN.test(c.replace(/\s+as\s+\w+$/i, '')));
+  if (unsafe.length) {
+    return `${cmd} on a customer node would print ${unsafe[0].slice(0, 40)}: print only count(*), left(md5(col),6) or ids, never names (lessons 29/11, 6/12).`;
+  }
+  return null;
+}
+
+function checkSecretRead(cmd, args, ctx) {
+  const targets = args.filter((a) => !a.startsWith('-') && !/^\d+$/.test(a));
+  for (const target of targets) {
+    if (!SECRET_FILE.test(target.replace(/\/+$/, '')) || /\.(?:example|sample|template|dist)$/i.test(target)) continue;
+    // Counting or listing only the variable names does not print a value.
+    if (cmd === 'sed' || cmd === 'awk') return `${cmd} on ${target} can print its secrets: use grep -c or cut -d= -f1 to see only the names.`;
+    return `${cmd} on ${target} prints every secret it holds: use grep -c or cut -d= -f1 to see only the names (lessons 23/11, 15/11).`;
+  }
+  return null;
+}
+
 function checkHeavy(cmd, args, ctx) {
   if (!ctx.remoteHeavy) return null;
   const script = basename(cmd);
@@ -715,7 +807,17 @@ function checkSimple(words, ctx, depth) {
     const reason = checkScriptFile(script, ctx, depth);
     if (reason) return reason;
   }
+  if (TRANSFER_TOOLS.has(cmd)) {
+    const reason = checkTransfer(cmd, ctx);
+    if (reason) return reason;
+  }
   if (ROOT_TOOLS.has(cmd)) return `${cmd} is not for agents: root, firewall and kernel changes belong to the owner (lessons 30/11, 29/11).`;
+  if (SERVICE_TOOLS.has(cmd) && !(cmd === 'nginx' && args.length > 0 && args.every((a) => ['-t', '-T', '-v', '-V', '-h'].includes(a))) && !(cmd === 'service' && !args.some((a) => SERVICE_ACTIONS.has(a)))) {
+    return `${cmd} changes a service that serves the public: test the configuration with a dry run and ask the owner; no agent reloads it (lessons 29/11, 28/11).`;
+  }
+  if (cmd === 'systemctl' && args.some((a) => SERVICE_ACTIONS.has(a))) {
+    return 'systemctl reload/restart/stop of a service is not for agents: a service that serves the public goes through its dry-run script and the owner (lesson 29/11).';
+  }
   if (KILL_BY_NAME.has(cmd)) return `${cmd} kills by name and takes other agents' processes (lessons 21/11, 4/12): read the PID from ps or the PID file and run kill <pid>.`;
   if (cmd === 'pgrep' && args.some((a) => a === '-f' || (/^-[a-zA-Z]+$/.test(a) && a.includes('f')) || a === '--full')) {
     return 'pgrep -f matches its own shell (lessons 22/11): use pgrep -x <name> or the PID file.';
@@ -731,7 +833,11 @@ function checkSimple(words, ctx, depth) {
     }
     return checkScriptFile(file, ctx, depth);
   }
-  if (cmd === 'source' || cmd === '.') return args.length ? checkScriptFile(args[0], ctx, depth) : null;
+  if (cmd === 'source' || cmd === '.') {
+    const secret = args.length ? checkSecretRead(cmd, [args[0]], ctx) : null;
+    if (secret) return secret;
+    return args.length ? checkScriptFile(args[0], ctx, depth) : null;
+  }
   if (cmd === 'alias') {
     for (const arg of args) {
       const at = arg.indexOf('=');
@@ -767,6 +873,14 @@ function checkSimple(words, ctx, depth) {
   if (cmd === 'prova-soliso.sh') return depth === 0 ? null : 'prova-soliso.sh runs only as the whole command line, not nested in another command.';
   if (cmd === 'pesante.sh' && ctx.remoteHeavy) {
     return 'pesante.sh runs a script of the worktree, which the agent can rewrite, and this vertical proves on soliso: use prova-soliso.sh.';
+  }
+  if (PRINT_TOOLS.has(cmd)) {
+    const reason = checkSecretRead(cmd, args, ctx);
+    if (reason) return reason;
+  }
+  if (ctx.customerNode && SQL_CLIENTS.has(cmd)) {
+    const reason = checkCustomerQuery(cmd, args, ctx);
+    if (reason) return reason;
   }
   if (READ_TOOLS.has(cmd)) return checkReadTool(cmd, args, ctx);
   return checkHeavy(cmd, args, ctx);
@@ -805,7 +919,7 @@ function commitScriptPiped(text) {
  * Judges one Bash command: { block: reason } when it must not run, { allow } when it is one of the few commands the
  * guard approves by itself (a validated proof run), {} when the normal permission rules decide.
  * @param {string} command
- * @param {{ lessons?: Array<{ words: string[], reason: string }>, cwd?: string, worktree?: string, review?: boolean, remoteHeavy?: boolean, mcpRoot?: string, home?: string, branch?: string, tmpRoots?: string[] }} options
+ * @param {{ lessons?: Array<{ words: string[], reason: string }>, cwd?: string, worktree?: string, review?: boolean, remoteHeavy?: boolean, customerNode?: boolean, mcpRoot?: string, home?: string, branch?: string, tmpRoots?: string[], routeProbe?: () => string }} options
  */
 function contextFor(options) {
   return {
@@ -813,10 +927,12 @@ function contextFor(options) {
     worktree: options.worktree ? realPath(options.worktree) : '',
     review: Boolean(options.review),
     remoteHeavy: Boolean(options.remoteHeavy),
+    customerNode: Boolean(options.customerNode),
     mcpRoot: options.mcpRoot ? realPath(options.mcpRoot) : '',
     home: options.home ?? homedir(),
     branch: options.branch,
     lessons: options.lessons ?? [],
+    routeProbe: options.routeProbe,
     // Redirects may also write in a temporary directory; tests pass their own list.
     tmpRoots: (options.tmpRoots ?? [...new Set(['/tmp', tmpdir()])]).map((root) => realPath(root)),
   };
@@ -849,6 +965,7 @@ function parseArgs(argv) {
     else if (argv[i] === '--lessons') out.lessonsPath = argv[++i];
     else if (argv[i] === '--review') out.review = true;
     else if (argv[i] === '--remote-heavy') out.remoteHeavy = true;
+    else if (argv[i] === '--customer-node') out.customerNode = true;
   }
   return out;
 }

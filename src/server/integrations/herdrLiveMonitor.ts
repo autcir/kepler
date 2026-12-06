@@ -7,6 +7,9 @@ import type {
   OrchestrationStep,
 } from '../../shared/commandCenter';
 import { dispatchPlanSteps } from '../brain/planDispatch';
+import { newestFileTouchMs, takeCensus } from '../guards/sessionCensus';
+import { dueWakeups, unwatchedSteps } from '../guards/wakeups';
+import { modelVerdictAfterGrace, verifyPanelIdentity } from '../guards/modelCheck';
 import { verticalIsHeavy } from '../brain/launchPolicy';
 import { applyProofQueuePositions } from '../brain/proofQueue';
 import { realtimeBus } from '../realtimeBus';
@@ -28,7 +31,8 @@ import { machineWaitReason, readMachine, runningHeavyPanes } from './machineLoad
 import { hasCommitsSince, headCommitSha, cleanupMissionWorktree } from './missionWorktree';
 import { removeProtectedMcpConfig } from './protectedMcpConfig';
 import { removeProtectedGuardConfig } from './protectedGuardConfig';
-import { resolveWorktreeStep } from './remoteProof';
+import { assessReadiness } from '../guards/readyGate';
+import { readRemoteProofOutcome, resolveWorktreeStep } from './remoteProof';
 import { dispatchOperationalAlert, emitOtelSpan } from './telemetryAndAlerts';
 
 function nowIso(): string {
@@ -450,9 +454,92 @@ export class HerdrLiveMonitor {
         );
       await Promise.all(activeSessions.slice(0, 8).map((session) => this.pollSessionOnce(session)));
       this.warnStalledSteps();
+      await this.warnSessionCensus();
+      this.raiseWakeups();
     } finally {
       this.ticking = false;
     }
+  }
+
+  /** Starts at construction: the first count comes after one interval, not in the first tick. */
+  private lastCensusAtMs = Date.now();
+  private readonly unwatchedWarned = new Set<string>();
+
+  /**
+   * G-SVEGLIA: wakeups created for announced times fire once, and a running step with no pane and no run behind it
+   * (delegated work nobody watches) raises one warning.
+   */
+  raiseWakeups(nowMs = Date.now()): void {
+    const state = this.store.getState();
+    let changed = false;
+    for (const session of state.brainSessions) {
+      for (const wake of dueWakeups(session.wakeups ?? [], nowMs)) {
+        wake.firedAt = new Date(nowMs).toISOString();
+        changed = true;
+        this.store.addNotification({
+          source: 'agent',
+          severity: 'warning',
+          title: `Sveglia: ${session.title}`.slice(0, 160),
+          body: `${wake.note}. L'ora annunciata è arrivata: controlla lo stato del lavoro.`,
+          projectId: session.projectId,
+          mentionedUserIds: [],
+        });
+      }
+    }
+    for (const plan of state.orchestrationPlans) {
+      for (const step of unwatchedSteps(plan.steps, state.herdrSessions)) {
+        const key = `${plan.id}:${step.id}`;
+        if (this.unwatchedWarned.has(key)) continue;
+        this.unwatchedWarned.add(key);
+        changed = true;
+        this.store.addNotification({
+          source: 'agent',
+          severity: 'warning',
+          title: `Passo senza sorveglianza: ${step.title}`.slice(0, 160),
+          body: `Il passo "${step.title}" del piano ${plan.id} risulta in corso, ma non ha un pannello vivo né un'esecuzione collegata.`,
+          projectId: plan.projectId,
+          entityType: 'run',
+          mentionedUserIds: [],
+        });
+      }
+    }
+    if (changed) this.store.save();
+  }
+  private readonly censusWarned = new Set<string>();
+
+  /**
+   * G-SESSIONI: every few minutes the live panes are counted at the source (Herdr), compared with Kepler's list, and
+   * each difference or idle session raises one warning. A session is idle after 20 minutes without a touched file.
+   */
+  private async warnSessionCensus(nowMs = Date.now()): Promise<void> {
+    if (nowMs - this.lastCensusAtMs < 5 * 60 * 1000) return;
+    this.lastCensusAtMs = nowMs;
+    const native = await listHerdrPanesAndAgents();
+    if (!native.ok) return;
+    const state = this.store.getState();
+    const census = takeCensus({
+      stored: state.herdrSessions
+        .filter((s) => s.executionMode !== 'herdr_not_installed' && HERDR_PANE_ID_REGEX.test(s.paneId) && !s.machineLabel)
+        .map((s) => ({ id: s.id, paneId: s.paneId, state: s.state, workingDirectory: s.workingDirectory, createdAt: s.createdAt })),
+      native: native.panes.map((pane) => ({ paneId: pane.paneId })),
+      nowMs,
+      lastTouchMs: newestFileTouchMs,
+    });
+    for (const issue of census.issues) {
+      const key = `${issue.kind}:${issue.paneId}`;
+      if (this.censusWarned.has(key)) continue;
+      this.censusWarned.add(key);
+      this.store.addNotification({
+        source: 'agent',
+        severity: 'warning',
+        title: `Sessions: ${issue.kind.replace(/_/g, ' ')}`,
+        body: `${issue.message} Alive at the source: ${census.liveAtSource}; Kepler lists ${census.liveInStore}.`,
+        entityType: 'run',
+        entityId: issue.sessionId,
+        mentionedUserIds: [],
+      });
+    }
+    if (census.issues.length > 0) this.store.save();
   }
 
   /**
@@ -502,6 +589,46 @@ export class HerdrLiveMonitor {
     this.store.save();
   }
 
+  /** Compares the panel with the chosen model; on a mismatch stops the pane and sends the step to review. True when the session changed. */
+  private async verifyLaunchedModel(session: HerdrSession, lines: string[], ts: string): Promise<boolean> {
+    if (!session.expectedLaunch || session.modelVerifiedAt || session.modelMismatch) return false;
+    if (session.state === 'stopped' || session.state === 'completed' || session.state === 'failed') return false;
+    const raw = verifyPanelIdentity(session.expectedLaunch, lines);
+    const verdict = modelVerdictAfterGrace(raw, Date.parse(session.createdAt || ts), Date.now());
+    if (verdict.status === 'unknown') return false;
+    if (verdict.status === 'match') {
+      session.modelVerifiedAt = ts;
+      session.updatedAt = ts;
+      this.store.appendHerdrTerminalLines(session, [{ timestamp: ts, stream: 'system', text: `[Kepler] Model check passed: ${verdict.detail}.` }]);
+      return true;
+    }
+    session.modelMismatch = verdict.detail;
+    await stopHerdrPane(session.paneId, session.machineLabel);
+    session.state = 'stopped';
+    session.stoppedAt = ts;
+    session.updatedAt = ts;
+    this.store.appendHerdrTerminalLines(session, [
+      { timestamp: ts, stream: 'system', text: `[Kepler] Wrong model, pane stopped: chose ${session.expectedLaunch.model}, ${verdict.detail}.` },
+    ]);
+    const plan = session.planId ? this.store.getState().orchestrationPlans.find((p) => p.id === session.planId) : undefined;
+    const step = plan?.steps.find((candidate) => candidate.id === session.stepId);
+    if (step && step.status !== 'completed') {
+      step.status = 'review_required';
+      step.outputSummary = `Pane stopped: it did not start on the chosen model (${session.expectedLaunch.model}): ${verdict.detail}.`;
+    }
+    this.store.addNotification({
+      source: 'agent',
+      severity: 'critical',
+      title: `Wrong model: ${session.title}`,
+      body: `Chose ${session.expectedLaunch.model}; ${verdict.detail}. The pane was stopped.`,
+      projectId: session.projectId,
+      entityType: 'run',
+      entityId: session.id,
+      mentionedUserIds: [],
+    });
+    return true;
+  }
+
   private async pollSession(session: HerdrSession): Promise<void> {
     const capture = await captureHerdrPaneOutput(session.paneId, session.machineLabel);
     if (!capture.ok) {
@@ -539,6 +666,9 @@ export class HerdrLiveMonitor {
         });
       }
     }
+
+    // 1b. G-MODELLO: the panel must show the model and agent that were chosen, not only what the launch printed.
+    if (await this.verifyLaunchedModel(session, capture.lines, ts)) changed = true;
 
     // 2. Track real token/cost telemetry
     const telemetry = extractTelemetryFromHerdrOutput(capture.lines);
@@ -757,7 +887,19 @@ export class HerdrLiveMonitor {
     const errorsInText = evidence.errorsDetected.length;
     // A vertical that proves on soliso closes only with a commit and a green proof on that exact commit.
     const headSha = committed && session.remoteProofLabel ? headCommitSha(session.workingDirectory) : undefined;
-    const resolved = resolveWorktreeStep({ committed, errorsInText, proofLabel: session.remoteProofLabel, headSha });
+    // G-PRONTO-FILE: a committed branch is ready only with the tests of the files it touches seen green, and a new
+    // route with its tool and its roles row. The proof log of the exact commit counts as one of the sources.
+    const proofLabel = session.remoteProofLabel;
+    const readiness =
+      committed && hasWorktree
+        ? assessReadiness({
+            workingDirectory: session.workingDirectory,
+            baseCommitSha: session.baseCommitSha ?? '',
+            terminalText: session.terminalBuffer.map((line) => line.text).join('\n'),
+            proofLogPath: proofLabel && headSha ? readRemoteProofOutcome(proofLabel, headSha).logPath : undefined,
+          })
+        : undefined;
+    const resolved = resolveWorktreeStep({ committed, errorsInText, proofLabel, headSha, readiness, baseCommitSha: session.baseCommitSha });
     const proof = resolved.proof;
     if (hasWorktree) {
       step.status = resolved.status;
@@ -766,7 +908,11 @@ export class HerdrLiveMonitor {
     }
     step.completedAt = step.status === 'completed' ? ts : undefined;
     step.stallWarnedForActivityAt = undefined;
-    step.outputSummary = proof && step.status !== 'completed'
+    step.outputSummary = resolved.baseComparison?.baseRan && proof?.state === 'red'
+      ? `Herdr ${session.cliName} (${session.paneId}) committed; the proof is red, compared with the base: ${resolved.baseComparison.summary}. ${resolved.baseComparison.introduced.length === 0 ? 'Nothing is charged to this branch: review the environment.' : ''}`.trim()
+      : resolved.notReady
+      ? `Herdr ${session.cliName} (${session.paneId}) committed, but the step is not done: ${resolved.notReady}.`
+      : proof && step.status !== 'completed'
       ? `Herdr ${session.cliName} (${session.paneId}) committed, but the step is not done: ${proof.summary}`
       : proof
         ? `Herdr ${session.cliName} (${session.paneId}) finished with a commit and ${proof.summary}`

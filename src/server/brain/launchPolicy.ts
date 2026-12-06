@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import type { EngineeringVertical } from '../../shared/commandCenter';
+import { SUBAGENT_TOOLS } from '../guards/usageCaps';
 
 /** Verticals whose work is judging other work: they get the strongest model. */
 const REVIEW_VERTICAL_IDS: ReadonlySet<string> = new Set(['v04-security', 'v09-code-review']);
@@ -75,6 +76,8 @@ export function buildClaudeLaunchArgs(
   requestedModel?: string,
   mcpConfigPath?: string,
   guardSettingsPath?: string,
+  /** G-TETTI: on a customer's plan the pane may not start subagents. */
+  noSubagents = false,
 ): string[] {
   return [
     '--model',
@@ -92,6 +95,7 @@ export function buildClaudeLaunchArgs(
     'user',
     // The PreToolUse hook that filters every Bash command lives in a file outside the worktree.
     ...(guardSettingsPath ? ['--settings', guardSettingsPath] : []),
+    ...(noSubagents ? ['--disallowedTools', ...SUBAGENT_TOOLS] : []),
     '--allowedTools',
     'Bash(git status:*)',
     'Bash(git diff:*)',

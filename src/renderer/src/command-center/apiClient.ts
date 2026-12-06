@@ -916,10 +916,16 @@ export const api = {
       `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/commit`,
       { method: 'POST', body: JSON.stringify({ message }) },
     ),
-  applyHerdrSession: (sessionId: string) =>
+  /** G-PUBBLICA: the files that applying the branch would change, with the hash to send back to confirm them. */
+  previewHerdrApply: (sessionId: string) =>
+    request<{
+      ok: boolean;
+      preview: { changes: { path: string; status: string }[]; removed: string[]; hash: string; summary: string };
+    }>(`/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/apply-preview`, { method: 'POST' }),
+  applyHerdrSession: (sessionId: string, confirmChanges?: string) =>
     request<{ ok: boolean; mergedBranch?: string; targetBranch?: string; session: HerdrSession }>(
       `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/apply`,
-      { method: 'POST' },
+      { method: 'POST', body: JSON.stringify({ confirmChanges }) },
     ),
   openHerdrSessionPr: (sessionId: string, body?: { title?: string; body?: string }) =>
     request<{ ok: boolean; prUrl: string; prNumber: number; session: HerdrSession }>(

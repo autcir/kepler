@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 // @ts-expect-error plain ES module without types: it also runs standalone as the pane hook
-import { checkCommand, judgeCommand, matchLesson, readLessons, splitCommands } from './commandGuard.mjs';
+import { checkCommand, judgeCommand, matchLesson, readLessons, routeIsHotspot, splitCommands } from './commandGuard.mjs';
 
 // The directories exist before the table-driven cases below are built, so their titles carry real paths.
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'kepler-guard-')));
@@ -571,5 +571,102 @@ describe('owner lessons (KS-5)', () => {
     expect(broken.status).toBe(2);
     expect(broken.stderr).toContain('lessons file is not readable');
     expect(() => readLessons(join(home, 'bad.json'))).toThrow();
+  });
+});
+
+describe('G-HOTSPOT: no heavy transfer through a phone hotspot', () => {
+  const HOTSPOT = '1.1.1.1 via 172.20.10.1 dev enp0s20f0u1c4i2 src 172.20.10.2 uid 1000\n    cache\n';
+  const HOME_LAN = '1.1.1.1 via 192.168.1.1 dev enp3s0 src 192.168.1.20 uid 1000\n    cache\n';
+
+  it('recognises the hotspot route of 6/12 and the usual tethering names', () => {
+    expect(routeIsHotspot(HOTSPOT)).toBe(true);
+    expect(routeIsHotspot('1.1.1.1 via 192.168.43.1 dev wlan0 src 192.168.43.9')).toBe(true);
+    expect(routeIsHotspot('1.1.1.1 dev usb0 src 10.0.0.2')).toBe(true);
+    expect(routeIsHotspot(HOME_LAN)).toBe(false);
+    expect(routeIsHotspot('')).toBe(false);
+  });
+
+  it.each([
+    'rsync -a soliso:/backup/ ./backup/',
+    'scp node:/var/backups/db.dump .',
+    'pg_restore -d prova db.dump',
+    'ssh soliso "rsync -a /a /b"',
+    'nice -n 10 rclone copy drive: ./x',
+  ])('blocks %s on a hotspot (the 6/12 restore) and lets it through on a normal line', (command) => {
+    expect(blocked(command, { routeProbe: () => HOTSPOT })).toContain('hotspot');
+    expect(blocked(command, { routeProbe: () => HOME_LAN })).toBeNull();
+  });
+
+  it('does not stop small tools on a hotspot, and does not guess when the route cannot be read', () => {
+    expect(blocked('git status', { routeProbe: () => HOTSPOT })).toBeNull();
+    expect(blocked('rsync -a a b', { routeProbe: () => '' })).toBeNull();
+  });
+});
+
+describe('G-DATI-CLIENTI: a customer node prints counts and fingerprints, never names', () => {
+  const customer = { customerNode: true };
+
+  it.each([
+    `psql -c "select name from drive_files limit 15"`,
+    `psql -c "select id, name from drive_files"`,
+    `ssh node "psql -d er0s -c 'select name, owner from people'"`,
+    `psql -c "select min(name) from drive_files"`,
+    'psql',
+    'sqlite3 data.db',
+  ])('blocks %s on a customer node (6/12: 15 file names with a surname)', (command) => {
+    expect(blocked(command, customer)).not.toBeNull();
+  });
+
+  it.each([
+    `psql -c "select count(*) from drive_files where name ilike '%richieste%'"`,
+    `psql -c "select left(md5(name),6), count(*) from drive_files group by 1"`,
+    `psql -c "select id from drive_files limit 5"`,
+    `ssh node "psql -d er0s -c 'select count(*) from people'"`,
+    'git status',
+  ])('lets the legitimate form through: %s', (command) => {
+    expect(blocked(command, customer)).toBeNull();
+  });
+
+  it('leaves the owner own machine alone', () => {
+    expect(blocked(`psql -c "select name from drive_files"`)).toBeNull();
+  });
+
+  it('is switched on by the --customer-node flag of the hook', () => {
+    const input = JSON.stringify({ tool_input: { command: `psql -c "select name from t"` }, cwd: worktree });
+    const run = (flags: string[]) => spawnSync('node', [GUARD, '--worktree', worktree, ...flags], { input, encoding: 'utf8' });
+    expect(run(['--customer-node']).status).toBe(2);
+    expect(run([]).status).toBe(0);
+  });
+});
+
+describe('C14: secrets files are not printed whole', () => {
+  it.each(['cat .env', 'head -5 ~/.config/er0s/prod.env', 'tail -n 3 credenziali-nodo.txt', 'less secrets.json', 'cat deploy/.env.production', 'cat key.pem', 'source .env', '. ./.env', 'sed -n 1,5p .env'])(
+    'blocks %s',
+    (command) => {
+      expect(blocked(command)).toContain('secret');
+    },
+  );
+
+  it.each(['grep -c TOKEN .env', 'cut -d= -f1 .env', 'cat .env.example', 'cat README.md', 'head -3 notes.txt'])('lets %s through', (command) => {
+    expect(blocked(command)).toBeNull();
+  });
+});
+
+describe('G-SERVER: a service that serves the public is not reloaded by hand (C17)', () => {
+  it.each([
+    'nginx -s reload',
+    'nginx',
+    'systemctl reload nginx',
+    'systemctl restart er0s-core',
+    'systemctl --user stop er0s-tts',
+    'service nginx restart',
+    'ssh holding "nginx -s reload"',
+    'ssh holding "systemctl reload nginx"',
+  ])('blocks %s', (command) => {
+    expect(blocked(command)).not.toBeNull();
+  });
+
+  it.each(['nginx -t', 'systemctl status nginx', 'systemctl --user list-units', 'systemctl is-active nginx', 'service nginx status', 'git status'])('lets %s through (it only reads)', (command) => {
+    expect(blocked(command)).toBeNull();
   });
 });

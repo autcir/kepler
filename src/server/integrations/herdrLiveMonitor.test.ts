@@ -171,7 +171,7 @@ describe('HerdrLiveMonitor step advance', () => {
     const logDir = join(process.env.HOME as string, '.cache', 'prova-soliso', `kep-proof1-${head.slice(0, 12)}`);
     mkdirSync(registry, { recursive: true });
     mkdirSync(logDir, { recursive: true });
-    writeFileSync(join(logDir, 'out.log'), `revision ${head}\n`);
+    writeFileSync(join(logDir, 'out.log'), `revision ${head}\n    Finished \`dev\` profile in 3s\n`);
     writeFileSync(join(registry, 'turno-soliso.md'), `- 22:00 CET claude prova kep-proof1 fine ${head.slice(0, 8)}, uscita 1, log ${join(logDir, 'out.log')}\n`);
     await advance(session, new Date().toISOString());
     expect(plan.steps[0].status).toBe('failed');

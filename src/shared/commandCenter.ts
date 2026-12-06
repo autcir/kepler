@@ -821,6 +821,8 @@ export interface BrainSession {
   status: 'active' | 'archived';
   messages: BrainMessage[];
   activePlanId?: string;
+  /** Wakeups Kepler created for the times announced in the messages (G-SVEGLIA): each fires once and tells the owner. */
+  wakeups?: { id: string; at: string; note: string; createdAt: string; firedAt?: string }[];
   createdAt: string;
   updatedAt: string;
 }
@@ -1782,6 +1784,12 @@ export interface HerdrSession {
   baseBranch?: string;
   /** Label of the proof on soliso this session must pass (green on its last commit) before its plan step is done. */
   remoteProofLabel?: string;
+  /** The model (and agent name) the route chose. After the launch the panel is read and compared with it (G-MODELLO). */
+  expectedLaunch?: { model: string; agentName?: string };
+  /** Set when the panel showed the chosen model; until then the monitor keeps reading the panel. */
+  modelVerifiedAt?: string;
+  /** Why the panel did not match the choice; the pane was stopped. */
+  modelMismatch?: string;
   worktreeClosedAt?: string;
   briefPath?: string;
   verticalId?: string;
