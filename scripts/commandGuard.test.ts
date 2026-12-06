@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 // @ts-expect-error plain ES module without types: it also runs standalone as the pane hook
-import { checkCommand, judgeCommand, matchLesson, readLessons, splitCommands } from './commandGuard.mjs';
+import { checkCommand, judgeCommand, matchLesson, readLessons, routeIsHotspot, splitCommands } from './commandGuard.mjs';
 
 // The directories exist before the table-driven cases below are built, so their titles carry real paths.
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'kepler-guard-')));
@@ -571,5 +571,34 @@ describe('owner lessons (KS-5)', () => {
     expect(broken.status).toBe(2);
     expect(broken.stderr).toContain('lessons file is not readable');
     expect(() => readLessons(join(home, 'bad.json'))).toThrow();
+  });
+});
+
+describe('G-HOTSPOT: no heavy transfer through a phone hotspot', () => {
+  const HOTSPOT = '1.1.1.1 via 172.20.10.1 dev enp0s20f0u1c4i2 src 172.20.10.2 uid 1000\n    cache\n';
+  const HOME_LAN = '1.1.1.1 via 192.168.1.1 dev enp3s0 src 192.168.1.20 uid 1000\n    cache\n';
+
+  it('recognises the hotspot route of 6/12 and the usual tethering names', () => {
+    expect(routeIsHotspot(HOTSPOT)).toBe(true);
+    expect(routeIsHotspot('1.1.1.1 via 192.168.43.1 dev wlan0 src 192.168.43.9')).toBe(true);
+    expect(routeIsHotspot('1.1.1.1 dev usb0 src 10.0.0.2')).toBe(true);
+    expect(routeIsHotspot(HOME_LAN)).toBe(false);
+    expect(routeIsHotspot('')).toBe(false);
+  });
+
+  it.each([
+    'rsync -a soliso:/backup/ ./backup/',
+    'scp node:/var/backups/db.dump .',
+    'pg_restore -d prova db.dump',
+    'ssh soliso "rsync -a /a /b"',
+    'nice -n 10 rclone copy drive: ./x',
+  ])('blocks %s on a hotspot (the 6/12 restore) and lets it through on a normal line', (command) => {
+    expect(blocked(command, { routeProbe: () => HOTSPOT })).toContain('hotspot');
+    expect(blocked(command, { routeProbe: () => HOME_LAN })).toBeNull();
+  });
+
+  it('does not stop small tools on a hotspot, and does not guess when the route cannot be read', () => {
+    expect(blocked('git status', { routeProbe: () => HOTSPOT })).toBeNull();
+    expect(blocked('rsync -a a b', { routeProbe: () => '' })).toBeNull();
   });
 });

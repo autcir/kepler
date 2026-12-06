@@ -39,6 +39,9 @@ const SAFE_DEVICES = new Set(['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/t
 const MAX_SCRIPT_BYTES = 256 * 1024;
 const ROOT_TOOLS = new Set(['sudo', 'doas', 'su', 'pkexec', 'ufw', 'iptables', 'ip6tables', 'nft', 'nftables']);
 const KILL_BY_NAME = new Set(['pkill', 'killall', 'killall5']);
+// G-HOTSPOT (6/12 16:45): a 3.7 GB restore ran from the PC while its route went through the phone's hotspot and used
+// 1.8 GB of mobile data. Tools that move big data stop when the route to the internet is a hotspot.
+const TRANSFER_TOOLS = new Set(['scp', 'rsync', 'sftp', 'rclone', 'pg_dump', 'pg_dumpall', 'pg_restore', 'pg_basebackup', 'aria2c']);
 const HEAVY_TOOLS = new Set(['cargo', 'rustc', 'rustfmt', 'clippy-driver', 'tsc', 'vitest', 'eslint', 'next']);
 const HEAVY_SCRIPTS = new Set(['gate.sh', 'test-db.sh', 'prova-mirata.sh']);
 const REVIEW_BLOCKED_GIT = new Set([
@@ -57,6 +60,33 @@ const PUSH_VALUE_OPTS = new Set(['-o', '--push-option', '--repo', '--receive-pac
 const READ_TOOLS = new Set(['ls', 'cat', 'head']);
 const PROOF_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/;
 const MAX_DEPTH = 6;
+
+/**
+ * True when the output of `ip route get 1.1.1.1` shows a phone hotspot: an iOS or Android tethering subnet, or a USB
+ * network card (`enp0s20f0u1c4i2` carries `u<port>`; usb0, rndis, wwan and ppp are the other tethering names).
+ */
+export function routeIsHotspot(routeText) {
+  const line = String(routeText).split('\n').find((l) => /\bdev\s+\S+/.test(l)) ?? '';
+  const dev = /\bdev\s+(\S+)/.exec(line)?.[1] ?? '';
+  const addresses = [/\bvia\s+(\S+)/.exec(line)?.[1], /\bsrc\s+(\S+)/.exec(line)?.[1]].filter(Boolean);
+  if (addresses.some((a) => /^172\.20\.10\./.test(a) || /^192\.168\.(?:43|42)\./.test(a))) return true;
+  return /^en[a-z0-9]*u\d/.test(dev) || /^(?:usb|rndis|wwan|ppp)/.test(dev);
+}
+
+/** Output of `ip route get 1.1.1.1`, or '' when it cannot be read (a node without `ip` is not blocked by a guess). */
+function probeRoute() {
+  try {
+    return execFileSync('ip', ['route', 'get', '1.1.1.1'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 });
+  } catch {
+    return '';
+  }
+}
+
+function checkTransfer(cmd, ctx) {
+  const probe = ctx.routeProbe ?? probeRoute;
+  if (!routeIsHotspot(probe())) return null;
+  return `${cmd} moves big data and the route to the internet goes through a phone hotspot (ip route get 1.1.1.1): it used 1.8 GB of mobile data on 6/12. Run backups and copies from soliso or between the servers, never through this PC on a hotspot.`;
+}
 
 /**
  * Splits a command line into simple commands (arrays of words), honoring quotes, comments and shell operators.
@@ -715,6 +745,10 @@ function checkSimple(words, ctx, depth) {
     const reason = checkScriptFile(script, ctx, depth);
     if (reason) return reason;
   }
+  if (TRANSFER_TOOLS.has(cmd)) {
+    const reason = checkTransfer(cmd, ctx);
+    if (reason) return reason;
+  }
   if (ROOT_TOOLS.has(cmd)) return `${cmd} is not for agents: root, firewall and kernel changes belong to the owner (lessons 30/11, 29/11).`;
   if (KILL_BY_NAME.has(cmd)) return `${cmd} kills by name and takes other agents' processes (lessons 21/11, 4/12): read the PID from ps or the PID file and run kill <pid>.`;
   if (cmd === 'pgrep' && args.some((a) => a === '-f' || (/^-[a-zA-Z]+$/.test(a) && a.includes('f')) || a === '--full')) {
@@ -805,7 +839,7 @@ function commitScriptPiped(text) {
  * Judges one Bash command: { block: reason } when it must not run, { allow } when it is one of the few commands the
  * guard approves by itself (a validated proof run), {} when the normal permission rules decide.
  * @param {string} command
- * @param {{ lessons?: Array<{ words: string[], reason: string }>, cwd?: string, worktree?: string, review?: boolean, remoteHeavy?: boolean, mcpRoot?: string, home?: string, branch?: string, tmpRoots?: string[] }} options
+ * @param {{ lessons?: Array<{ words: string[], reason: string }>, cwd?: string, worktree?: string, review?: boolean, remoteHeavy?: boolean, mcpRoot?: string, home?: string, branch?: string, tmpRoots?: string[], routeProbe?: () => string }} options
  */
 function contextFor(options) {
   return {
@@ -817,6 +851,7 @@ function contextFor(options) {
     home: options.home ?? homedir(),
     branch: options.branch,
     lessons: options.lessons ?? [],
+    routeProbe: options.routeProbe,
     // Redirects may also write in a temporary directory; tests pass their own list.
     tmpRoots: (options.tmpRoots ?? [...new Set(['/tmp', tmpdir()])]).map((root) => realPath(root)),
   };
