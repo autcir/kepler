@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -68,6 +68,39 @@ describe('POST /brain/plans/:id/execute', () => {
     expect(msg.status).toBe(201);
     return (msg.data.plan as { id: string }).id;
   }
+
+  it('shows the chosen model of every step in the plan and in the chat answer (KS-2)', async () => {
+    const tablePath = join(tmpDir, 'instradamento.json');
+    writeFileSync(
+      tablePath,
+      JSON.stringify({ rotte: { 'testi:medio:breve': [{ agente: 'opencode', modello: 'opencode/big-pickle' }], 'testi:facile:breve': [{ agente: 'opencode', modello: 'opencode/big-pickle' }] } }),
+    );
+    const previous = process.env.KEPLER_ROUTE_TABLE;
+    process.env.KEPLER_ROUTE_TABLE = tablePath;
+    try {
+      const ses = await jsonReq(baseUrl, '/brain/sessions', { method: 'POST', token, body: { projectId } });
+      const sessionId = (ses.data.session as { id: string }).id;
+      const msg = await jsonReq(baseUrl, `/brain/sessions/${sessionId}/messages`, {
+        method: 'POST',
+        token,
+        body: { content: 'Update README documentation guide' },
+      });
+      const steps = (msg.data.plan as { steps: Array<{ kind?: string; level?: string; route?: { note: string } }> }).steps;
+      expect(steps.length).toBeGreaterThan(0);
+      for (const s of steps) {
+        expect(s.kind).toBeTruthy();
+        expect(s.level).toBeTruthy();
+      }
+      const routed = steps.filter((s) => s.route);
+      for (const s of routed) expect(s.route?.note).toMatch(/^modello .+ scelto dalla rotta /);
+      const session = msg.data.session as { messages: Array<{ role: string; content: string }> };
+      const reply = session.messages.filter((m) => m.role === 'brain').at(-1)?.content ?? '';
+      expect(reply).toMatch(/Step 1 \(/);
+    } finally {
+      if (previous === undefined) delete process.env.KEPLER_ROUTE_TABLE;
+      else process.env.KEPLER_ROUTE_TABLE = previous;
+    }
+  });
 
   it('does not relaunch the first step when every step is already completed', async () => {
     const planId = await createPlan();

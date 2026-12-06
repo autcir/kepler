@@ -1015,6 +1015,7 @@ export function BrainView({
                                   <div style={{ fontSize: 12, marginTop: 4 }}>{step.title}</div>
                                   <div className="cc-row-meta" style={{ marginTop: 4 }}>
                                     Agent: {agentName(step.assignedAgentId)}
+                                    {step.route ? ` · ${step.route.agent}: ${step.route.note}` : ''}
                                     {step.dependsOnStepIds.length > 0 ? ` · Waits for ${step.dependsOnStepIds.length} prereq(s)` : ' · Entry lane'}
                                   </div>
                                   {ws && (
