@@ -416,4 +416,33 @@ describe('HerdrLiveMonitor step advance', () => {
     expect(existsSync(secondSession!.workingDirectory)).toBe(false);
     expect(readdirSync(worktreesRoot).filter((dir) => !before.has(dir))).toEqual([]);
   });
+
+  it('sees a pane closed by hand at once: session stopped, running step sent to review, step folders removed', () => {
+    const { plan, session, monitor } = setup('closed-by-hand');
+    session.state = 'running';
+    session.paneId = 'w9:p3';
+    session.stepId = 's1';
+    (monitor as unknown as { store: CommandCenterStore }).store.getState().herdrSessions.push(session);
+
+    monitor.handlePaneEvent({ kind: 'closed', paneId: 'w9:p3' });
+
+    expect(session.state).toBe('stopped');
+    expect(plan.steps[0].status).toBe('review_required');
+    expect(plan.steps[0].outputSummary).toContain('was closed');
+    expect(plan.steps[1].status).toBe('pending');
+    expect(session.terminalBuffer.some((l) => l.text.includes('[Herdr Events]'))).toBe(true);
+  });
+
+  it('ignores an event for a pane Kepler does not track or a remote machine', () => {
+    const { plan, session, monitor } = setup('foreign');
+    session.state = 'running';
+    session.machineLabel = 'remote-1';
+    (monitor as unknown as { store: CommandCenterStore }).store.getState().herdrSessions.push(session);
+
+    monitor.handlePaneEvent({ kind: 'closed', paneId: session.paneId });
+    monitor.handlePaneEvent({ kind: 'closed', paneId: 'w0:p0' });
+
+    expect(session.state).toBe('running');
+    expect(plan.steps[0].status).toBe('running');
+  });
 });

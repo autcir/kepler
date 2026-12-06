@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 // @ts-expect-error plain ES module without types: it also runs standalone as the pane hook
-import { checkCommand, judgeCommand, splitCommands } from './commandGuard.mjs';
+import { checkCommand, judgeCommand, matchLesson, readLessons, splitCommands } from './commandGuard.mjs';
 
 // The directories exist before the table-driven cases below are built, so their titles carry real paths.
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'kepler-guard-')));
@@ -515,5 +515,61 @@ describe('the hook entry point', () => {
 describe('splitCommands', () => {
   it('keeps quoted operators inside a word and splits real ones', () => {
     expect(splitCommands('echo "a; b" && ls | head')).toEqual([['echo', 'a; b'], ['ls'], ['head']]);
+  });
+});
+
+describe('owner lessons (KS-5)', () => {
+  const lessons = [
+    { words: ['git', 'pull'], reason: 'pull rewrites the shared branch (lesson of 22/11)' },
+    { words: ['git', 'push', '--force'], reason: 'never force a push' },
+    { words: ['docker', 'system', 'prune'], reason: '' },
+  ];
+
+  it.each([
+    'git pull --rebase',
+    'git -C . pull',
+    'env FOO=1 git pull',
+    'echo ok && git pull origin main',
+    'nice git pull',
+    'git push origin feature --force',
+    'docker system prune -af',
+    'bash -c "git pull"',
+  ])('blocks %s with the lesson as the reason', (command) => {
+    const reason = blocked(command, { lessons });
+    expect(reason, command).toMatch(/a lesson of the owner forbids this/);
+  });
+
+  it('shows the reason of the lesson', () => {
+    expect(blocked('git pull', { lessons })).toContain('lesson of 22/11');
+  });
+
+  it.each(['git push origin feature', 'git status', 'docker ps', 'ls'])('still allows %s', (command) => {
+    expect(blocked(command, { lessons }), command).toBeNull();
+  });
+
+  it('does nothing without lessons', () => {
+    expect(blocked('git pull')).toBeNull();
+  });
+
+  it('matches in order, not by substring', () => {
+    expect(matchLesson('git', ['--force', 'push'], lessons)).toBeNull();
+    expect(matchLesson('gitx', ['pull'], lessons)).toBeNull();
+  });
+
+  it('works as the real hook, and fails closed when the lessons file is broken', () => {
+    const file = join(home, 'lessons.json');
+    writeFileSync(file, JSON.stringify(lessons));
+    const run = (command: string, lessonsPath: string) =>
+      spawnSync(process.execPath, [GUARD, '--worktree', worktree, '--lessons', lessonsPath], {
+        input: JSON.stringify({ tool_input: { command }, cwd: worktree }),
+        encoding: 'utf8',
+      });
+    expect(run('git pull', file).status).toBe(2);
+    expect(run('ls', file).status).toBe(0);
+    writeFileSync(join(home, 'bad.json'), '{nope');
+    const broken = run('ls', join(home, 'bad.json'));
+    expect(broken.status).toBe(2);
+    expect(broken.stderr).toContain('lessons file is not readable');
+    expect(() => readLessons(join(home, 'bad.json'))).toThrow();
   });
 });

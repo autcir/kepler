@@ -582,6 +582,8 @@ export const api = {
       { method: 'POST', body: JSON.stringify(body ?? {}) },
     ),
 
+  getBenchBoard: () => request<import('../../../shared/benchBoard').BenchBoard>('/brain/bench'),
+
   // Phase 10 — Engineering Governor, Policy Authority, Agent Skills, Capability Registry, SBOM & Benchmark
   getGovernorSummary: () =>
     request<{

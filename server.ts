@@ -4,6 +4,7 @@ import express from 'express';
 import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import { createApiRouter } from './src/server/api';
 import { AutonomousGovernorDaemon } from './src/server/autonomous/daemon';
+import { startMorningBenchFromEnv } from './src/server/brain/morningBench';
 import { HerdrLiveMonitor } from './src/server/integrations/herdrLiveMonitor';
 import { shutdownMcpStdioPool } from './src/server/integrations/mcpStdio';
 import { configureVaultKeyFile, isLoopbackBindHost } from './src/server/security';
@@ -97,6 +98,9 @@ async function startServer(): Promise<void> {
 
   const herdrMonitor = new HerdrLiveMonitor(store, 4500);
   herdrMonitor.start();
+
+  // KS-3: the morning model bench runs at 06:30 when KEPLER_BENCH_COMMAND is set.
+  const morningBench = startMorningBenchFromEnv();
 
   // Host-only capabilities (file editor, shell, PTY) stay off when the server is
   // reachable from other machines. Binding 0.0.0.0/:: is not loopback: allow it
@@ -196,6 +200,7 @@ export class ErrorOverlay extends HTMLElement {}
     shuttingDown = true;
     console.log(`[AutCir DevOps Command Center] Received ${signal}, shutting down cleanly...`);
     herdrMonitor.stop();
+    morningBench?.stop();
     daemon.stop();
     shutdownMcpStdioPool();
     httpServer.close(async () => {

@@ -48,6 +48,7 @@ import keplerSymbol from '../assets/kepler/symbol-small.svg';
 import { AuthGate } from './AuthGate';
 import { CommandPalette, type PaletteQuickAction } from './components/CommandPalette';
 import { AgentsRunsView } from './views/AgentsRunsView';
+import { BenchView } from './views/BenchView';
 import { ApprovalsInboxView } from './views/ApprovalsInboxView';
 import { BrainView } from './views/BrainView';
 import { DocumentsGovernanceView } from './views/DocumentsGovernanceView';
@@ -68,6 +69,7 @@ import {
 type NavView =
   | 'brain'
   | 'governor'
+  | 'bench'
   | 'mission_control'
   | 'overview'
   | 'projects'
@@ -89,6 +91,7 @@ const NAV_ITEMS: Array<{ id: NavView; label: string; group: string; icon: typeof
   { id: 'mission_control', label: 'Agent Manager', group: 'Intelligence', icon: Terminal },
   { id: 'brain', label: 'Brain', group: 'Intelligence', icon: Brain },
   { id: 'governor', label: 'Governor', group: 'Intelligence', icon: Scale },
+  { id: 'bench', label: 'Banco modelli', group: 'Intelligence', icon: Activity },
   { id: 'overview', label: 'Overview', group: 'Operations', icon: LayoutDashboard },
   { id: 'projects', label: 'Projects', group: 'Engineering', icon: FolderKanban },
   { id: 'editor', label: 'Editor', group: 'Engineering', icon: FileText },
@@ -386,6 +389,8 @@ export function CommandCenterApp(): ReactElement {
           onNavigate={(v) => setActiveView(v as NavView)}
         />
       )}
+
+      {activeView === 'bench' && <BenchView />}
 
       {activeView === 'governor' && (
         <GovernorView

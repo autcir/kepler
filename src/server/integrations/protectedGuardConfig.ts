@@ -11,12 +11,15 @@ export interface GuardScope {
   review: boolean;
   /** Rust and Postgres verticals prove on soliso: cargo and friends are refused on the PC. */
   remoteHeavy: boolean;
+  /** Commands the owner's rules forbid (KS-5): the guard blocks them with the lesson as the reason. */
+  lessons?: Array<{ words: string[]; reason: string }>;
 }
 
 export interface ProtectedGuardConfig {
   /** Claude `--settings` file holding the PreToolUse hook. */
   settingsPath: string;
   scriptPath: string;
+  lessonsPath?: string;
   sha256: string;
 }
 
@@ -34,8 +37,8 @@ function shellQuote(value: string): string {
 }
 
 /** The hook line Claude runs before every Bash command of the pane. */
-export function buildGuardHookCommand(scriptPath: string, scope: GuardScope, mcpRoot: string): string {
-  const flags = [scope.review ? '--review' : '', scope.remoteHeavy ? '--remote-heavy' : ''].filter(Boolean);
+export function buildGuardHookCommand(scriptPath: string, scope: GuardScope, mcpRoot: string, lessonsPath?: string): string {
+  const flags = [scope.review ? '--review' : '', scope.remoteHeavy ? '--remote-heavy' : '', ...(lessonsPath ? ['--lessons', shellQuote(lessonsPath)] : [])].filter(Boolean);
   return ['node', shellQuote(scriptPath), '--worktree', shellQuote(scope.worktree), '--mcp-root', shellQuote(mcpRoot), ...flags].join(' ');
 }
 
@@ -67,10 +70,19 @@ export function writeProtectedGuardConfig(
   for (const file of [scriptPath, settingsPath]) rmSync(file, { force: true });
   copyFileSync(GUARD_SOURCE, scriptPath);
   chmodSync(scriptPath, 0o400);
-  const settings = buildSettings(buildGuardHookCommand(scriptPath, scope, mcpRoot));
+  let lessonsPath: string | undefined;
+  let lessonsText = '';
+  if (scope.lessons?.length) {
+    lessonsPath = join(dir, 'lessons.json');
+    rmSync(lessonsPath, { force: true });
+    lessonsText = JSON.stringify(scope.lessons);
+    writeFileSync(lessonsPath, lessonsText, { encoding: 'utf8', mode: 0o400 });
+    chmodSync(lessonsPath, 0o400);
+  }
+  const settings = buildSettings(buildGuardHookCommand(scriptPath, scope, mcpRoot, lessonsPath));
   writeFileSync(settingsPath, settings, { encoding: 'utf8', mode: 0o400 });
   chmodSync(settingsPath, 0o400);
-  return { settingsPath, scriptPath, sha256: digest(readFileSync(scriptPath), settings) };
+  return { settingsPath, scriptPath, lessonsPath, sha256: digest(readFileSync(scriptPath), settings, lessonsText) };
 }
 
 /** Deletes the per-session guard folder once the pane it filtered has finished. */
@@ -83,7 +95,13 @@ export function removeProtectedGuardConfig(sessionId: string, baseDir = join(hom
 /** True only when both files on disk are byte-identical to what Kepler wrote. */
 export function verifyProtectedGuardConfig(config: ProtectedGuardConfig): boolean {
   try {
-    return digest(readFileSync(config.scriptPath), readFileSync(config.settingsPath, 'utf8')) === config.sha256;
+    return (
+      digest(
+        readFileSync(config.scriptPath),
+        readFileSync(config.settingsPath, 'utf8'),
+        config.lessonsPath ? readFileSync(config.lessonsPath, 'utf8') : '',
+      ) === config.sha256
+    );
   } catch {
     return false;
   }

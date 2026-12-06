@@ -714,11 +714,28 @@ export interface OrchestrationStep {
   waitingSince?: string;
   /** Last activity timestamp a stall warning was raised for (C-SVEGLIA): one warning per activity window. */
   stallWarnedForActivityAt?: string;
+  /** Kind of work (KS-1): `codice-rust`, `revisione`, `sql`, ... Looked up in the route table with `level` and the duration. */
+  kind?: string;
+  /** How hard the step is: drives the model family for Claude and the route key. */
+  level?: StepLevel;
+  /** The agent and model Kepler picked from the route table, with the reason shown to the owner. */
+  route?: StepRoute;
   contextPackage?: ContextPackage;
   evidence: EvidenceReference[];
   outputSummary?: string;
   startedAt?: string;
   completedAt?: string;
+}
+
+export type StepLevel = 'facile' | 'medio' | 'difficile';
+
+export interface StepRoute {
+  agent: 'claude-code' | 'opencode';
+  model: string;
+  /** Route key that matched, e.g. `codice-rust:medio:breve`. */
+  routeKey: string;
+  /** Human sentence: «modello X scelto dalla rotta Y». */
+  note: string;
 }
 
 export interface ArtifactComment {

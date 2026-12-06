@@ -27,6 +27,9 @@ import { materializeMissionContext } from '../integrations/missionContextMateria
 import { createMissionWorktree } from '../integrations/missionWorktree';
 import { emitOtelSpan } from '../integrations/telemetryAndAlerts';
 import { dispatchPlanSteps, selectEligibleSteps } from './planDispatch';
+import { annotateStepRoutes } from './routeTable';
+import { readBenchBoard } from './benchBoard';
+import { activeMorningBench } from './morningBench';
 import { realtimeBus } from '../realtimeBus';
 import { hasPermission, redactSecrets, sanitizeHttpUrl } from '../security';
 import type { CommandCenterStore, StoredUser } from '../store';
@@ -347,6 +350,13 @@ export function createBrainRouter(store: CommandCenterStore, helpers: BrainRoute
   // 2. Central Brain — Context, Sessions, 12-Step Orchestration & Plans
   // ===========================================================================
 
+  // KS-3: the route table and the result per model, read from the bench files.
+  router.get('/brain/bench', requirePerm('read', 'brain'), (_req, res) => {
+    const board = readBenchBoard();
+    board.nextRunAt = activeMorningBench()?.nextRunAt?.toISOString();
+    res.json(board);
+  });
+
   router.get('/brain/context', requirePerm('read', 'brain'), (req: AuthedBrainRequest, res) => {
     const user = req.autcirUser!;
     const state = store.getState();
@@ -617,6 +627,10 @@ export function createBrainRouter(store: CommandCenterStore, helpers: BrainRoute
       approvalId: createdApproval?.id,
     });
 
+    // KS-2: every step declares its kind and level, and the route table names the agent and model, so the owner
+    // sees the models in the plan before it starts. No table: the steps carry kind and level only.
+    annotateStepRoutes(plan.steps, plan.riskLevel);
+
     // Enrich every step with a structured, minimal, domain-scoped ContextPackage backed by Project Intelligence
     const scopedIndexes = state.projectIndexes.filter((idx) =>
       project ? idx.projectId === project.id : canAccessProjectId(user, idx.projectId),
@@ -694,6 +708,10 @@ export function createBrainRouter(store: CommandCenterStore, helpers: BrainRoute
       intelligenceHit
         ? `Project Intelligence (${intelligenceHit.provenance.map((p) => `${p.repositoryFullName}@${p.commitSha}`).join(', ')}): ${intelligenceHit.matchedFiles.length > 0 ? `Relevant files -> ${intelligenceHit.matchedFiles.slice(0, 5).join(', ')}` : `${scopedIndexes.reduce((s, i) => s + i.filesIndexed, 0)} indexed files, ${scopedIndexes.reduce((s, i) => s + i.apiCatalog.length, 0)} APIs`}`
         : 'Project Intelligence: Not indexed yet (index repository in Projects -> Project Intelligence for live code awareness)',
+      ...plan.steps.map((st, i) => {
+        const v = state.verticals.find((item) => item.id === st.verticalId);
+        return `Step ${i + 1} (${v?.code ?? st.verticalId}, ${st.kind}/${st.level}): ${st.route ? st.route.note : 'no route table: the default agent and model apply'}`;
+      }),
       `Model Router: ${modelResolution.selected ? `${modelResolution.selected.name} (${modelResolution.selected.provider}/${modelResolution.selected.modelId})` : 'No configured model route (configure in Governance -> Model Router)'}`,
       plan.securityPolicyGate.required
         ? `SECURITY GATE ACTIVE (V04): Automatic execution is BLOCKED pending human approval (${createdApproval?.id}). Agents cannot self-approve.`

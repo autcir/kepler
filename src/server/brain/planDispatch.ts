@@ -12,8 +12,10 @@ import { redactSecrets } from '../security';
 import type { CommandCenterStore } from '../store';
 import { retrieveScopedMemory, selectBestAgentForVertical } from './engine';
 import { type ProtectedGuardConfig, verifyProtectedGuardConfig, writeProtectedGuardConfig } from '../integrations/protectedGuardConfig';
+import { readRulesBundle } from '../integrations/repoRules';
 import { proofLabelForSession, remoteProofInstructions } from '../integrations/remoteProof';
 import { buildClaudeLaunchArgs, verticalIsHeavy, verticalIsReview, verticalNeedsRemoteProof } from './launchPolicy';
+import { annotateStepRoutes, chooseRoute, loadEnginesState, loadRouteTable } from './routeTable';
 import { PROOF_QUEUE_RANK, proofQueueClassOf, proofQueueLineForStep } from './proofQueue';
 
 function nowIso(): string {
@@ -64,6 +66,8 @@ export async function dispatchPlanSteps(
   const dispatchedHerdrSessions: import('../../shared/commandCenter').HerdrSession[] = [];
   const repo = state.repositories.find((r) => r.projectId === plan.projectId);
   const routingRecs = buildHerdrPlanRouting(plan);
+  const routeTable = loadRouteTable();
+  const enginesState = loadEnginesState();
   let runtimeNotice = 'Authorized for engineering execution. No live Herdr or OpenHands runtime is currently active; record verifiable evidence after completing the step.';
 
   for (const s of plan.steps) {
@@ -87,7 +91,13 @@ export async function dispatchPlanSteps(
     const preferOpenHands = agent?.provider === 'openhands' && Boolean(agent.endpointUrl || state.integrations.find((i) => i.id === 'openhands')?.endpointUrl);
     if (!preferOpenHands && repo?.localPath) {
       const rec = routingRecs.find((r) => r.stepId === step.id);
+      // KS-1: the route table (read fresh: provider state changes) picks agent and model for this step.
+      // Without a table, or without a usable route, the choice stays what it was.
+      if (!step.kind || !step.level) annotateStepRoutes([step], plan.riskLevel, routeTable, enginesState);
+      const routed = chooseRoute(step, routeTable, enginesState);
+      step.route = routed ? { agent: routed.agent, model: routed.model, routeKey: routed.routeKey, note: routed.note } : undefined;
       const cliId =
+        routed?.agent ||
         agent?.preferredCliId ||
         state.verticalCliBindings[step.verticalId] ||
         rec?.recommendedCliId ||
@@ -147,6 +157,9 @@ export async function dispatchPlanSteps(
         limit: 12,
       });
 
+      // KS-5: the owner's rules and the repository's rules and decisions, read from the repo's own checkout.
+      const rules = readRulesBundle(repo.localPath);
+
       let briefPath: string | undefined;
       let promptText = `Execute DAG Step: ${step.title}\nPlan Objective: ${plan.objective}`;
       try {
@@ -160,6 +173,7 @@ export async function dispatchPlanSteps(
           mcps: enabledMcps,
           plugins: enabledPlugins,
           brainMemories,
+          rules,
         });
         briefPath = materialized.briefPath;
         promptText = materialized.compactInitialPrompt;
@@ -189,6 +203,7 @@ export async function dispatchPlanSteps(
             worktree: workingDirectory,
             review: verticalIsReview(step.verticalId),
             remoteHeavy: needsRemoteProof,
+            lessons: rules.lessons,
           });
           if (!verifyProtectedGuardConfig(protectedGuard)) mcpConfigError = 'The command guard changed before launch; the pane was not started.';
         } catch (error) {
@@ -205,7 +220,7 @@ export async function dispatchPlanSteps(
         workingDirectory,
         initialPrompt: promptText,
         machineLabel,
-        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, agent?.model, protectedMcp?.path, protectedGuard?.settingsPath) : undefined,
+        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, step.route?.agent === 'claude-code' ? step.route.model : agent?.model, protectedMcp?.path, protectedGuard?.settingsPath) : step.route?.agent === 'opencode' ? ['--model', step.route.model] : undefined,
       });
       const resolvedPaneId = launch.nativePaneId || requestedPaneId;
 
@@ -252,7 +267,7 @@ export async function dispatchPlanSteps(
       step.startedAt = ts;
       if (launch.ok) {
         step.status = 'running';
-        step.outputSummary = `Live Herdr pane ${resolvedPaneId} (${profile?.name ?? cliId}) running in ${branchName ? `worktree ${branchName}` : workingDirectory}.`;
+        step.outputSummary = `Live Herdr pane ${resolvedPaneId} (${profile?.name ?? cliId}) running in ${branchName ? `worktree ${branchName}` : workingDirectory}.${step.route ? ` ${step.route.note}.` : ''}`;
       } else {
         step.status = 'review_required';
         step.outputSummary = `Plan step authorized & context materialized. ${launch.output}`;
