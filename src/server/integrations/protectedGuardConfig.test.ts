@@ -52,4 +52,22 @@ describe('protected command guard', () => {
     expect(run('pkill -x python3').status).toBe(2);
     expect(run('git status').status).toBe(0);
   });
+
+  it('writes the owner lessons read-only, passes them to the hook and detects a change (KS-5)', () => {
+    const cfg = writeProtectedGuardConfig('hsess-les', { ...scope, lessons: [{ words: ['git', 'pull'], reason: 'use fetch and merge' }] }, base);
+    expect(cfg.lessonsPath).toBeTruthy();
+    expect(statSync(cfg.lessonsPath!).mode & 0o777).toBe(0o400);
+    const command = JSON.parse(readFileSync(cfg.settingsPath, 'utf8')).hooks.PreToolUse[0].hooks[0].command as string;
+    expect(command).toContain(`--lessons '${cfg.lessonsPath}'`);
+    expect(verifyProtectedGuardConfig(cfg)).toBe(true);
+    chmodSync(cfg.lessonsPath!, 0o600);
+    writeFileSync(cfg.lessonsPath!, '[]');
+    expect(verifyProtectedGuardConfig(cfg)).toBe(false);
+  });
+
+  it('adds no lessons flag without lessons', () => {
+    const cfg = writeProtectedGuardConfig('hsess-nol', scope, base);
+    expect(cfg.lessonsPath).toBeUndefined();
+    expect(readFileSync(cfg.settingsPath, 'utf8')).not.toContain('--lessons');
+  });
 });

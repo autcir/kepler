@@ -12,6 +12,7 @@ import { redactSecrets } from '../security';
 import type { CommandCenterStore } from '../store';
 import { retrieveScopedMemory, selectBestAgentForVertical } from './engine';
 import { type ProtectedGuardConfig, verifyProtectedGuardConfig, writeProtectedGuardConfig } from '../integrations/protectedGuardConfig';
+import { readRulesBundle } from '../integrations/repoRules';
 import { proofLabelForSession, remoteProofInstructions } from '../integrations/remoteProof';
 import { buildClaudeLaunchArgs, verticalIsHeavy, verticalIsReview, verticalNeedsRemoteProof } from './launchPolicy';
 import { annotateStepRoutes, chooseRoute, loadEnginesState, loadRouteTable } from './routeTable';
@@ -156,6 +157,9 @@ export async function dispatchPlanSteps(
         limit: 12,
       });
 
+      // KS-5: the owner's rules and the repository's rules and decisions, read from the repo's own checkout.
+      const rules = readRulesBundle(repo.localPath);
+
       let briefPath: string | undefined;
       let promptText = `Execute DAG Step: ${step.title}\nPlan Objective: ${plan.objective}`;
       try {
@@ -169,6 +173,7 @@ export async function dispatchPlanSteps(
           mcps: enabledMcps,
           plugins: enabledPlugins,
           brainMemories,
+          rules,
         });
         briefPath = materialized.briefPath;
         promptText = materialized.compactInitialPrompt;
@@ -198,6 +203,7 @@ export async function dispatchPlanSteps(
             worktree: workingDirectory,
             review: verticalIsReview(step.verticalId),
             remoteHeavy: needsRemoteProof,
+            lessons: rules.lessons,
           });
           if (!verifyProtectedGuardConfig(protectedGuard)) mcpConfigError = 'The command guard changed before launch; the pane was not started.';
         } catch (error) {

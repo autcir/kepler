@@ -12,6 +12,7 @@ import type {
 } from '../../shared/storeCatalog';
 import { redactSecrets } from '../security';
 import { parseSafeStdioCommand } from './mcpStdio';
+import { type RulesBundle, renderRulesMarkdown } from './repoRules';
 
 export interface MaterializeMissionContextInput {
   worktreeDir: string;
@@ -24,6 +25,8 @@ export interface MaterializeMissionContextInput {
   plugins: InstalledPlugin[];
   brainMemories: MemoryEntry[];
   extraConstraints?: string[];
+  /** The owner's rules and the repository's rules and decisions, read at the start of the step (KS-5). */
+  rules?: RulesBundle;
 }
 
 export interface MaterializedMissionContext {
@@ -31,6 +34,7 @@ export interface MaterializedMissionContext {
   briefPath: string;
   brainRulesPath: string;
   mcpConfigPath?: string;
+  ownerRulesPath?: string;
   skillFiles: string[];
   compactInitialPrompt: string;
 }
@@ -175,6 +179,13 @@ export function materializeMissionContext(
     writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: mcpServersObj }, null, 2), 'utf8');
   }
 
+  // 3b. Owner rules and repository decisions (.kepler/OWNER_RULES.md), read before the first edit.
+  let ownerRulesPath: string | undefined;
+  if (input.rules && (input.rules.sources.length > 0 || input.rules.searched.length > 0)) {
+    ownerRulesPath = join(keplerDir, 'OWNER_RULES.md');
+    writeFileSync(ownerRulesPath, renderRulesMarkdown(input.rules), 'utf8');
+  }
+
   // 4. Write Master Mission Brief (.kepler/MISSION_BRIEF.md)
   const briefPath = join(keplerDir, 'MISSION_BRIEF.md');
   const briefSections: string[] = [
@@ -239,6 +250,14 @@ export function materializeMissionContext(
     );
   }
 
+  if (ownerRulesPath) {
+    briefSections.push(
+      '## Owner Rules and Decisions (Read First)',
+      `Read \`.kepler/OWNER_RULES.md\` (${input.rules?.sources.length ?? 0} source(s), ${input.rules?.lessons.length ?? 0} blocked command rule(s)) before the first edit. Do not ask the owner what is already decided there.`,
+      '',
+    );
+  }
+
   briefSections.push(
     '## Central Brain Rules',
     `Read \`.kepler/BRAIN_RULES.md\` (${sortedMemories.length} rule(s) & lessons learned) before finalizing your implementation.`,
@@ -250,7 +269,7 @@ export function materializeMissionContext(
 
   const compactInitialPrompt = [
     `Mission: ${input.missionTitle}.`,
-    `Read .kepler/MISSION_BRIEF.md and .kepler/BRAIN_RULES.md${skillFiles.length > 0 ? ` plus ${skillFiles.join(', ')}` : ''} for complete instructions, skills, and project best practices.`,
+    `Read .kepler/MISSION_BRIEF.md${ownerRulesPath ? ', .kepler/OWNER_RULES.md' : ''} and .kepler/BRAIN_RULES.md${skillFiles.length > 0 ? ` plus ${skillFiles.join(', ')}` : ''} for complete instructions, skills, and project best practices.`,
     `Objective: ${redactSecrets(input.objective).slice(0, 1200)}`,
     'Work inside this isolated git worktree, verify with tests/typecheck, and summarize changed files and verification results.',
   ].join('\n');
@@ -260,6 +279,7 @@ export function materializeMissionContext(
     briefPath,
     brainRulesPath,
     mcpConfigPath,
+    ownerRulesPath,
     skillFiles,
     compactInitialPrompt,
   };

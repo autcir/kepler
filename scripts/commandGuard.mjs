@@ -6,7 +6,9 @@
 // run time, shells fed from a pipe, scripts written by the agent, redirects outside the worktree, git aliases and
 // config): see docs/esiti/k-revisione-sicurezza-2026-12-06.md. It is still not a sandbox: an interpreter such as
 // python3 or node runs whatever it is given, so the real boundary stays the worktree and a separate Unix user.
-// Usage as a hook: node commandGuard.mjs --worktree <dir> [--review] [--remote-heavy] [--mcp-root <dir>]
+// Usage as a hook: node commandGuard.mjs --worktree <dir> [--review] [--remote-heavy] [--mcp-root <dir>] [--lessons <file>]
+// --lessons names a JSON file [{ "words": ["git", "pull"], "reason": "..." }] taken from the owner's rules (KS-5):
+// a command that starts with those words, in that order, is blocked with the lesson as the reason.
 // Reads the hook JSON on stdin; exit 2 plus a reason on stderr blocks the command.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -662,6 +664,33 @@ function checkHeavy(cmd, args, ctx) {
   return null;
 }
 
+/**
+ * A lesson rule matches a simple command when its first word is the command name and every other word of the rule
+ * appears among the arguments in the same order (so `git push --force` also matches `git push origin --force`).
+ */
+export function matchLesson(cmd, args, lessons) {
+  for (const lesson of lessons) {
+    const [first, ...rest] = lesson.words;
+    if (first !== cmd) continue;
+    let at = 0;
+    for (const arg of args) if (at < rest.length && arg === rest[at]) at += 1;
+    if (at === rest.length) return lesson;
+  }
+  return null;
+}
+
+/** Reads and validates a lessons file; throws when it cannot be trusted, so the hook fails closed. */
+export function readLessons(path) {
+  const parsed = JSON.parse(readFileSync(path, 'utf8'));
+  if (!Array.isArray(parsed)) throw new Error('lessons file is not a list');
+  return parsed.map((l) => {
+    if (!l || !Array.isArray(l.words) || l.words.length === 0 || !l.words.every((w) => typeof w === 'string' && w.length > 0)) {
+      throw new Error('invalid lesson rule');
+    }
+    return { words: l.words, reason: typeof l.reason === 'string' ? l.reason : '' };
+  });
+}
+
 function checkSimple(words, ctx, depth) {
   const redirect = ctx.lenient ? null : checkRedirects(words, ctx);
   if (redirect) return redirect;
@@ -674,6 +703,8 @@ function checkSimple(words, ctx, depth) {
   }
   const cmd = basename(name);
   const args = tokens.slice(1);
+  const lesson = ctx.lessons?.length ? matchLesson(cmd, args, ctx.lessons) : null;
+  if (lesson) return `a lesson of the owner forbids this: ${lesson.reason || lesson.words.join(' ')}.`;
   const prefix = words.slice(0, words.length - tokens.length);
   const gitEnv = prefix.some((w) => GIT_ENV.test(w)) || (['export', 'declare', 'typeset', 'readonly'].includes(cmd) && args.some((a) => GIT_ENV.test(a)));
   if (gitEnv && !ctx.lenient) {
@@ -774,7 +805,7 @@ function commitScriptPiped(text) {
  * Judges one Bash command: { block: reason } when it must not run, { allow } when it is one of the few commands the
  * guard approves by itself (a validated proof run), {} when the normal permission rules decide.
  * @param {string} command
- * @param {{ cwd?: string, worktree?: string, review?: boolean, remoteHeavy?: boolean, mcpRoot?: string, home?: string, branch?: string, tmpRoots?: string[] }} options
+ * @param {{ lessons?: Array<{ words: string[], reason: string }>, cwd?: string, worktree?: string, review?: boolean, remoteHeavy?: boolean, mcpRoot?: string, home?: string, branch?: string, tmpRoots?: string[] }} options
  */
 function contextFor(options) {
   return {
@@ -785,6 +816,7 @@ function contextFor(options) {
     mcpRoot: options.mcpRoot ? realPath(options.mcpRoot) : '',
     home: options.home ?? homedir(),
     branch: options.branch,
+    lessons: options.lessons ?? [],
     // Redirects may also write in a temporary directory; tests pass their own list.
     tmpRoots: (options.tmpRoots ?? [...new Set(['/tmp', tmpdir()])]).map((root) => realPath(root)),
   };
@@ -814,6 +846,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--worktree') out.worktree = argv[++i];
     else if (argv[i] === '--mcp-root') out.mcpRoot = argv[++i];
+    else if (argv[i] === '--lessons') out.lessonsPath = argv[++i];
     else if (argv[i] === '--review') out.review = true;
     else if (argv[i] === '--remote-heavy') out.remoteHeavy = true;
   }
@@ -837,6 +870,14 @@ async function main() {
   }
   const command = input?.tool_input?.command;
   if (typeof command !== 'string') return 0;
+  if (options.lessonsPath) {
+    try {
+      options.lessons = readLessons(options.lessonsPath);
+    } catch {
+      process.stderr.write('Blocked by Kepler command guard: the owner lessons file is not readable.\n');
+      return 2;
+    }
+  }
   const verdict = judgeCommand(command, { ...options, cwd: input.cwd });
   if (verdict.block) {
     process.stderr.write(`Blocked by Kepler command guard: ${verdict.block}\n`);
