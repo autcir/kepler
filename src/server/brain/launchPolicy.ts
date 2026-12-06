@@ -6,7 +6,11 @@ const REVIEW_VERTICAL_IDS: ReadonlySet<string> = new Set(['v04-security', 'v09-c
 
 /** The owner never wants this model family in a pane, whatever a profile asks for. */
 const FORBIDDEN_MODEL = /fable/i;
-const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/**
+ * Only the three families the owner pays for (Opus, Sonnet, Haiku), as an alias or a full id. A denylist alone let
+ * through aliases such as `default` or `best`, which the CLI resolves to whatever the account prefers, Fable included.
+ */
+const ALLOWED_MODEL = /^(?:sonnet|opus|haiku|claude-(?:sonnet|opus|haiku)-[0-9][0-9a-z.-]{0,40})$/;
 
 /**
  * Rust and Postgres verticals: they do not compile on the PC. Their proof runs on soliso through
@@ -41,12 +45,14 @@ export const REVIEW_MODEL = 'opus';
 
 /**
  * Model alias for a Claude pane: Sonnet writes code, Opus reviews, nothing else is accepted.
- * An explicit request is honored only when it is a safe alias and not a forbidden family.
+ * A review vertical always gets Opus: a profile cannot hand the judgement to a weaker model.
+ * Elsewhere an explicit request is honored only when it names an allowed family.
  */
 export function selectClaudeModel(verticalId: string | undefined, requested?: string): string {
-  const wanted = requested?.trim();
-  if (wanted && SAFE_MODEL.test(wanted) && !FORBIDDEN_MODEL.test(wanted) && wanted !== 'configured') return wanted;
-  return verticalId && REVIEW_VERTICAL_IDS.has(verticalId) ? REVIEW_MODEL : CODE_MODEL;
+  if (verticalId && REVIEW_VERTICAL_IDS.has(verticalId)) return REVIEW_MODEL;
+  const wanted = requested?.trim().toLowerCase();
+  if (wanted && ALLOWED_MODEL.test(wanted) && !FORBIDDEN_MODEL.test(wanted)) return wanted;
+  return CODE_MODEL;
 }
 
 /**
@@ -79,6 +85,11 @@ export function buildClaudeLaunchArgs(
     // so nothing is auto-approved and no approval dialog blocks the pane.
     ...(mcpConfigPath ? ['--mcp-config', mcpConfigPath] : []),
     '--strict-mcp-config',
+    // Settings come from the owner's user file and the protected --settings file only. Project and local settings
+    // live in the worktree (.claude/settings*.json), which the agent can edit: an allow rule or a hook written there
+    // would outlive the guard.
+    '--setting-sources',
+    'user',
     // The PreToolUse hook that filters every Bash command lives in a file outside the worktree.
     ...(guardSettingsPath ? ['--settings', guardSettingsPath] : []),
     '--allowedTools',
