@@ -651,3 +651,22 @@ describe('C14: secrets files are not printed whole', () => {
     expect(blocked(command)).toBeNull();
   });
 });
+
+describe('G-SERVER: a service that serves the public is not reloaded by hand (C17)', () => {
+  it.each([
+    'nginx -s reload',
+    'nginx',
+    'systemctl reload nginx',
+    'systemctl restart er0s-core',
+    'systemctl --user stop er0s-tts',
+    'service nginx restart',
+    'ssh holding "nginx -s reload"',
+    'ssh holding "systemctl reload nginx"',
+  ])('blocks %s', (command) => {
+    expect(blocked(command)).not.toBeNull();
+  });
+
+  it.each(['nginx -t', 'systemctl status nginx', 'systemctl --user list-units', 'systemctl is-active nginx', 'service nginx status', 'git status'])('lets %s through (it only reads)', (command) => {
+    expect(blocked(command)).toBeNull();
+  });
+});

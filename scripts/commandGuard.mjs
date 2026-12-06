@@ -38,6 +38,10 @@ const DELETERS = new Set(['rm', 'unlink', 'shred', 'rmdir']);
 const SAFE_DEVICES = new Set(['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty']);
 const MAX_SCRIPT_BYTES = 256 * 1024;
 const ROOT_TOOLS = new Set(['sudo', 'doas', 'su', 'pkexec', 'ufw', 'iptables', 'ip6tables', 'nft', 'nftables']);
+// G-SERVER (29/11 03:41, 28/11): `ufw reload` took two sites down for six hours and an nginx prefix opened auth/login. A
+// service that serves the public is not reloaded, restarted or stopped by an agent: it goes through the dry-run script.
+const SERVICE_TOOLS = new Set(['nginx', 'service']);
+const SERVICE_ACTIONS = new Set(['reload', 'restart', 'stop', 'disable', 'mask', 'kill', 'try-restart', 'reload-or-restart']);
 const KILL_BY_NAME = new Set(['pkill', 'killall', 'killall5']);
 // G-HOTSPOT (6/12 16:45): a 3.7 GB restore ran from the PC while its route went through the phone's hotspot and used
 // 1.8 GB of mobile data. Tools that move big data stop when the route to the internet is a hotspot.
@@ -808,6 +812,12 @@ function checkSimple(words, ctx, depth) {
     if (reason) return reason;
   }
   if (ROOT_TOOLS.has(cmd)) return `${cmd} is not for agents: root, firewall and kernel changes belong to the owner (lessons 30/11, 29/11).`;
+  if (SERVICE_TOOLS.has(cmd) && !(cmd === 'nginx' && args.every((a) => ['-t', '-T', '-v', '-V', '-h'].includes(a))) && !(cmd === 'service' && !args.some((a) => SERVICE_ACTIONS.has(a)))) {
+    return `${cmd} changes a service that serves the public: test the configuration with a dry run and ask the owner; no agent reloads it (lessons 29/11, 28/11).`;
+  }
+  if (cmd === 'systemctl' && args.some((a) => SERVICE_ACTIONS.has(a))) {
+    return 'systemctl reload/restart/stop of a service is not for agents: a service that serves the public goes through its dry-run script and the owner (lesson 29/11).';
+  }
   if (KILL_BY_NAME.has(cmd)) return `${cmd} kills by name and takes other agents' processes (lessons 21/11, 4/12): read the PID from ps or the PID file and run kill <pid>.`;
   if (cmd === 'pgrep' && args.some((a) => a === '-f' || (/^-[a-zA-Z]+$/.test(a) && a.includes('f')) || a === '--full')) {
     return 'pgrep -f matches its own shell (lessons 22/11): use pgrep -x <name> or the PID file.';
