@@ -28,6 +28,8 @@ import { createMissionWorktree } from '../integrations/missionWorktree';
 import { emitOtelSpan } from '../integrations/telemetryAndAlerts';
 import { dispatchPlanSteps, selectEligibleSteps } from './planDispatch';
 import { annotateStepRoutes } from './routeTable';
+import { readBenchBoard } from './benchBoard';
+import { activeMorningBench } from './morningBench';
 import { realtimeBus } from '../realtimeBus';
 import { hasPermission, redactSecrets, sanitizeHttpUrl } from '../security';
 import type { CommandCenterStore, StoredUser } from '../store';
@@ -347,6 +349,13 @@ export function createBrainRouter(store: CommandCenterStore, helpers: BrainRoute
   // ===========================================================================
   // 2. Central Brain — Context, Sessions, 12-Step Orchestration & Plans
   // ===========================================================================
+
+  // KS-3: the route table and the result per model, read from the bench files.
+  router.get('/brain/bench', requirePerm('read', 'brain'), (_req, res) => {
+    const board = readBenchBoard();
+    board.nextRunAt = activeMorningBench()?.nextRunAt?.toISOString();
+    res.json(board);
+  });
 
   router.get('/brain/context', requirePerm('read', 'brain'), (req: AuthedBrainRequest, res) => {
     const user = req.autcirUser!;
