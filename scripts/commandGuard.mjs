@@ -812,7 +812,7 @@ function checkSimple(words, ctx, depth) {
     if (reason) return reason;
   }
   if (ROOT_TOOLS.has(cmd)) return `${cmd} is not for agents: root, firewall and kernel changes belong to the owner (lessons 30/11, 29/11).`;
-  if (SERVICE_TOOLS.has(cmd) && !(cmd === 'nginx' && args.every((a) => ['-t', '-T', '-v', '-V', '-h'].includes(a))) && !(cmd === 'service' && !args.some((a) => SERVICE_ACTIONS.has(a)))) {
+  if (SERVICE_TOOLS.has(cmd) && !(cmd === 'nginx' && args.length > 0 && args.every((a) => ['-t', '-T', '-v', '-V', '-h'].includes(a))) && !(cmd === 'service' && !args.some((a) => SERVICE_ACTIONS.has(a)))) {
     return `${cmd} changes a service that serves the public: test the configuration with a dry run and ask the owner; no agent reloads it (lessons 29/11, 28/11).`;
   }
   if (cmd === 'systemctl' && args.some((a) => SERVICE_ACTIONS.has(a))) {
