@@ -93,12 +93,13 @@ CONTRIBUTING, `release.yml`), non npm.
 
 Macchina: Node v26.14.0. `pnpm` non è installato qui, quindi ho lanciato gli stessi script con
 `npm run` (il testo degli script è identico). La copia di base per il confronto è
-`git archive 568c9b6` in `/tmp/opencode/kepler-base`, con lo stesso `node_modules`.
+`git archive 568c9b6` in una cartella temporanea, con lo stesso `node_modules` tramite
+collegamento. La colonna «Dopo le correzioni» è rimisurata sul ramo che le contiene tutte.
 
 | Controllo | Base `568c9b6` | Dopo le correzioni |
 |---|---|---|
 | `typecheck` (`tsc` node + web) | passa | passa |
-| test mirati command center + store | — | 5 file, 26 test, 26 passati |
+| test mirati (`vitest run src/renderer/src/command-center src/shared/storeCatalog.test.ts src/shared/i18n`) | — | 6 file, 37 test, 37 passati |
 | `vitest run` completo | 373 file: 182 rossi, 2960 verdi, 1 saltato (3143) | 374 file: 181 rossi, 2966 verdi, 1 saltato (3148) |
 | Test rossi nuovi rispetto alla base | — | **0** |
 | `build` web (Vite) | passa | passa (2325 moduli; avviso: un blocco da 2,18 MB) |
