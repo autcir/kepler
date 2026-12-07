@@ -1,8 +1,8 @@
 import { GoogleGenAI, Type, type Content, type FunctionDeclaration, type Part } from '@google/genai';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { Response } from 'express';
 import type {
   Agent,
@@ -28,8 +28,10 @@ import { callMcpStdioTool } from '../integrations/mcpStdio';
 import { materializeMissionContext } from '../integrations/missionContextMaterializer';
 import { createMissionWorktree, getMissionFullDiff } from '../integrations/missionWorktree';
 import { emitOtelSpan } from '../integrations/telemetryAndAlerts';
+import { safeFetchWithRetry } from '../integrations/httpClient';
 import { redactSecrets, validateAndResolveExternalUrl } from '../security';
 import { realtimeBus } from '../realtimeBus';
+import { collectWorkspaceFiles, resolveConfinedRepoPath, searchWorkspaceCodebase } from '../execution/workspaceFs';
 
 /**
  * Compacts long Brain conversation histories into a structured digest of earlier turns
@@ -124,86 +126,7 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-function safeConfinedPath(baseDir: string, relPath: string): string | null {
-  if (!relPath || relPath.includes('\0')) return null;
-  if (relPath.startsWith('/') || relPath.startsWith('\\') || /^[a-zA-Z]:/.test(relPath)) {
-    return null;
-  }
-  const base = resolve(baseDir);
-  const candidate = resolve(base, relPath);
-  if (candidate !== base && !candidate.startsWith(base + sep)) {
-    return null;
-  }
-  return candidate;
-}
-
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.next', '.playwright-cli', 'coverage']);
-
-function collectWorkspaceFiles(rootDir: string, subDir = '', maxFiles = 60): string[] {
-  const startDir = subDir ? safeConfinedPath(rootDir, subDir) : rootDir;
-  if (!startDir || !existsSync(startDir)) return [];
-  const results: string[] = [];
-
-  function walk(dir: string, depth: number): void {
-    if (depth > 4 || results.length >= maxFiles) return;
-    let entries: string[];
-    try {
-      entries = readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of entries) {
-      if (results.length >= maxFiles) break;
-      if (SKIP_DIRS.has(name) || name.startsWith('.env')) continue;
-      const full = join(dir, name);
-      try {
-        const st = statSync(full);
-        if (st.isDirectory()) {
-          walk(full, depth + 1);
-        } else {
-          results.push(relative(rootDir, full));
-        }
-      } catch {
-        // Ignore unreadable entries
-      }
-    }
-  }
-
-  walk(startDir, 0);
-  return results;
-}
-
-function searchCodebaseInRoot(
-  rootDir: string,
-  query: string,
-  maxMatches = 25,
-): Array<{ path: string; line: number; text: string }> {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
-  const files = collectWorkspaceFiles(rootDir, '', 300);
-  const hits: Array<{ path: string; line: number; text: string }> = [];
-  for (const rel of files) {
-    if (hits.length >= maxMatches) break;
-    if (/\.(png|jpg|jpeg|gif|webp|ico|woff2?|ttf|sqlite|db|lock|pdf|zip)$/i.test(rel)) continue;
-    const full = safeConfinedPath(rootDir, rel);
-    if (!full) continue;
-    try {
-      const st = statSync(full);
-      if (st.size > 250_000) continue;
-      const content = readFileSync(full, 'utf8');
-      if (!content.toLowerCase().includes(needle)) continue;
-      const lines = content.split('\n');
-      for (let i = 0; i < lines.length && hits.length < maxMatches; i++) {
-        if (lines[i].toLowerCase().includes(needle)) {
-          hits.push({ path: rel, line: i + 1, text: lines[i].trim().slice(0, 180) });
-        }
-      }
-    } catch {
-      // Ignore unreadable files
-    }
-  }
-  return hits;
-}
+// Workspace path confinement, traversal, and search live in ../execution/workspaceFs.ts.
 
 function parseArtifactsFromResponse(fullText: string): { cleanMarkdown: string; artifacts: BrainArtifact[] } {
   const artifacts: BrainArtifact[] = [];
@@ -280,14 +203,24 @@ const SAFE_TOOL_CHECKS: Record<string, { bin: string; args: string[] }> = {
   'npm run build': { bin: 'npm', args: ['run', 'build'] },
 };
 
-const WORKSPACE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
+interface CanonicalToolSpec {
+  name: string;
+  description: string;
+  parameters: {
+    type: 'object';
+    properties: Record<string, { type: 'string' | 'integer'; description: string }>;
+    required?: string[];
+  };
+}
+
+const TOOL_SPECS: CanonicalToolSpec[] = [
   {
     name: 'list_workspace_files',
     description: 'List files inside the attached local project repository (optionally scoped to a relative subdirectory).',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
-        subdir: { type: Type.STRING, description: 'Optional relative subdirectory path, e.g. "src/server".' },
+        subdir: { type: 'string', description: 'Optional relative subdirectory path, e.g. "src/server".' },
       },
     },
   },
@@ -295,165 +228,9 @@ const WORKSPACE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
     name: 'read_workspace_file',
     description: 'Read source code or configuration from a relative file path inside the attached repository.',
     parameters: {
-      type: Type.OBJECT,
-      properties: {
-        path: { type: Type.STRING, description: 'Relative path inside repository, e.g. "package.json" or "src/App.tsx".' },
-        startLine: { type: Type.INTEGER, description: 'Optional 1-indexed start line.' },
-        endLine: { type: Type.INTEGER, description: 'Optional 1-indexed end line.' },
-      },
-      required: ['path'],
-    },
-  },
-  {
-    name: 'search_codebase',
-    description: 'Search for a symbol, function name, route, or text pattern across the attached repository.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        query: { type: Type.STRING, description: 'Case-insensitive text or symbol to search for.' },
-      },
-      required: ['query'],
-    },
-  },
-  {
-    name: 'git_status_and_diff',
-    description: 'Inspect current git branch, modified files, and unified working tree diff in the attached repository.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {},
-    },
-  },
-  {
-    name: 'propose_file_edit',
-    description: 'Propose a concrete code change to a file in the attached repository. Emits an interactive Diff Artifact that the user can inspect and apply in 1 click (with automatic Time-Travel Checkpoint).',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        filePath: { type: Type.STRING, description: 'Relative path inside the attached repository.' },
-        summary: { type: Type.STRING, description: 'Short 1-line description of what this edit does.' },
-        before: { type: Type.STRING, description: 'Exact existing lines from the file to replace (leave empty for new file or append).' },
-        after: { type: Type.STRING, description: 'Replacement or new code lines.' },
-      },
-      required: ['filePath', 'summary', 'after'],
-    },
-  },
-  {
-    name: 'run_workspace_check',
-    description: 'Run an allowlisted verification command in the attached repository: "git status", "git log", "git diff --stat", "npm run lint", "npm run typecheck", "npm run test", or "npm run build".',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        command: { type: Type.STRING, description: 'One of the allowlisted check commands.' },
-      },
-      required: ['command'],
-    },
-  },
-  {
-    name: 'query_brain_memory',
-    description: 'Search Kepler Central Brain memory rules, engineering policies, and knowledge documents.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        topic: { type: Type.STRING, description: 'Optional keyword to filter memory rules and knowledge docs.' },
-      },
-    },
-  },
-  {
-    name: 'call_mcp_tool',
-    description: 'Invoke a tool on any enabled IDE Store MCP server (HTTP JSON-RPC or local Stdio bridge) or legacy MCP integration.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        serverName: { type: Type.STRING, description: 'Slug, ID, or name of the enabled Store MCP server.' },
-        toolName: { type: Type.STRING, description: 'MCP tool name to execute.' },
-        argumentsJson: { type: Type.STRING, description: 'Optional JSON string of arguments for the MCP tool.' },
-      },
-      required: ['serverName', 'toolName'],
-    },
-  },
-  {
-    name: 'herdr_spawn_vertical_agent',
-    description: 'Spawn a verticalized coding CLI agent inside an isolated Herdr git worktree with full materialized skills, Brain rules, and MCP config.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        cliId: { type: Type.STRING, description: 'Target Herdr CLI ID (e.g. claude-code, codex-cli, gemini-cli, opencode).' },
-        title: { type: Type.STRING, description: 'Short mission title.' },
-        prompt: { type: Type.STRING, description: 'Task instructions for the spawned agent.' },
-        verticalId: { type: Type.STRING, description: 'Optional engineering vertical ID (e.g. v02-backend, v03-frontend).' },
-        machineLabel: { type: Type.STRING, description: 'Optional remote SSH machine label registered in Herdr.' },
-      },
-      required: ['title', 'prompt'],
-    },
-  },
-  {
-    name: 'herdr_send_prompt',
-    description: 'Send a follow-up instruction prompt to an active Herdr agent session.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        sessionId: { type: Type.STRING, description: 'Herdr session ID or native paneId.' },
-        prompt: { type: Type.STRING, description: 'Prompt text to send.' },
-      },
-      required: ['sessionId', 'prompt'],
-    },
-  },
-  {
-    name: 'herdr_read_pane',
-    description: 'Read the latest terminal lines and live state from an active Herdr pane.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        sessionId: { type: Type.STRING, description: 'Herdr session ID or native paneId.' },
-      },
-      required: ['sessionId'],
-    },
-  },
-  {
-    name: 'herdr_wait_or_status',
-    description: 'Wait briefly for a Herdr agent pane to reach idle/blocked/done or list active Herdr sessions.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        sessionId: { type: Type.STRING, description: 'Optional Herdr session ID to wait on (omit to list all active sessions).' },
-        until: { type: Type.STRING, description: 'Target state: idle, blocked, or done.' },
-      },
-    },
-  },
-  {
-    name: 'herdr_collect_git_evidence',
-    description: 'Inspect the isolated git worktree diff and modified files produced by a Herdr session.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        sessionId: { type: Type.STRING, description: 'Herdr session ID.' },
-      },
-      required: ['sessionId'],
-    },
-  },
-];
-
-// OpenAI & Anthropic JSON-schema equivalents derived from the same tool set
-const GENERIC_TOOL_SPECS: Array<{
-  name: string;
-  description: string;
-  parameters: { type: 'object'; properties: Record<string, { type: string; description: string }>; required?: string[] };
-}> = [
-  {
-    name: 'list_workspace_files',
-    description: 'List files inside the attached local project repository.',
-    parameters: {
-      type: 'object',
-      properties: { subdir: { type: 'string', description: 'Optional relative subdirectory path.' } },
-    },
-  },
-  {
-    name: 'read_workspace_file',
-    description: 'Read source code from a relative file path inside the attached repository.',
-    parameters: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'Relative path inside repository.' },
+        path: { type: 'string', description: 'Relative path inside repository, e.g. "package.json" or "src/App.tsx".' },
         startLine: { type: 'integer', description: 'Optional 1-indexed start line.' },
         endLine: { type: 'integer', description: 'Optional 1-indexed end line.' },
       },
@@ -462,131 +239,295 @@ const GENERIC_TOOL_SPECS: Array<{
   },
   {
     name: 'search_codebase',
-    description: 'Search for a symbol or text pattern across the attached repository.',
+    description: 'Search for a symbol, function name, route, or text pattern across the attached repository.',
     parameters: {
       type: 'object',
-      properties: { query: { type: 'string', description: 'Case-insensitive text or symbol to search for.' } },
+      properties: {
+        query: { type: 'string', description: 'Case-insensitive text or symbol to search for.' },
+      },
       required: ['query'],
     },
   },
   {
     name: 'git_status_and_diff',
-    description: 'Inspect current git branch, modified files, and unified working tree diff.',
-    parameters: { type: 'object', properties: {} },
+    description: 'Inspect current git branch, modified files, and unified working tree diff in the attached repository.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
   },
   {
     name: 'propose_file_edit',
-    description: 'Propose an interactive diff artifact for a file inside the attached repository.',
+    description: 'Propose a concrete code change to a file in the attached repository. Emits an interactive Diff Artifact that the user can inspect and apply in 1 click (with automatic Time-Travel Checkpoint).',
     parameters: {
       type: 'object',
       properties: {
-        filePath: { type: 'string', description: 'Relative file path.' },
-        summary: { type: 'string', description: 'Short 1-line summary of the change.' },
-        before: { type: 'string', description: 'Exact existing lines to replace (optional).' },
-        after: { type: 'string', description: 'Replacement lines.' },
+        filePath: { type: 'string', description: 'Relative path inside the attached repository.' },
+        summary: { type: 'string', description: 'Short 1-line description of what this edit does.' },
+        before: { type: 'string', description: 'Exact existing lines from the file to replace (leave empty for new file or append).' },
+        after: { type: 'string', description: 'Replacement or new code lines.' },
       },
       required: ['filePath', 'summary', 'after'],
     },
   },
   {
     name: 'run_workspace_check',
-    description: 'Run allowlisted check: git status, git log, git diff --stat, npm run lint, npm run typecheck, npm run test, npm run build.',
+    description: 'Run an allowlisted verification command in the attached repository: "git status", "git log", "git diff --stat", "npm run lint", "npm run typecheck", "npm run test", or "npm run build".',
     parameters: {
       type: 'object',
-      properties: { command: { type: 'string', description: 'Allowlisted check command.' } },
+      properties: {
+        command: { type: 'string', description: 'One of the allowlisted check commands.' },
+      },
       required: ['command'],
     },
   },
   {
     name: 'query_brain_memory',
-    description: 'Search Kepler Central Brain memory rules and engineering docs.',
+    description: 'Search Kepler Central Brain memory rules, engineering policies, and knowledge documents.',
     parameters: {
       type: 'object',
-      properties: { topic: { type: 'string', description: 'Optional keyword.' } },
+      properties: {
+        topic: { type: 'string', description: 'Optional keyword to filter memory rules and knowledge docs.' },
+      },
     },
   },
   {
     name: 'call_mcp_tool',
-    description: 'Invoke a tool on an enabled IDE Store MCP server (HTTP or Stdio) or legacy MCP integration.',
+    description: 'Invoke a tool on any enabled IDE Store MCP server (HTTP JSON-RPC or local Stdio bridge) or legacy MCP integration.',
     parameters: {
       type: 'object',
       properties: {
-        serverName: { type: 'string', description: 'MCP server slug, ID, or name.' },
-        toolName: { type: 'string', description: 'MCP tool name.' },
-        argumentsJson: { type: 'string', description: 'Optional JSON string arguments.' },
+        serverName: { type: 'string', description: 'Slug, ID, or name of the enabled Store MCP server.' },
+        toolName: { type: 'string', description: 'MCP tool name to execute.' },
+        argumentsJson: { type: 'string', description: 'Optional JSON string of arguments for the MCP tool.' },
       },
       required: ['serverName', 'toolName'],
     },
   },
   {
     name: 'herdr_spawn_vertical_agent',
-    description: 'Spawn a verticalized CLI coding agent in an isolated Herdr worktree.',
+    description: 'Spawn a verticalized coding CLI agent inside an isolated Herdr git worktree with full materialized skills, Brain rules, and MCP config.',
     parameters: {
       type: 'object',
       properties: {
-        cliId: { type: 'string', description: 'Herdr CLI ID (claude-code, codex-cli, gemini-cli, opencode).' },
-        title: { type: 'string', description: 'Mission title.' },
-        prompt: { type: 'string', description: 'Task instructions.' },
-        verticalId: { type: 'string', description: 'Optional vertical ID.' },
-        machineLabel: { type: 'string', description: 'Optional remote SSH runner label.' },
+        cliId: { type: 'string', description: 'Target Herdr CLI ID (e.g. claude-code, codex-cli, gemini-cli, opencode).' },
+        title: { type: 'string', description: 'Short mission title.' },
+        prompt: { type: 'string', description: 'Task instructions for the spawned agent.' },
+        verticalId: { type: 'string', description: 'Optional engineering vertical ID (e.g. v02-backend, v03-frontend).' },
+        machineLabel: { type: 'string', description: 'Optional remote SSH machine label registered in Herdr.' },
       },
       required: ['title', 'prompt'],
     },
   },
   {
     name: 'herdr_send_prompt',
-    description: 'Send a follow-up prompt to a running Herdr session.',
+    description: 'Send a follow-up instruction prompt to an active Herdr agent session.',
     parameters: {
       type: 'object',
       properties: {
-        sessionId: { type: 'string', description: 'Herdr session ID or pane ID.' },
-        prompt: { type: 'string', description: 'Prompt text.' },
+        sessionId: { type: 'string', description: 'Herdr session ID or native paneId.' },
+        prompt: { type: 'string', description: 'Prompt text to send.' },
       },
       required: ['sessionId', 'prompt'],
     },
   },
   {
     name: 'herdr_read_pane',
-    description: 'Read live terminal output from a Herdr session pane.',
+    description: 'Read the latest terminal lines and live state from an active Herdr pane.',
     parameters: {
       type: 'object',
-      properties: { sessionId: { type: 'string', description: 'Herdr session ID or pane ID.' } },
+      properties: {
+        sessionId: { type: 'string', description: 'Herdr session ID or native paneId.' },
+      },
       required: ['sessionId'],
     },
   },
   {
     name: 'herdr_wait_or_status',
-    description: 'Wait for a Herdr session state or list active Herdr sessions.',
+    description: 'Wait briefly for a Herdr agent pane to reach idle/blocked/done or list active Herdr sessions.',
     parameters: {
       type: 'object',
       properties: {
-        sessionId: { type: 'string', description: 'Optional session ID.' },
-        until: { type: 'string', description: 'idle | blocked | done' },
+        sessionId: { type: 'string', description: 'Optional Herdr session ID to wait on (omit to list all active sessions).' },
+        until: { type: 'string', description: 'Target state: idle, blocked, or done.' },
       },
     },
   },
   {
     name: 'herdr_collect_git_evidence',
-    description: 'Inspect git diff and changed files inside a Herdr mission worktree.',
+    description: 'Inspect the isolated git worktree diff and modified files produced by a Herdr session.',
     parameters: {
       type: 'object',
-      properties: { sessionId: { type: 'string', description: 'Herdr session ID.' } },
+      properties: {
+        sessionId: { type: 'string', description: 'Herdr session ID.' },
+      },
       required: ['sessionId'],
     },
   },
 ];
 
+const WORKSPACE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = TOOL_SPECS.map((t) => ({
+  name: t.name,
+  description: t.description,
+  parameters: {
+    type: Type.OBJECT,
+    properties: Object.fromEntries(
+      Object.entries(t.parameters.properties).map(([key, prop]) => [
+        key,
+        { type: prop.type === 'integer' ? Type.INTEGER : Type.STRING, description: prop.description },
+      ]),
+    ),
+    ...(t.parameters.required ? { required: t.parameters.required } : {}),
+  },
+}));
+
+const ANTHROPIC_TOOLS = TOOL_SPECS.map((t) => ({
+  name: t.name,
+  description: t.description,
+  input_schema: t.parameters,
+}));
+
+const OPENAI_TOOLS = TOOL_SPECS.map((t) => ({
+  type: 'function',
+  function: {
+    name: t.name,
+    description: t.description,
+    parameters: t.parameters,
+  },
+}));
+
+export function getBrainToolSchemas() {
+  return {
+    gemini: WORKSPACE_FUNCTION_DECLARATIONS,
+    anthropic: ANTHROPIC_TOOLS,
+    openai: OPENAI_TOOLS,
+  };
+}
+
+async function invokeMcpHttpEndpoint(params: {
+  serverLabel: string;
+  endpointUrl: string;
+  secret: string | null;
+  mcpTool: string;
+  parsedArgs: Record<string, unknown>;
+  transportTag?: 'http';
+}): Promise<{ output: Record<string, unknown>; label: string; summary: string; ok: boolean }> {
+  const { serverLabel, endpointUrl, secret, mcpTool, parsedArgs, transportTag } = params;
+  const label = `MCP ${serverLabel}:${mcpTool}`;
+  const res = await safeFetchWithRetry(endpointUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: randomUUID().slice(0, 8),
+      method: 'tools/call',
+      params: { name: mcpTool, arguments: parsedArgs },
+    }),
+    timeoutMs: 10_000,
+    maxRetries: 0,
+    allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
+  });
+
+  if (!res.ok) {
+    if (res.attempts === 0) {
+      return {
+        ok: false,
+        label,
+        summary: 'Endpoint blocked by security policy',
+        output: { error: res.error || 'Endpoint blocked by security policy' },
+      };
+    }
+    if (res.status > 0) {
+      const text = redactSecrets(res.text || '').slice(0, 8000);
+      return {
+        ok: false,
+        label,
+        summary: `HTTP ${res.status}`,
+        output: { error: `MCP server returned HTTP ${res.status}: ${text.slice(0, 400)}` },
+      };
+    }
+    return {
+      ok: false,
+      label,
+      summary: 'Request failed or timed out',
+      output: { error: res.error || 'MCP call failed' },
+    };
+  }
+
+  const text = redactSecrets(res.text || '').slice(0, 8000);
+  return {
+    ok: true,
+    label,
+    summary: `200 OK (${text.length} chars)`,
+    output: {
+      server: serverLabel,
+      ...(transportTag ? { transport: transportTag } : {}),
+      tool: mcpTool,
+      response: text,
+    },
+  };
+}
+
+function buildAttachmentBlocks<TImg, TTxt>(
+  attachments: BrainStreamAttachment[] | undefined,
+  onImage: (att: BrainStreamAttachment) => TImg,
+  onText: (text: string) => TTxt,
+): Array<TImg | TTxt> {
+  const blocks: Array<TImg | TTxt> = [];
+  for (const att of (attachments ?? []).slice(0, 4)) {
+    if (att.mimeType.startsWith('image/') && att.dataBase64) {
+      blocks.push(onImage(att));
+    } else if (att.dataBase64) {
+      try {
+        const decoded = Buffer.from(att.dataBase64, 'base64').toString('utf8').slice(0, 8000);
+        blocks.push(onText(`Attached file "${att.name}":\n\`\`\`\n${decoded}\n\`\`\``));
+      } catch {
+        // Ignore binary attachment
+      }
+    }
+  }
+  return blocks;
+}
+
+interface AgentToolContext {
+  localRoot: string | null;
+  repoFullName?: string;
+  store: CommandCenterStore;
+  project?: Project;
+  vertical?: EngineeringVertical;
+  emitArtifact: (artifact: BrainArtifact) => void;
+}
+
+async function runTrackedToolCall(
+  res: Response,
+  toolCalls: BrainToolTrace[],
+  toolCtx: AgentToolContext,
+  toolName: string,
+  rawArgs: Record<string, unknown>,
+) {
+  const started = Date.now();
+  const result = await executeAgentTool(toolName, rawArgs, toolCtx);
+  const trace: BrainToolTrace = {
+    id: `tool-${randomUUID().slice(0, 8)}`,
+    tool: toolName,
+    label: result.label,
+    status: result.ok ? 'ok' : 'error',
+    durationMs: Math.max(1, Date.now() - started),
+    summary: result.summary,
+  };
+  toolCalls.push(trace);
+  sendSse(res, 'tool_call', trace);
+  return result;
+}
+
 async function executeAgentTool(
   toolName: string,
   rawArgs: Record<string, unknown>,
-  ctx: {
-    localRoot: string | null;
-    repoFullName?: string;
-    store: CommandCenterStore;
-    project?: Project;
-    vertical?: EngineeringVertical;
-    emitArtifact: (artifact: BrainArtifact) => void;
-  },
+  ctx: AgentToolContext,
 ): Promise<{ output: Record<string, unknown>; label: string; summary: string; ok: boolean }> {
   const { localRoot, store, project, vertical, emitArtifact } = ctx;
 
@@ -682,60 +623,14 @@ async function executeAgentTool(
         };
       }
       if (storeMcp.transport === 'http' && storeMcp.endpointUrl) {
-        const urlCheck = await validateAndResolveExternalUrl(storeMcp.endpointUrl, {
-          allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
+        return invokeMcpHttpEndpoint({
+          serverLabel: storeMcp.name,
+          endpointUrl: storeMcp.endpointUrl,
+          secret,
+          mcpTool,
+          parsedArgs,
+          transportTag: 'http',
         });
-        if (!urlCheck.ok) {
-          return {
-            ok: false,
-            label: `MCP ${storeMcp.name}:${mcpTool}`,
-            summary: 'Endpoint blocked by security policy',
-            output: { error: urlCheck.error },
-          };
-        }
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 10_000);
-        try {
-          const resp = await fetch(urlCheck.url.toString(), {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-              ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
-            },
-            body: JSON.stringify({
-              jsonrpc: '2.0',
-              id: randomUUID().slice(0, 8),
-              method: 'tools/call',
-              params: { name: mcpTool, arguments: parsedArgs },
-            }),
-            signal: controller.signal,
-          });
-          const text = redactSecrets(await resp.text()).slice(0, 8000);
-          if (!resp.ok) {
-            return {
-              ok: false,
-              label: `MCP ${storeMcp.name}:${mcpTool}`,
-              summary: `HTTP ${resp.status}`,
-              output: { error: `MCP server returned HTTP ${resp.status}: ${text.slice(0, 400)}` },
-            };
-          }
-          return {
-            ok: true,
-            label: `MCP ${storeMcp.name}:${mcpTool}`,
-            summary: `200 OK (${text.length} chars)`,
-            output: { server: storeMcp.name, transport: 'http', tool: mcpTool, response: text },
-          };
-        } catch (err) {
-          return {
-            ok: false,
-            label: `MCP ${storeMcp.name}:${mcpTool}`,
-            summary: 'Request failed or timed out',
-            output: { error: err instanceof Error ? redactSecrets(err.message) : 'MCP call failed' },
-          };
-        } finally {
-          clearTimeout(timer);
-        }
       }
     }
 
@@ -755,61 +650,13 @@ async function executeAgentTool(
         output: { error: `No enabled Store MCP server or integration matching "${serverName}". Enable one in IDE Store -> MCP Servers.` },
       };
     }
-    const urlCheck = await validateAndResolveExternalUrl(mcpInt.endpointUrl, {
-      allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
+    return invokeMcpHttpEndpoint({
+      serverLabel: mcpInt.name,
+      endpointUrl: mcpInt.endpointUrl,
+      secret: store.getIntegrationSecret(mcpInt.id),
+      mcpTool,
+      parsedArgs,
     });
-    if (!urlCheck.ok) {
-      return {
-        ok: false,
-        label: `MCP ${mcpInt.name}:${mcpTool}`,
-        summary: 'Endpoint blocked by security policy',
-        output: { error: urlCheck.error },
-      };
-    }
-    const secret = store.getIntegrationSecret(mcpInt.id);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-    try {
-      const resp = await fetch(urlCheck.url.toString(), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: randomUUID().slice(0, 8),
-          method: 'tools/call',
-          params: { name: mcpTool, arguments: parsedArgs },
-        }),
-        signal: controller.signal,
-      });
-      const text = redactSecrets(await resp.text()).slice(0, 8000);
-      if (!resp.ok) {
-        return {
-          ok: false,
-          label: `MCP ${mcpInt.name}:${mcpTool}`,
-          summary: `HTTP ${resp.status}`,
-          output: { error: `MCP server returned HTTP ${resp.status}: ${text.slice(0, 400)}` },
-        };
-      }
-      return {
-        ok: true,
-        label: `MCP ${mcpInt.name}:${mcpTool}`,
-        summary: `200 OK (${text.length} chars)`,
-        output: { server: mcpInt.name, tool: mcpTool, response: text },
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        label: `MCP ${mcpInt.name}:${mcpTool}`,
-        summary: 'Request failed or timed out',
-        output: { error: err instanceof Error ? redactSecrets(err.message) : 'MCP call failed' },
-      };
-    } finally {
-      clearTimeout(timer);
-    }
   }
 
   // Policy-governed Herdr multi-CLI orchestration tools
@@ -1058,7 +905,7 @@ async function executeAgentTool(
 
   if (toolName === 'list_workspace_files') {
     const subdir = typeof rawArgs.subdir === 'string' ? rawArgs.subdir.trim() : '';
-    const files = collectWorkspaceFiles(localRoot, subdir, 80);
+    const files = collectWorkspaceFiles(localRoot, { subDir: subdir || undefined, maxDepth: 4, maxFiles: 80 }).map((f) => f.path);
     return {
       ok: true,
       label: subdir ? `List ${subdir}/` : 'List workspace files',
@@ -1077,7 +924,7 @@ async function executeAgentTool(
         output: { error: 'Invalid or restricted path' },
       };
     }
-    const safePath = safeConfinedPath(localRoot, relPath);
+    const safePath = resolveConfinedRepoPath(localRoot, relPath);
     if (!safePath || !existsSync(safePath) || !statSync(safePath).isFile()) {
       return {
         ok: false,
@@ -1108,7 +955,7 @@ async function executeAgentTool(
 
   if (toolName === 'search_codebase') {
     const q = typeof rawArgs.query === 'string' ? rawArgs.query.trim() : '';
-    const hits = searchCodebaseInRoot(localRoot, q, 25);
+    const hits = searchWorkspaceCodebase(localRoot, q, 25, { maxDepth: 4, maxFiles: 300 });
     return {
       ok: true,
       label: `Search "${q.slice(0, 32)}"`,
@@ -1130,7 +977,7 @@ async function executeAgentTool(
         output: { error: 'Target file path is restricted.' },
       };
     }
-    const safePath = safeConfinedPath(localRoot, filePath);
+    const safePath = resolveConfinedRepoPath(localRoot, filePath);
     if (!safePath) {
       return {
         ok: false,
@@ -1418,7 +1265,7 @@ export async function runStreamingBrainTurn(
   const localRoot = repo?.localPath && existsSync(resolve(repo.localPath)) ? resolve(repo.localPath) : null;
   let workspaceSummary = 'No local repository checkout attached yet.';
   if (localRoot) {
-    const sampleFiles = collectWorkspaceFiles(localRoot, '', 35);
+    const sampleFiles = collectWorkspaceFiles(localRoot, { maxDepth: 4, maxFiles: 35 }).map((f) => f.path);
     workspaceSummary = `Attached repo: ${repo?.fullName} (branch: ${repo?.defaultBranch ?? 'main'})\nTop files:\n${sampleFiles.slice(0, 25).join('\n')}`;
   }
 
@@ -1502,20 +1349,14 @@ export async function runStreamingBrainTurn(
           });
         }
 
-        const currentParts: Part[] = [];
-        for (const att of (input.attachments ?? []).slice(0, 4)) {
-          if (att.mimeType.startsWith('image/') && att.dataBase64) {
-            currentParts.push({ inlineData: { mimeType: att.mimeType, data: att.dataBase64 } });
-          } else if (att.dataBase64) {
-            try {
-              const decoded = Buffer.from(att.dataBase64, 'base64').toString('utf8').slice(0, 8000);
-              currentParts.push({ text: `Attached file "${att.name}":\n\`\`\`\n${decoded}\n\`\`\`` });
-            } catch {
-              // Ignore binary attachment
-            }
-          }
-        }
-        currentParts.push({ text: input.prompt });
+        const currentParts: Part[] = [
+          ...buildAttachmentBlocks(
+            input.attachments,
+            (att) => ({ inlineData: { mimeType: att.mimeType, data: att.dataBase64 } }),
+            (text) => ({ text }),
+          ),
+          { text: input.prompt },
+        ];
         contents.push({ role: 'user', parts: currentParts });
 
         let directAnswer = '';
@@ -1548,18 +1389,7 @@ export async function runStreamingBrainTurn(
           for (const call of calls) {
             const callName = call.name || 'unknown_tool';
             const callArgs = (call.args && typeof call.args === 'object' ? call.args : {}) as Record<string, unknown>;
-            const started = Date.now();
-            const result = await executeAgentTool(callName, callArgs, toolCtx);
-            const trace: BrainToolTrace = {
-              id: `tool-${randomUUID().slice(0, 8)}`,
-              tool: callName,
-              label: result.label,
-              status: result.ok ? 'ok' : 'error',
-              durationMs: Math.max(1, Date.now() - started),
-              summary: result.summary,
-            };
-            toolCalls.push(trace);
-            sendSse(res, 'tool_call', trace);
+            const result = await runTrackedToolCall(res, toolCalls, toolCtx, callName, callArgs);
             responseParts.push({ functionResponse: { name: callName, response: result.output } });
           }
           contents.push({ role: 'user', parts: responseParts });
@@ -1601,12 +1431,20 @@ export async function runStreamingBrainTurn(
 
     // 2. Fallback / Configured Multi-Provider Model Router (Anthropic + OpenAI-Compatible / OpenRouter / vLLM / Ollama)
     if (!handled) {
+      const allowPrivate = process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true';
       for (const candidate of modelRoutes) {
         const { route, apiKey } = candidate;
         if (!route.endpointUrl) continue;
-        const urlCheck = await validateAndResolveExternalUrl(route.endpointUrl, {
-          allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
-        });
+        const isAnthropicRoute =
+          String(route.provider) === 'anthropic' || route.endpointUrl.toLowerCase().includes('anthropic.com');
+        const endpoint = isAnthropicRoute
+          ? route.endpointUrl.endsWith('/messages')
+            ? route.endpointUrl
+            : `${route.endpointUrl.replace(/\/+$/, '')}/messages`
+          : route.endpointUrl.endsWith('/chat/completions')
+            ? route.endpointUrl
+            : `${route.endpointUrl.replace(/\/+$/, '')}/chat/completions`;
+        const urlCheck = await validateAndResolveExternalUrl(endpoint, { allowPrivate });
         if (!urlCheck.ok) {
           lastProviderError = `Model Router endpoint blocked: ${urlCheck.error}`;
           continue;
@@ -1619,30 +1457,19 @@ export async function runStreamingBrainTurn(
         });
 
         try {
-          const isAnthropicRoute =
-            String(route.provider) === 'anthropic' || route.endpointUrl.toLowerCase().includes('anthropic.com');
           if (isAnthropicRoute) {
             // Real Anthropic Messages API multi-round tool-calling loop
-            const endpoint = route.endpointUrl.endsWith('/messages')
-              ? route.endpointUrl
-              : `${route.endpointUrl.replace(/\/+$/, '')}/messages`;
-            const anthropicUserContent: Array<Record<string, unknown>> = [];
-            for (const att of (input.attachments ?? []).slice(0, 4)) {
-              if (att.mimeType.startsWith('image/') && att.dataBase64) {
-                anthropicUserContent.push({
+            const anthropicUserContent: Array<Record<string, unknown>> = [
+              ...buildAttachmentBlocks(
+                input.attachments,
+                (att) => ({
                   type: 'image',
                   source: { type: 'base64', media_type: att.mimeType, data: att.dataBase64 },
-                });
-              } else if (att.dataBase64) {
-                try {
-                  const decoded = Buffer.from(att.dataBase64, 'base64').toString('utf8').slice(0, 8000);
-                  anthropicUserContent.push({ type: 'text', text: `Attached file "${att.name}":\n\`\`\`\n${decoded}\n\`\`\`` });
-                } catch {
-                  // Ignore non-UTF8 attachment
-                }
-              }
-            }
-            anthropicUserContent.push({ type: 'text', text: input.prompt });
+                }),
+                (text) => ({ type: 'text', text }),
+              ),
+              { type: 'text', text: input.prompt },
+            ];
             const messages: Array<Record<string, unknown>> = [
               ...priorTurns.map((t) => ({
                 role: t.role === 'user' ? 'user' : 'assistant',
@@ -1650,15 +1477,10 @@ export async function runStreamingBrainTurn(
               })),
               { role: 'user', content: anthropicUserContent.length > 1 ? anthropicUserContent : input.prompt },
             ];
-            const anthropicTools = GENERIC_TOOL_SPECS.map((t) => ({
-              name: t.name,
-              description: t.description,
-              input_schema: t.parameters,
-            }));
 
             let round = 0;
             while (round < MAX_AGENTIC_TOOL_ROUNDS) {
-              const resp = await fetch(endpoint, {
+              const resp = await safeFetchWithRetry(endpoint, {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
@@ -1669,14 +1491,18 @@ export async function runStreamingBrainTurn(
                   model: usedModel,
                   max_tokens: 4096,
                   system: systemInstruction,
-                  tools: anthropicTools,
+                  tools: ANTHROPIC_TOOLS,
                   messages,
                 }),
+                timeoutMs: 45_000,
+                maxRetries: 0,
+                allowPrivate,
               });
               if (!resp.ok) {
-                throw new Error(`Anthropic HTTP ${resp.status}: ${(await resp.text().catch(() => '')).slice(0, 200)}`);
+                const detail = resp.text ? redactSecrets(resp.text).slice(0, 200) : resp.error || 'Request failed';
+                throw new Error(resp.status ? `Anthropic HTTP ${resp.status}: ${detail}` : detail);
               }
-              const data = (await resp.json()) as {
+              const data = JSON.parse(resp.text || '{}') as {
                 content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }>;
                 usage?: { input_tokens?: number; output_tokens?: number };
               };
@@ -1700,18 +1526,7 @@ export async function runStreamingBrainTurn(
               messages.push({ role: 'assistant', content: blocks });
               const toolResults: Array<Record<string, unknown>> = [];
               for (const use of toolUses) {
-                const started = Date.now();
-                const result = await executeAgentTool(use.name || 'unknown', use.input ?? {}, toolCtx);
-                const trace: BrainToolTrace = {
-                  id: `tool-${randomUUID().slice(0, 8)}`,
-                  tool: use.name || 'unknown',
-                  label: result.label,
-                  status: result.ok ? 'ok' : 'error',
-                  durationMs: Math.max(1, Date.now() - started),
-                  summary: result.summary,
-                };
-                toolCalls.push(trace);
-                sendSse(res, 'tool_call', trace);
+                const result = await runTrackedToolCall(res, toolCalls, toolCtx, use.name || 'unknown', use.input ?? {});
                 toolResults.push({
                   type: 'tool_result',
                   tool_use_id: use.id,
@@ -1726,26 +1541,17 @@ export async function runStreamingBrainTurn(
             break;
           } else {
             // Real OpenAI-compatible (OpenAI, OpenRouter, vLLM, Ollama) multi-round tool-calling loop
-            const endpoint = route.endpointUrl.endsWith('/chat/completions')
-              ? route.endpointUrl
-              : `${route.endpointUrl.replace(/\/+$/, '')}/chat/completions`;
-            const openAiUserParts: Array<Record<string, unknown>> = [];
-            for (const att of (input.attachments ?? []).slice(0, 4)) {
-              if (att.mimeType.startsWith('image/') && att.dataBase64) {
-                openAiUserParts.push({
+            const openAiUserParts: Array<Record<string, unknown>> = [
+              ...buildAttachmentBlocks(
+                input.attachments,
+                (att) => ({
                   type: 'image_url',
                   image_url: { url: `data:${att.mimeType};base64,${att.dataBase64}` },
-                });
-              } else if (att.dataBase64) {
-                try {
-                  const decoded = Buffer.from(att.dataBase64, 'base64').toString('utf8').slice(0, 8000);
-                  openAiUserParts.push({ type: 'text', text: `Attached file "${att.name}":\n\`\`\`\n${decoded}\n\`\`\`` });
-                } catch {
-                  // Ignore binary attachment
-                }
-              }
-            }
-            openAiUserParts.push({ type: 'text', text: input.prompt });
+                }),
+                (text) => ({ type: 'text', text }),
+              ),
+              { type: 'text', text: input.prompt },
+            ];
             const messages: Array<Record<string, unknown>> = [
               { role: 'system', content: systemInstruction },
               ...priorTurns.map((t) => ({
@@ -1754,18 +1560,10 @@ export async function runStreamingBrainTurn(
               })),
               { role: 'user', content: openAiUserParts.length > 1 ? openAiUserParts : input.prompt },
             ];
-            const openAiTools = GENERIC_TOOL_SPECS.map((t) => ({
-              type: 'function',
-              function: {
-                name: t.name,
-                description: t.description,
-                parameters: t.parameters,
-              },
-            }));
 
             let round = 0;
             while (round < MAX_AGENTIC_TOOL_ROUNDS) {
-              const resp = await fetch(endpoint, {
+              const resp = await safeFetchWithRetry(endpoint, {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
@@ -1775,14 +1573,18 @@ export async function runStreamingBrainTurn(
                   model: usedModel,
                   stream: false,
                   messages,
-                  tools: openAiTools,
+                  tools: OPENAI_TOOLS,
                   tool_choice: 'auto',
                 }),
+                timeoutMs: 45_000,
+                maxRetries: 0,
+                allowPrivate,
               });
               if (!resp.ok) {
-                throw new Error(`Model Router HTTP ${resp.status}: ${(await resp.text().catch(() => '')).slice(0, 200)}`);
+                const detail = resp.text ? redactSecrets(resp.text).slice(0, 200) : resp.error || 'Request failed';
+                throw new Error(resp.status ? `Model Router HTTP ${resp.status}: ${detail}` : detail);
               }
-              const data = (await resp.json()) as {
+              const data = JSON.parse(resp.text || '{}') as {
                 choices?: Array<{
                   message?: {
                     content?: string | null;
@@ -1812,18 +1614,7 @@ export async function runStreamingBrainTurn(
                 } catch {
                   fnArgs = {};
                 }
-                const started = Date.now();
-                const result = await executeAgentTool(fnName, fnArgs, toolCtx);
-                const trace: BrainToolTrace = {
-                  id: `tool-${randomUUID().slice(0, 8)}`,
-                  tool: fnName,
-                  label: result.label,
-                  status: result.ok ? 'ok' : 'error',
-                  durationMs: Math.max(1, Date.now() - started),
-                  summary: result.summary,
-                };
-                toolCalls.push(trace);
-                sendSse(res, 'tool_call', trace);
+                const result = await runTrackedToolCall(res, toolCalls, toolCtx, fnName, fnArgs);
                 messages.push({
                   role: 'tool',
                   tool_call_id: tc.id,

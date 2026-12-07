@@ -24,6 +24,7 @@ interface AgentsRunsViewProps {
   verticals: EngineeringVertical[];
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
+  hideHeader?: boolean;
 }
 
 const DEFAULT_PAGE_SIZE = 15;
@@ -38,6 +39,7 @@ export function AgentsRunsView({
   verticals,
   onRefresh,
   onToast,
+  hideHeader = false,
 }: AgentsRunsViewProps): ReactElement {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
@@ -190,19 +192,27 @@ export function AgentsRunsView({
 
     return (
       <div className="kp-view-page">
-        <header className="kp-view-header">
-          <div>
-            <h1 className="kp-view-title">Agents Registry &amp; Supervision</h1>
-            <p className="kp-view-subtitle">
-              Supervise external OpenHands, EROS, and MCP agents. Execution stays in external runtimes.
-            </p>
-          </div>
-          <div className="kp-view-actions">
-            <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowRegister(true)}>
+        {!hideHeader ? (
+          <header className="kp-view-header">
+            <div>
+              <h1 className="kp-view-title">Agents Registry &amp; Supervision</h1>
+              <p className="kp-view-subtitle">
+                Supervise external OpenHands, EROS, and MCP agents. Execution stays in external runtimes.
+              </p>
+            </div>
+            <div className="kp-view-actions">
+              <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowRegister(true)}>
+                <Plus size={14} aria-hidden="true" /> Register Agent
+              </button>
+            </div>
+          </header>
+        ) : (
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowRegister(true)}>
               <Plus size={14} aria-hidden="true" /> Register Agent
             </button>
           </div>
-        </header>
+        )}
 
         <div className="kp-view-toolbar">
           <label className="kp-search-field">
@@ -464,19 +474,27 @@ export function AgentsRunsView({
 
   return (
     <div className="kp-view-page">
-      <header className="kp-view-header">
-        <div>
-          <h1 className="kp-view-title">Runs &amp; Execution Supervision</h1>
-          <p className="kp-view-subtitle">
-            Inspect run status, event streams, logs, evidence, PR links, and authorized Stop or Dispatch actions.
-          </p>
-        </div>
-        <div className="kp-view-actions">
-          <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowDispatch(true)}>
+      {!hideHeader ? (
+        <header className="kp-view-header">
+          <div>
+            <h1 className="kp-view-title">Runs &amp; Execution Supervision</h1>
+            <p className="kp-view-subtitle">
+              Inspect run status, event streams, logs, evidence, PR links, and authorized Stop or Dispatch actions.
+            </p>
+          </div>
+          <div className="kp-view-actions">
+            <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowDispatch(true)}>
+              <Play size={13} aria-hidden="true" /> Dispatch Run
+            </button>
+          </div>
+        </header>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowDispatch(true)}>
             <Play size={13} aria-hidden="true" /> Dispatch Run
           </button>
         </div>
-      </header>
+      )}
 
       <div className="kp-view-toolbar">
         <label className="kp-search-field">

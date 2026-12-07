@@ -17,15 +17,12 @@ import {
 } from '../brain/engine';
 import { runAutomatedPlanReview } from '../execution/review';
 import { wireParallelDagDependencies } from '../execution/scheduler';
-import { createTelemetrySpan, evaluateGovernanceProposal } from '../governor/policyEngine';
+import { evaluateGovernanceProposal } from '../governor/policyEngine';
+import { nowIso, recordTelemetrySpan } from '../routerHelpers';
 import { createGitHubPullRequest } from '../integrations/github';
 import { dispatchOpenHandsRun } from '../integrations/openhands';
 import { redactSecrets } from '../security';
 import type { CommandCenterStore } from '../store';
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
 
 export function buildWorkflowIdempotencyKey(mandateId: string, signalFingerprint: string): string {
   return `${mandateId}:${signalFingerprint}`;
@@ -60,10 +57,7 @@ function recordAutonomousSpan(
   startedAtMs: number,
   attributes: Record<string, string | number | boolean>,
 ): void {
-  const span = createTelemetrySpan({ name, component, status, startedAtMs, attributes });
-  const state = store.getState();
-  state.telemetrySpans.unshift(span);
-  if (state.telemetrySpans.length > 400) state.telemetrySpans.length = 400;
+  recordTelemetrySpan(store, { name, component, status, startedAtMs, attributes }, { save: false });
 }
 
 /**

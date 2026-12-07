@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writ
 import { dirname, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { BrainCheckpoint, CheckpointFileSnapshot, KeplerSqliteAdapter } from '../sqliteStore';
+import { resolveSafeFileInsideRoot } from './workspaceFs';
 
 const execFileAsync = promisify(execFile);
 
@@ -86,23 +87,7 @@ export function validateGitCloneUrl(
   };
 }
 
-export function resolveSafeFileInsideRoot(repoRoot: string, relPath: string): string | null {
-  if (!relPath || relPath.includes('\0')) return null;
-  if (relPath.startsWith('/') || relPath.startsWith('\\') || /^[a-zA-Z]:/.test(relPath)) return null;
-  const normalized = relPath.replace(/\\/g, '/');
-  if (
-    normalized.startsWith('.git/') ||
-    normalized === '.git' ||
-    normalized.includes('/.git/') ||
-    normalized.split('/').some((seg) => seg.startsWith('.env'))
-  ) {
-    return null;
-  }
-  const base = resolve(repoRoot);
-  const target = resolve(base, normalized);
-  if (target !== base && !target.startsWith(base + sep)) return null;
-  return target;
-}
+export { resolveSafeFileInsideRoot };
 
 export function listGitWorktrees(repoRoot: string): GitWorktreeEntry[] {
   const root = resolve(repoRoot);

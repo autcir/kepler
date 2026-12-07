@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import express, { type NextFunction, type Request, type Response, type Router } from 'express';
+import express, { type Response, type Router } from 'express';
 import type {
   AgentRun,
   Approval,
@@ -17,7 +17,6 @@ import type {
   ModelRoute,
   ModelRouteProvider,
   OrchestrationMode,
-  Permission,
   Project,
   Task,
 } from '../../shared/commandCenter';
@@ -32,7 +31,15 @@ import { readBenchBoard } from './benchBoard';
 import { activeMorningBench } from './morningBench';
 import { realtimeBus } from '../realtimeBus';
 import { hasPermission, redactSecrets, sanitizeHttpUrl } from '../security';
-import type { CommandCenterStore, StoredUser } from '../store';
+import type { CommandCenterStore } from '../store';
+import {
+  type AuthedRequest,
+  nowIso,
+  paramStr,
+  type RouterHelpers,
+  str,
+  strArr,
+} from '../routerHelpers';
 import {
   buildOrchestrationPlan,
   buildProjectContext,
@@ -48,17 +55,8 @@ import {
 import { buildStepContextPackage } from '../execution/scheduler';
 import { answerIntelligenceQuestion } from '../intelligence/indexer';
 
-export interface AuthedBrainRequest extends Request {
-  autcirUser?: StoredUser;
-  autcirToken?: string;
-}
-
-export interface BrainRouterHelpers {
-  requirePerm: (perm: Permission, resourceType: string) => (req: AuthedBrainRequest, res: Response, next: NextFunction) => void;
-  canAccessProject: (user: StoredUser, project: Project) => boolean;
-  canAccessProjectId: (user: StoredUser, projectId?: string) => boolean;
-  denyProjectAccess: (user: StoredUser, res: Response, resourceType: string, resourceId: string, projectId?: string) => void;
-}
+export type AuthedBrainRequest = AuthedRequest;
+export type BrainRouterHelpers = RouterHelpers;
 
 const VALID_MEMORY_TYPES: readonly MemoryType[] = [
   'organization',
@@ -100,27 +98,7 @@ const VALID_ROUTE_PROVIDERS: readonly ModelRouteProvider[] = [
 ];
 const VALID_MODES: readonly OrchestrationMode[] = ['system1_direct', 'system2_coordinated', 'system3_supervised'];
 
-function str(value: unknown, maxLen = 500): string {
-  if (typeof value !== 'string') return '';
-  return value.trim().slice(0, maxLen);
-}
-
-function strArr(value: unknown, maxItems = 30, maxLen = 200): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    .map((item) => item.trim().slice(0, maxLen))
-    .slice(0, maxItems);
-}
-
-function paramStr(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value[0] ?? '';
-  return value ?? '';
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
+// Input and time helpers (str, strArr, paramStr, nowIso) live in ../routerHelpers.ts.
 
 export function createBrainRouter(store: CommandCenterStore, helpers: BrainRouterHelpers): Router {
   const router = express.Router();

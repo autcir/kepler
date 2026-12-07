@@ -123,6 +123,7 @@ describe('resolveConfinedRepoPath & searchWorkspaceCodebase', () => {
       assert.equal(ok, path.resolve(repoRoot, 'src/index.ts'));
 
       assert.equal(resolveConfinedRepoPath(repoRoot, '../../etc/passwd'), null);
+      assert.equal(resolveConfinedRepoPath(repoRoot, `../${path.basename(repoRoot)}-secret/file.ts`), null);
       assert.equal(resolveConfinedRepoPath(repoRoot, '/etc/passwd'), null);
       assert.equal(resolveConfinedRepoPath(repoRoot, 'src/../../../outside.txt'), null);
       assert.equal(resolveConfinedRepoPath(repoRoot, 'foo\0bar.ts'), null);

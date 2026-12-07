@@ -23,6 +23,7 @@ interface VerticalsViewProps {
   modelRoutes: ModelRoute[];
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
+  hideHeader?: boolean;
 }
 
 const DEFAULT_PAGE_SIZE = 16;
@@ -37,6 +38,7 @@ export function VerticalsView({
   modelRoutes,
   onRefresh,
   onToast,
+  hideHeader = false,
 }: VerticalsViewProps): ReactElement {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -181,19 +183,27 @@ export function VerticalsView({
 
   return (
     <div className="kp-view-page">
-      <header className="kp-view-header">
-        <div>
-          <h1 className="kp-view-title">Engineering Verticals Registry ({verticals.length})</h1>
-          <p className="kp-view-subtitle">
-            Specialist engineering verticals (V01 to V12 plus custom) with missions, tools, limits, escalation rules, and memory.
-          </p>
-        </div>
-        <div className="kp-view-actions">
-          <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowCreate(true)}>
+      {!hideHeader ? (
+        <header className="kp-view-header">
+          <div>
+            <h1 className="kp-view-title">Engineering Verticals Registry ({verticals.length})</h1>
+            <p className="kp-view-subtitle">
+              Specialist engineering verticals (V01 to V12 plus custom) with missions, tools, limits, escalation rules, and memory.
+            </p>
+          </div>
+          <div className="kp-view-actions">
+            <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowCreate(true)}>
+              <Plus size={14} aria-hidden="true" /> Register Custom Vertical
+            </button>
+          </div>
+        </header>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowCreate(true)}>
             <Plus size={14} aria-hidden="true" /> Register Custom Vertical
           </button>
         </div>
-      </header>
+      )}
 
       <div className="kp-view-toolbar">
         <label className="kp-search-field">

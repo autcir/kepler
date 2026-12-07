@@ -5,7 +5,7 @@ import { ArrowDownToLine, Box, FlaskConical, FolderOpen, GitFork, Play, Plus, Re
 import type { BrainSession, Project } from '../../../../shared/commandCenter';
 import { workflowParents, type WorkflowSummary, type N8nDraft, type WorkflowGraph, type WorkflowNodeSpec, type WorkflowRun } from '../../../../shared/workflows';
 import { api } from '../apiClient';
-import { EmptyStateCard, ErrorStateCard } from '../components/UiStates';
+import { ConfirmDialog, EmptyStateCard, ErrorStateCard } from '../components/UiStates';
 import '@xyflow/react/dist/style.css';
 import './workflows.css';
 
@@ -88,6 +88,13 @@ export function WorkflowsView({ projects, missions, focusedProjectId, libraryHos
   const [problem, setProblem] = useState('');
   const [validation, setValidation] = useState<{ graph: WorkflowGraph; message: string }>();
   const [ready, setReady] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone?: 'default' | 'danger';
+    action: () => void | Promise<void>;
+  } | null>(null);
   const [grid, setGrid] = useState(true);
   const [past, setPast] = useState<WorkflowGraph[]>([]);
   const [future, setFuture] = useState<WorkflowGraph[]>([]);
@@ -99,8 +106,12 @@ export function WorkflowsView({ projects, missions, focusedProjectId, libraryHos
   const dirty = name !== (definition?.name ?? 'Untitled workflow') || JSON.stringify(graph) !== JSON.stringify(definition?.draft ?? emptyGraph);
 
   useEffect(() => {
-    if (focusedProjectId && focusedProjectId !== activeProject && open()) setProjectId(focusedProjectId);
-    // Project navigation respects the editor's existing unsaved-changes confirmation.
+    if (!focusedProjectId || focusedProjectId === activeProject) return;
+    requestOpenWithDiscardGuard(() => {
+      applyOpenWorkflow();
+      setProjectId(focusedProjectId);
+    });
+    // Project navigation respects the editor's unsaved-changes confirmation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusedProjectId]);
 
@@ -176,8 +187,7 @@ export function WorkflowsView({ projects, missions, focusedProjectId, libraryHos
     return () => { active = false; window.clearInterval(timer); };
   }, [run?.id, run?.status, run?.workflowId]);
 
-  function open(workflow?: WorkflowSummary) {
-    if (dirty && !window.confirm('Discard unsaved workflow changes?')) return false;
+  function applyOpenWorkflow(workflow?: WorkflowSummary) {
     setDefinition(workflow);
     setScheduleMinutes(String(workflow?.schedule?.intervalMinutes ?? 60));
     setProposalTestAvailable(undefined);
@@ -195,31 +205,50 @@ export function WorkflowsView({ projects, missions, focusedProjectId, libraryHos
     setProblem('');
     setValidation(undefined);
     setTab('Editor');
-    return true;
+  }
+
+  function requestOpenWithDiscardGuard(onProceed: () => void) {
+    if (!dirty) {
+      onProceed();
+      return;
+    }
+    setPendingConfirm({
+      title: 'Discard Unsaved Workflow Changes?',
+      description: 'Proceeding will discard unsaved edits to the active workflow draft.',
+      confirmLabel: 'Discard Changes',
+      tone: 'danger',
+      action: onProceed,
+    });
   }
 
   async function draftFromBrief() {
     const { proposal } = await api.proposeWorkflow(activeProject, proposalBrief);
-    if (!open()) return;
-    setName(proposal.name);
-    setGraph(proposal.graph);
-    setProposalTestAvailable(proposal.testAvailable);
-    if (proposal.intervalMinutes !== undefined) setScheduleMinutes(String(proposal.intervalMinutes));
+    const applyProposal = () => {
+      applyOpenWorkflow();
+      setName(proposal.name);
+      setGraph(proposal.graph);
+      setProposalTestAvailable(proposal.testAvailable);
+      if (proposal.intervalMinutes !== undefined) setScheduleMinutes(String(proposal.intervalMinutes));
+    };
+    requestOpenWithDiscardGuard(applyProposal);
   }
 
   function openN8nRelay(binding: string) {
-    if (!binding || !n8nBindings.some((entry) => entry.key === binding) || !open()) return;
-    const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
-    setName(`n8n · ${binding}`);
-    setGraph({
-      nodes: [
-        { id: ids[0], type: 'manual', version: 1, position: { x: 30, y: 80 }, config: {} },
-        { id: ids[1], type: 'n8n-workflow', version: 1, position: { x: 270, y: 80 }, config: { binding } },
-        { id: ids[2], type: 'output', version: 1, position: { x: 510, y: 80 }, config: {} },
-      ],
-      edges: [{ source: ids[0], target: ids[1] }, { source: ids[1], target: ids[2] }],
+    if (!binding || !n8nBindings.some((entry) => entry.key === binding)) return;
+    requestOpenWithDiscardGuard(() => {
+      applyOpenWorkflow();
+      const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+      setName(`n8n · ${binding}`);
+      setGraph({
+        nodes: [
+          { id: ids[0], type: 'manual', version: 1, position: { x: 30, y: 80 }, config: {} },
+          { id: ids[1], type: 'n8n-workflow', version: 1, position: { x: 270, y: 80 }, config: { binding } },
+          { id: ids[2], type: 'output', version: 1, position: { x: 510, y: 80 }, config: {} },
+        ],
+        edges: [{ source: ids[0], target: ids[1] }, { source: ids[1], target: ids[2] }],
+      });
+      setSelection([ids[1]]);
     });
-    setSelection([ids[1]]);
   }
 
   function edit(next: WorkflowGraph) {
@@ -463,7 +492,11 @@ ${description}`,
         <div>
           <label htmlFor="kw-project">Project</label>
           <select id="kw-project" disabled={busy} value={activeProject} onChange={(event) => {
-            if (open()) setProjectId(event.target.value);
+            const nextProject = event.target.value;
+            requestOpenWithDiscardGuard(() => {
+              applyOpenWorkflow();
+              setProjectId(nextProject);
+            });
           }}>
             <option value="" disabled>Choose a project</option>
             {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
@@ -471,7 +504,10 @@ ${description}`,
         </div>
         <div>
           <label htmlFor="kw-open">Saved workflows</label>
-          <select id="kw-open" value={definition?.id ?? ''} disabled={!activeProject} onChange={(event) => open(workflows.find((item) => item.id === event.target.value))}>
+          <select id="kw-open" value={definition?.id ?? ''} disabled={!activeProject} onChange={(event) => {
+            const nextWf = workflows.find((item) => item.id === event.target.value);
+            requestOpenWithDiscardGuard(() => applyOpenWorkflow(nextWf));
+          }}>
             <option value="">New workflow</option>
             {workflows.filter((item) => item.projectId === activeProject).map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
           </select>
@@ -487,7 +523,6 @@ ${description}`,
           <label htmlFor="kw-name">Workflow name</label>
           <input id="kw-name" value={name} maxLength={100} onChange={(event) => setName(event.target.value)} />
         </div>
-        <span className="kw-version">{dirty ? 'Unsaved changes' : version ? `Published v${version}` : definition ? 'Draft saved' : 'New draft'}</span>
         <button className="cc-btn cc-btn-outline" disabled={!activeProject || !dirty} onClick={() => void perform(save)}>Save draft</button>
         <button className="cc-btn cc-btn-primary" disabled={!activeProject || !graph.nodes.length} onClick={() => void perform(async () => {
           const workflow = dirty || !definition ? await save() : definition;
@@ -563,12 +598,19 @@ ${description}`,
               <p role="status">Test {selectedN8nDraft.test.executionId} verified · Version {selectedN8nDraft.test.versionId}</p>
               <button type="button" className="cc-btn cc-btn-primary" disabled={busy} onClick={() => {
                 const versionId = selectedN8nDraft.test?.versionId;
-                if (!versionId || !window.confirm(`Publish the tested n8n version ${versionId}?`)) return;
-                void perform(async () => {
-                  const { draft } = await api.publishN8nDraft(activeProject, selectedN8nDraft.id, versionId);
-                  setN8nDrafts((drafts) => drafts.map((entry) => entry.id === draft.id ? draft : entry));
-                  const { bindings } = await api.listN8nBindings(activeProject);
-                  setN8nBindings(bindings);
+                const draftId = selectedN8nDraft.id;
+                if (!versionId) return;
+                setPendingConfirm({
+                  title: 'Publish n8n Draft Version',
+                  description: `Approve and publish tested n8n version ${versionId} to production?`,
+                  confirmLabel: 'Publish Version',
+                  action: () =>
+                    perform(async () => {
+                      const { draft } = await api.publishN8nDraft(activeProject, draftId, versionId);
+                      setN8nDrafts((drafts) => drafts.map((entry) => entry.id === draft.id ? draft : entry));
+                      const { bindings } = await api.listN8nBindings(activeProject);
+                      setN8nBindings(bindings);
+                    }),
                 });
               }}>Approve and publish tested version</button>
             </>}
@@ -795,6 +837,21 @@ ${description}`,
           </div>
         </>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title ?? ''}
+        description={pendingConfirm?.description ?? ''}
+        confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
+        tone={pendingConfirm?.tone ?? 'default'}
+        busy={busy}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={async () => {
+          const target = pendingConfirm;
+          setPendingConfirm(null);
+          if (target) await target.action();
+        }}
+      />
     </section>
   );
 }

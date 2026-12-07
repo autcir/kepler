@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import express, { type NextFunction, type Request, type Response, type Router } from 'express';
+import express, { type Router } from 'express';
 import type {
   AgentSkill,
   Approval,
@@ -7,42 +7,25 @@ import type {
   CapabilityRegistryEntry,
   DecisionChallenge,
   GovernanceDecision,
-  Permission,
-  Project,
   RiskLevel,
   TaskPriority,
 } from '../../shared/commandCenter';
+import {
+  type AuthedRequest as AuthedGovernorRequest,
+  nowIso,
+  paramStr,
+  recordTelemetrySpan,
+  type RouterHelpers,
+  str,
+} from '../routerHelpers';
 import { redactSecrets, selfApprovalBlocked, validateExternalUrl } from '../security';
-import type { CommandCenterStore, StoredUser } from '../store';
+import type { CommandCenterStore } from '../store';
 import { runAutCirModelBenchmark } from './benchmarkHarness';
 import { runContinuousEngineeringScan } from './continuousEngineering';
 import { createTelemetrySpan, evaluateGovernanceProposal } from './policyEngine';
 import { scanUntrustedSkillContent } from './skillsCatalog';
 
-interface AuthedGovernorRequest extends Request {
-  autcirUser?: StoredUser;
-}
-
-export interface GovernorRouterHelpers {
-  requirePerm: (perm: Permission, resourceType: string) => (req: AuthedGovernorRequest, res: Response, next: NextFunction) => void;
-  canAccessProject: (user: StoredUser, project: Project) => boolean;
-  canAccessProjectId: (user: StoredUser, projectId?: string) => boolean;
-  denyProjectAccess: (user: StoredUser, res: Response, resourceType: string, resourceId: string, projectId?: string) => void;
-}
-
-function str(value: unknown, maxLen = 4000): string {
-  if (typeof value !== 'string') return '';
-  return value.trim().slice(0, maxLen);
-}
-
-function paramStr(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value[0] ?? '';
-  return value ?? '';
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
+export type GovernorRouterHelpers = RouterHelpers;
 
 const VALID_RESPONSIBILITIES: readonly BrainResponsibility[] = ['COMMAND', 'REASON', 'DELEGATE', 'GOVERN', 'IMPROVE'];
 const VALID_RISKS: readonly RiskLevel[] = ['low', 'medium', 'high', 'critical'];
@@ -53,13 +36,7 @@ export function createGovernorRouter(store: CommandCenterStore, helpers: Governo
   const { requirePerm, canAccessProjectId, denyProjectAccess } = helpers;
 
   function recordSpan(input: Parameters<typeof createTelemetrySpan>[0]): void {
-    const span = createTelemetrySpan(input);
-    const state = store.getState();
-    state.telemetrySpans.unshift(span);
-    if (state.telemetrySpans.length > 400) {
-      state.telemetrySpans.length = 400;
-    }
-    store.save();
+    recordTelemetrySpan(store, input);
   }
 
   // =========================================================================

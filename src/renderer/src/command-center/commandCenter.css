@@ -6304,4 +6304,164 @@
   }
 }
 
+/* ============================================================================
+ * DESIGN.md AAA DESIGN SYSTEM ENHANCEMENTS
+ * Accessible focus rings, ConfirmDialog, Unified Hub Tabs, and Workspace Catalogs
+ * ============================================================================ */
+
+.cc-root button:focus-visible,
+.cc-root a:focus-visible,
+.cc-root input:focus-visible,
+.cc-root select:focus-visible,
+.cc-root textarea:focus-visible,
+.cc-root [tabindex]:focus-visible {
+  outline: 2px solid var(--cc-accent);
+  outline-offset: 2px;
+}
+
+.cc-root .cc-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.kp-hub-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--cc-space-1);
+  border-bottom: 1px solid var(--cc-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+}
+
+.kp-hub-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.kp-hub-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cc-space-2);
+  min-height: 40px;
+  padding: 0 var(--cc-space-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--cc-text-3);
+  font-family: var(--cc-font-sans);
+  font-size: var(--cc-fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--cc-dur-fast) var(--cc-ease-standard),
+    border-color var(--cc-dur-fast) var(--cc-ease-standard),
+    background var(--cc-dur-fast) var(--cc-ease-standard);
+}
+
+.kp-hub-tab:hover {
+  color: var(--cc-text);
+  background: var(--cc-surface-hover);
+}
+
+.kp-hub-tab.active,
+.kp-hub-tab[aria-selected='true'] {
+  color: var(--cc-text);
+  border-bottom-color: var(--cc-accent);
+  font-weight: 600;
+}
+
+.kp-hub-tab.active svg,
+.kp-hub-tab[aria-selected='true'] svg {
+  color: var(--cc-accent);
+}
+
+/* Accessible In-App ConfirmDialog */
+.kp-confirm-backdrop {
+  z-index: 110;
+}
+
+.kp-confirm-dialog {
+  max-width: 480px;
+}
+
+.kp-confirm-details {
+  margin: 0 var(--cc-space-5);
+  padding: var(--cc-space-3);
+  border-radius: var(--cc-radius-sm);
+  border: 1px solid var(--cc-border);
+  background: var(--cc-bg);
+  color: var(--cc-text-2);
+  font-size: var(--cc-fs-xs);
+  line-height: 1.5;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.kp-confirm-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--cc-space-2);
+  padding: var(--cc-space-4) var(--cc-space-5);
+  border-top: 1px solid var(--cc-border);
+}
+
+/* Harmonized Workspace Tools / Catalog Panels inside Settings */
+.vdo-workspace-tools-view {
+  gap: var(--cc-space-4);
+}
+
+.vdo-workspace-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--cc-space-2);
+  margin-top: var(--cc-space-2);
+}
+
+.vdo-workspace-items {
+  list-style: none;
+  margin: var(--cc-space-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cc-space-2);
+}
+
+.vdo-workspace-items li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cc-space-3);
+  padding: var(--cc-space-3);
+  border-radius: var(--cc-radius-md);
+  border: 1px solid var(--cc-border);
+  background: var(--cc-bg);
+}
+
+/* Compact Settings Grid Layout */
+.kp-settings-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cc-space-5);
+}
+
+.kp-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cc-space-4);
+}
+
+.kp-card-inset {
+  padding: var(--cc-space-4);
+  border-radius: var(--cc-radius-md);
+  border: 1px solid var(--cc-border);
+  background: var(--cc-surface);
+  display: flex;
+  flex-direction: column;
+  gap: var(--cc-space-3);
+}
+
+
 

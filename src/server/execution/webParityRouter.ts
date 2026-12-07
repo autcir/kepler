@@ -1,11 +1,12 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Response } from 'express';
 import type { Permission, Repository } from '../../shared/commandCenter';
-import type { CommandCenterStore, StoredUser } from '../store';
+import type { CommandCenterStore } from '../store';
+import { type AuthedRequest as AuthedReq, str, strArr as strArray } from '../routerHelpers';
 import { realtimeBus } from '../realtimeBus';
 import { runStreamingBrainTurn, type BrainStreamAttachment } from '../brain/llmStream';
 import { isUsingEphemeralEncryptionKey, redactSecrets } from '../security';
@@ -20,13 +21,10 @@ import {
   removeIsolatedWorktree,
   restoreCheckpointToDisk,
 } from './worktreeManager';
+import { collectWorkspaceFiles, resolveConfinedRepoPath, searchWorkspaceCodebase } from './workspaceFs';
 import { webPtyManager } from './webPtyManager';
 
 const execFileAsync = promisify(execFile);
-
-interface AuthedReq extends Request {
-  autcirUser?: StoredUser;
-}
 
 export interface WebParityDeps {
   store: CommandCenterStore;
@@ -34,81 +32,7 @@ export interface WebParityDeps {
   allowHostWorkspace: boolean;
 }
 
-function str(val: unknown, maxLen = 400): string {
-  return typeof val === 'string' ? val.trim().slice(0, maxLen) : '';
-}
-
-function strArray(val: unknown, maxItems = 40, maxLen = 120): string[] {
-  if (!Array.isArray(val)) return [];
-  return val
-    .filter((v): v is string => typeof v === 'string')
-    .map((v) => v.trim().slice(0, maxLen))
-    .filter(Boolean)
-    .slice(0, maxItems);
-}
-
-export function resolveConfinedRepoPath(repoRoot: string, relPath: string): string | null {
-  if (!relPath || relPath.includes('\0')) return null;
-  if (relPath.startsWith('/') || relPath.startsWith('\\') || /^[a-zA-Z]:/.test(relPath)) {
-    return null;
-  }
-  const base = resolve(repoRoot);
-  const target = resolve(base, relPath);
-  if (target !== base && !target.startsWith(base + sep)) {
-    return null;
-  }
-  return target;
-}
-
-export function searchWorkspaceCodebase(
-  repoRoot: string,
-  query: string,
-  maxMatches = 40,
-): Array<{ path: string; line: number; text: string }> {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
-  const skip = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.next', '.playwright-cli', 'coverage']);
-  const hits: Array<{ path: string; line: number; text: string }> = [];
-
-  function walk(dir: string, depth: number): void {
-    if (depth > 5 || hits.length >= maxMatches) return;
-    let entries: string[];
-    try {
-      entries = readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of entries) {
-      if (hits.length >= maxMatches) break;
-      if (skip.has(name) || name.startsWith('.env')) continue;
-      const full = join(dir, name);
-      try {
-        const st = statSync(full);
-        if (st.isDirectory()) {
-          walk(full, depth + 1);
-          continue;
-        }
-        if (st.size > 250_000 || /\.(png|jpg|jpeg|gif|webp|ico|woff2?|ttf|sqlite|db|lock|pdf|zip)$/i.test(name)) {
-          continue;
-        }
-        const content = readFileSync(full, 'utf8');
-        if (!content.toLowerCase().includes(needle)) continue;
-        const rel = relative(repoRoot, full);
-        const lines = content.split('\n');
-        for (let i = 0; i < lines.length && hits.length < maxMatches; i++) {
-          if (lines[i].toLowerCase().includes(needle)) {
-            hits.push({ path: rel, line: i + 1, text: lines[i].trim().slice(0, 180) });
-          }
-        }
-      } catch {
-        // Ignore unreadable entries
-      }
-    }
-  }
-
-  walk(repoRoot, 0);
-  return hits;
-}
+export { resolveConfinedRepoPath, searchWorkspaceCodebase };
 
 export interface WorkspaceCodeIntelDefinition {
   path: string;
@@ -166,7 +90,6 @@ export function queryWorkspaceCodeIntel(
     return { symbol: '', definitions: [], hover: null, suggestions: [] };
   }
 
-  const skip = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.next', '.playwright-cli', 'coverage']);
   const escaped = escapeRegexLiteral(symbol);
   const patterns: Array<{ kind: WorkspaceCodeIntelDefinition['kind']; regex: RegExp }> = [
     { kind: 'function', regex: new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?function\\s+${escaped}\\b`) },
@@ -184,90 +107,79 @@ export function queryWorkspaceCodeIntel(
   const suggestionSet = new Set<string>();
   const prefixLower = symbol.toLowerCase();
 
-  function walk(dir: string, depth: number): void {
-    if (depth > 5 || definitions.length >= 20) return;
-    let entries: string[];
+  const candidateFiles = collectWorkspaceFiles(repoRoot, {
+    maxDepth: 5,
+    maxFiles: Number.POSITIVE_INFINITY,
+  });
+
+  for (const entry of candidateFiles) {
+    if (definitions.length >= 20) break;
+    if (entry.size > 250_000 || !/\.(?:[cm]?[jt]sx?|py|rs|go)$/i.test(entry.path)) continue;
+    const full = resolveConfinedRepoPath(repoRoot, entry.path);
+    if (!full) continue;
     try {
-      entries = readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of entries) {
-      if (definitions.length >= 20) break;
-      if (skip.has(name) || name.startsWith('.env')) continue;
-      const full = join(dir, name);
-      try {
-        const st = statSync(full);
-        if (st.isDirectory()) {
-          walk(full, depth + 1);
-          continue;
-        }
-        if (st.size > 250_000 || !/\.(?:[cm]?[jt]sx?|py|rs|go)$/i.test(name)) continue;
-        const content = readFileSync(full, 'utf8');
-        const rel = relative(repoRoot, full);
-        const lines = content.split('\n');
+      const content = readFileSync(full, 'utf8');
+      const rel = entry.path;
+      const lines = content.split('\n');
 
-        if (content.includes(symbol)) {
-          for (let i = 0; i < lines.length && definitions.length < 20; i++) {
-            const lineText = lines[i];
-            for (const p of patterns) {
-              if (p.regex.test(lineText)) {
-                const col = Math.max(0, lineText.indexOf(symbol));
-                const signature = lineText.trim().slice(0, 180);
-                definitions.push({
-                  path: rel,
-                  line: i + 1,
-                  column: col + 1,
-                  kind: p.kind,
-                  signature,
-                });
-                if (!bestHover) {
-                  // Collect up to 4 preceding comment lines as JSDoc / docstring hover context
-                  const docLines: string[] = [];
-                  for (let k = i - 1; k >= Math.max(0, i - 6); k--) {
-                    const prev = lines[k].trim();
-                    if (prev.startsWith('//') || prev.startsWith('*') || prev.startsWith('/**') || prev.startsWith('#')) {
-                      docLines.unshift(prev.replace(/^\/\*\*?|\*\/$|\*\s?|\/\/\s?|#\s?/g, '').trim());
-                    } else if (prev === '') {
-                      if (docLines.length > 0) break;
-                    } else {
-                      break;
-                    }
+      if (content.includes(symbol)) {
+        for (let i = 0; i < lines.length && definitions.length < 20; i++) {
+          const lineText = lines[i];
+          for (const p of patterns) {
+            if (p.regex.test(lineText)) {
+              const col = Math.max(0, lineText.indexOf(symbol));
+              const signature = lineText.trim().slice(0, 180);
+              definitions.push({
+                path: rel,
+                line: i + 1,
+                column: col + 1,
+                kind: p.kind,
+                signature,
+              });
+              if (!bestHover) {
+                // Collect up to 4 preceding comment lines as JSDoc / docstring hover context
+                const docLines: string[] = [];
+                for (let k = i - 1; k >= Math.max(0, i - 6); k--) {
+                  const prev = lines[k].trim();
+                  if (prev.startsWith('//') || prev.startsWith('*') || prev.startsWith('/**') || prev.startsWith('#')) {
+                    docLines.unshift(prev.replace(/^\/\*\*?|\*\/$|\*\s?|\/\/\s?|#\s?/g, '').trim());
+                  } else if (prev === '') {
+                    if (docLines.length > 0) break;
+                  } else {
+                    break;
                   }
-                  bestHover = {
-                    symbol,
-                    signature,
-                    documentation: docLines.filter(Boolean).join(' ').slice(0, 320) || undefined,
-                    definedIn: rel,
-                    line: i + 1,
-                  };
                 }
-                break;
+                bestHover = {
+                  symbol,
+                  signature,
+                  documentation: docLines.filter(Boolean).join(' ').slice(0, 320) || undefined,
+                  definedIn: rel,
+                  line: i + 1,
+                };
               }
+              break;
             }
           }
         }
-
-        // Collect exported symbol suggestions sharing prefix
-        if (suggestionSet.size < 20 && prefixLower.length >= 2) {
-          const exportMatches = content.matchAll(
-            /export\s+(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|const|enum)\s+([A-Za-z_$][\w$]*)/g,
-          );
-          for (const m of exportMatches) {
-            const candidate = m[1];
-            if (candidate && candidate !== symbol && candidate.toLowerCase().startsWith(prefixLower)) {
-              suggestionSet.add(candidate);
-              if (suggestionSet.size >= 20) break;
-            }
-          }
-        }
-      } catch {
-        // Ignore unreadable file
       }
+
+      // Collect exported symbol suggestions sharing prefix
+      if (suggestionSet.size < 20 && prefixLower.length >= 2) {
+        const exportMatches = content.matchAll(
+          /export\s+(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|const|enum)\s+([A-Za-z_$][\w$]*)/g,
+        );
+        for (const m of exportMatches) {
+          const candidate = m[1];
+          if (candidate && candidate !== symbol && candidate.toLowerCase().startsWith(prefixLower)) {
+            suggestionSet.add(candidate);
+            if (suggestionSet.size >= 20) break;
+          }
+        }
+      }
+    } catch {
+      // Ignore unreadable file
     }
   }
-
-  walk(repoRoot, 0);
 
   // Prioritize definitions inside the active file first
   if (opts.filePath) {
@@ -609,30 +521,7 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
       res.json({ attached: false, files: [] });
       return;
     }
-    const skip = new Set(['node_modules', '.git', 'dist', 'out', '.playwright-cli', 'coverage']);
-    const files: Array<{ path: string; size: number }> = [];
-    function walk(dir: string, depth: number): void {
-      if (depth > 4 || files.length >= 250) return;
-      let entries: string[];
-      try {
-        entries = readdirSync(dir);
-      } catch {
-        return;
-      }
-      for (const name of entries) {
-        if (files.length >= 250) break;
-        if (skip.has(name) || name.startsWith('.env')) continue;
-        const full = join(dir, name);
-        try {
-          const st = statSync(full);
-          if (st.isDirectory()) walk(full, depth + 1);
-          else files.push({ path: relative(found!.root, full), size: st.size });
-        } catch {
-          // Ignore unreadable
-        }
-      }
-    }
-    walk(found.root, 0);
+    const files = collectWorkspaceFiles(found.root, { maxDepth: 4, maxFiles: 250 });
     res.json({ attached: true, repoFullName: found.repo.fullName, files });
   });
 

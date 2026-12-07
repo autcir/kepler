@@ -42,6 +42,9 @@ interface Props {
   currentUser: UserPublic;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
+  section?: 'all' | 'models' | 'ecosystem' | 'governance';
+  ecosystemParts?: 'skills' | 'capabilities' | 'both';
+  hideHeader?: boolean;
 }
 
 type GovernorTab = 'decisions' | 'ecosystem' | 'models' | 'continuous' | 'traces';
@@ -70,8 +73,28 @@ function statusTone(status: string): string {
   return 'info';
 }
 
-export function GovernorView({ projects, verticals, currentUser, onRefresh, onToast }: Props): ReactElement {
-  const [activeTab, setActiveTab] = useState<GovernorTab>('decisions');
+export function GovernorView({
+  projects,
+  verticals,
+  currentUser,
+  onRefresh,
+  onToast,
+  section = 'all',
+  ecosystemParts = 'both',
+  hideHeader = false,
+}: Props): ReactElement {
+  const defaultTab: GovernorTab =
+    section === 'models' ? 'models' : section === 'ecosystem' ? 'ecosystem' : 'decisions';
+  const [activeTabState, setActiveTabState] = useState<GovernorTab>(defaultTab);
+  const activeTab: GovernorTab =
+    section === 'models'
+      ? 'models'
+      : section === 'ecosystem'
+        ? 'ecosystem'
+        : section === 'governance' && (activeTabState === 'ecosystem' || activeTabState === 'models')
+          ? 'decisions'
+          : activeTabState;
+  const setActiveTab = setActiveTabState;
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -445,22 +468,24 @@ export function GovernorView({ projects, verticals, currentUser, onRefresh, onTo
 
   return (
     <div className="kp-view-page">
-      <header className="kp-view-header">
-        <div>
-          <h1 className="kp-view-title">Engineering Governor</h1>
-          <p className="kp-view-subtitle">
-            Models reason and propose; Policy Engine and Control Plane enforce authority, skills trust, SBOM hygiene, and evaluation gates.
-          </p>
-        </div>
-        <div className="kp-view-actions">
-          <button type="button" className="cc-btn cc-btn-sm" disabled={loading || busy} onClick={() => void loadSummary()}>
-            <RefreshCw size={13} aria-hidden="true" /> Refresh Governor
-          </button>
-          <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowDecisionForm(true)}>
-            <Plus size={13} aria-hidden="true" /> Propose Governed Decision
-          </button>
-        </div>
-      </header>
+      {!hideHeader ? (
+        <header className="kp-view-header">
+          <div>
+            <h1 className="kp-view-title">Engineering Governor</h1>
+            <p className="kp-view-subtitle">
+              Models reason and propose; Policy Engine and Control Plane enforce authority, skills trust, SBOM hygiene, and evaluation gates.
+            </p>
+          </div>
+          <div className="kp-view-actions">
+            <button type="button" className="cc-btn cc-btn-sm" disabled={loading || busy} onClick={() => void loadSummary()}>
+              <RefreshCw size={13} aria-hidden="true" /> Refresh Governor
+            </button>
+            <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowDecisionForm(true)}>
+              <Plus size={13} aria-hidden="true" /> Propose Governed Decision
+            </button>
+          </div>
+        </header>
+      ) : null}
 
       <SideSheet
         open={showDecisionForm}
@@ -629,79 +654,97 @@ export function GovernorView({ projects, verticals, currentUser, onRefresh, onTo
       ) : null}
 
       {/* 5 Permanent Brain Responsibilities Strip */}
-      <div className="cc-kpi-grid">
-        {RESPONSIBILITIES.map((r) => (
-          <div key={r.id} className="cc-kpi">
-            <div className="cc-kpi-label cc-mono">{r.label}</div>
-            <div style={{ fontSize: 12, fontWeight: 500, marginTop: 4 }}>{r.desc}</div>
-            <div className="cc-kpi-sub">
-              {decisions.filter((d) => d.responsibility === r.id).length} registered decision(s)
+      {(section === 'all' || section === 'governance') && (
+        <div className="cc-kpi-grid">
+          {RESPONSIBILITIES.map((r) => (
+            <div key={r.id} className="cc-kpi">
+              <div className="cc-kpi-label cc-mono">{r.label}</div>
+              <div style={{ fontSize: 12, fontWeight: 500, marginTop: 4 }}>{r.desc}</div>
+              <div className="cc-kpi-sub">
+                {decisions.filter((d) => d.responsibility === r.id).length} registered decision(s)
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
       {/* Main 5-Domain Tab Switcher */}
       <div className="cc-panel">
-        <div className="cc-panel-head" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <div className="cc-tabs" role="tablist" style={{ flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'decisions'}
-              className={`cc-tab ${activeTab === 'decisions' ? 'active' : ''}`}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              onClick={() => setActiveTab('decisions')}
-            >
-              <Scale size={13} />
-              <span>Decision & Policy Register ({metrics.totalDecisions})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'ecosystem'}
-              className={`cc-tab ${activeTab === 'ecosystem' ? 'active' : ''}`}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              onClick={() => setActiveTab('ecosystem')}
-            >
-              <BookOpen size={13} />
-              <span>Skills ({skills.length}) & Capabilities ({capabilities.length})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'models'}
-              className={`cc-tab ${activeTab === 'models' ? 'active' : ''}`}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              onClick={() => setActiveTab('models')}
-            >
-              <Cpu size={13} />
-              <span>6-Role Model Router & Inkling Benchmark</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'continuous'}
-              className={`cc-tab ${activeTab === 'continuous' ? 'active' : ''}`}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              onClick={() => setActiveTab('continuous')}
-            >
-              <PackageSearch size={13} />
-              <span>Continuous Engineering & SBOM</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'traces'}
-              className={`cc-tab ${activeTab === 'traces' ? 'active' : ''}`}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              onClick={() => setActiveTab('traces')}
-            >
-              <Activity size={13} />
-              <span>OTel Traces ({telemetrySpans.length})</span>
-            </button>
+        {section !== 'models' && section !== 'ecosystem' && (
+          <div className="cc-panel-head" style={{ flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' }}>
+            <div className="cc-tabs" role="tablist" style={{ flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'decisions'}
+                className={`cc-tab ${activeTab === 'decisions' ? 'active' : ''}`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={() => setActiveTab('decisions')}
+              >
+                <Scale size={13} />
+                <span>Decision &amp; Policy Register ({metrics.totalDecisions})</span>
+              </button>
+              {section === 'all' && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'ecosystem'}
+                  className={`cc-tab ${activeTab === 'ecosystem' ? 'active' : ''}`}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  onClick={() => setActiveTab('ecosystem')}
+                >
+                  <BookOpen size={13} />
+                  <span>Skills ({skills.length}) &amp; Capabilities ({capabilities.length})</span>
+                </button>
+              )}
+              {section === 'all' && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'models'}
+                  className={`cc-tab ${activeTab === 'models' ? 'active' : ''}`}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  onClick={() => setActiveTab('models')}
+                >
+                  <Cpu size={13} />
+                  <span>6-Role Model Router &amp; Inkling Benchmark</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'continuous'}
+                className={`cc-tab ${activeTab === 'continuous' ? 'active' : ''}`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={() => setActiveTab('continuous')}
+              >
+                <PackageSearch size={13} />
+                <span>Continuous Engineering &amp; SBOM</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'traces'}
+                className={`cc-tab ${activeTab === 'traces' ? 'active' : ''}`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={() => setActiveTab('traces')}
+              >
+                <Activity size={13} />
+                <span>OTel Traces ({telemetrySpans.length})</span>
+              </button>
+            </div>
+            {hideHeader && activeTab === 'decisions' && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="cc-btn cc-btn-sm" disabled={loading || busy} onClick={() => void loadSummary()}>
+                  <RefreshCw size={13} aria-hidden="true" /> Refresh
+                </button>
+                <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowDecisionForm(true)}>
+                  <Plus size={13} aria-hidden="true" /> Propose Decision
+                </button>
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
         <div className="cc-panel-body">
           {/* ===============================================================
@@ -939,6 +982,7 @@ export function GovernorView({ projects, verticals, currentUser, onRefresh, onTo
           {activeTab === 'ecosystem' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
               {/* Agent Skills Section */}
+              {(ecosystemParts === 'both' || ecosystemParts === 'skills') && (
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                   <div>
@@ -1130,9 +1174,10 @@ export function GovernorView({ projects, verticals, currentUser, onRefresh, onTo
                     </div>
                   )}
                 </div>
-              </div>
+              )}
 
               {/* Governed Capability Registry (MCP & Tools) */}
+              {(ecosystemParts === 'both' || ecosystemParts === 'capabilities') && (
               <div>
                 <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <Wrench size={14} />
@@ -1199,6 +1244,7 @@ export function GovernorView({ projects, verticals, currentUser, onRefresh, onTo
                   ))}
                 </div>
               </div>
+              )}
             </div>
           )}
 

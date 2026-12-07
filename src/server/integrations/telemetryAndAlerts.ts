@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { TelemetrySpan } from '../../shared/commandCenter';
-import { redactSecrets, unsealSecret, validateAndResolveExternalUrl } from '../security';
+import { unsealSecret } from '../security';
 import type { CommandCenterStore } from '../store';
+import { safeFetchWithRetry } from './httpClient';
 
 export interface OperationalAlertPayload {
   severity: 'info' | 'warning' | 'critical';
@@ -32,30 +33,21 @@ export async function dispatchOperationalAlert(
     (slackIntegration?.endpointUrl?.trim() ? slackIntegration.endpointUrl.trim() : '');
 
   if (slackUrl) {
-    const valid = await validateAndResolveExternalUrl(slackUrl);
-    if (!valid.ok) {
-      errors.push(`slack: ${valid.error}`);
+    const emoji = alert.severity === 'critical' ? ':rotating_light:' : alert.severity === 'warning' ? ':warning:' : ':white_check_mark:';
+    const payload = {
+      text: `${emoji} *[Kepler ${alert.category}]* ${alert.title}\n${alert.message}${alert.url ? `\n<${alert.url}|Inspect in Kepler / GitHub>` : ''}`,
+    };
+    const res = await safeFetchWithRetry(slackUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      timeoutMs: 5000,
+      maxRetries: 0,
+    });
+    if (res.ok) {
+      delivered.push('slack');
     } else {
-      const emoji = alert.severity === 'critical' ? ':rotating_light:' : alert.severity === 'warning' ? ':warning:' : ':white_check_mark:';
-      const payload = {
-        text: `${emoji} *[Kepler ${alert.category}]* ${alert.title}\n${alert.message}${alert.url ? `\n<${alert.url}|Inspect in Kepler / GitHub>` : ''}`,
-      };
-      try {
-        const res = await fetch(valid.url.toString(), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          redirect: 'error',
-          signal: AbortSignal.timeout(5000),
-        });
-        if (res.ok) {
-          delivered.push('slack');
-        } else {
-          errors.push(`slack: HTTP ${res.status}`);
-        }
-      } catch (err) {
-        errors.push(`slack: ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
-      }
+      errors.push(`slack: ${res.status ? `HTTP ${res.status}` : res.error || 'Delivery failed'}`);
     }
   }
 
@@ -63,38 +55,31 @@ export async function dispatchOperationalAlert(
   const linearKey = process.env.LINEAR_API_KEY?.trim();
   const linearTeamId = process.env.LINEAR_TEAM_ID?.trim();
   if (linearKey && linearTeamId && (alert.severity === 'critical' || alert.category === 'herdr_blocked')) {
-    const valid = await validateAndResolveExternalUrl('https://api.linear.app/graphql');
-    if (valid.ok) {
-      try {
-        const mutation = `mutation CreateIssue($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }`;
-        const res = await fetch(valid.url.toString(), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: linearKey,
+    const mutation = `mutation CreateIssue($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }`;
+    const res = await safeFetchWithRetry('https://api.linear.app/graphql', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: linearKey,
+      },
+      body: JSON.stringify({
+        query: mutation,
+        variables: {
+          input: {
+            teamId: linearTeamId,
+            title: `[Kepler] ${alert.title}`.slice(0, 200),
+            description: `${alert.message}${alert.url ? `\n\nLink: ${alert.url}` : ''}`.slice(0, 3000),
+            priority: alert.severity === 'critical' ? 1 : 2,
           },
-          body: JSON.stringify({
-            query: mutation,
-            variables: {
-              input: {
-                teamId: linearTeamId,
-                title: `[Kepler] ${alert.title}`.slice(0, 200),
-                description: `${alert.message}${alert.url ? `\n\nLink: ${alert.url}` : ''}`.slice(0, 3000),
-                priority: alert.severity === 'critical' ? 1 : 2,
-              },
-            },
-          }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(6000),
-        });
-        if (res.ok) {
-          delivered.push('linear');
-        } else {
-          errors.push(`linear: HTTP ${res.status}`);
-        }
-      } catch (err) {
-        errors.push(`linear: ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
-      }
+        },
+      }),
+      timeoutMs: 6000,
+      maxRetries: 0,
+    });
+    if (res.ok) {
+      delivered.push('linear');
+    } else if (res.attempts > 0) {
+      errors.push(`linear: ${res.status ? `HTTP ${res.status}` : res.error || 'Delivery failed'}`);
     }
   }
 
@@ -174,11 +159,6 @@ export async function emitOtelSpan(
     ? endpointBase
     : `${endpointBase.replace(/\/+$/, '')}/v1/traces`;
 
-  const valid = await validateAndResolveExternalUrl(tracesUrl);
-  if (!valid.ok) {
-    return { span, exported: false, error: valid.error };
-  }
-
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const sealedAuth = state.otlpConfig?.sealedAuthHeader;
   const authHeader = sealedAuth ? unsealSecret(sealedAuth, 'otlp:auth') : null;
@@ -242,24 +222,20 @@ export async function emitOtelSpan(
     ],
   };
 
-  try {
-    const res = await fetch(valid.url.toString(), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      redirect: 'error',
-      signal: AbortSignal.timeout(4000),
-    });
-    if (res.ok) {
-      span.exportedToOtlp = true;
-      return { span, exported: true };
-    }
-    return { span, exported: false, error: `OTLP collector returned HTTP ${res.status}` };
-  } catch (err) {
-    return {
-      span,
-      exported: false,
-      error: redactSecrets(err instanceof Error ? err.message : String(err)),
-    };
+  const res = await safeFetchWithRetry(tracesUrl, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    timeoutMs: 4000,
+    maxRetries: 0,
+  });
+  if (res.ok) {
+    span.exportedToOtlp = true;
+    return { span, exported: true };
   }
+  return {
+    span,
+    exported: false,
+    error: res.attempts === 0 ? res.error : res.status ? `OTLP collector returned HTTP ${res.status}` : res.error,
+  };
 }

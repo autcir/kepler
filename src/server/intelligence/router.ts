@@ -10,6 +10,7 @@ import type {
   Repository,
 } from '../../shared/commandCenter';
 import type { AuthedBrainRequest, BrainRouterHelpers } from '../brain/router';
+import { nowIso, paramStr, str, strArr } from '../routerHelpers';
 import { canCompletePlan, retrieveScopedMemory } from '../brain/engine';
 import { runAutomatedPlanReview } from '../execution/review';
 import { buildStepContextPackage, selectReadyStepsToSchedule } from '../execution/scheduler';
@@ -47,27 +48,7 @@ const VALID_ARTIFACT_KINDS: readonly CollaborationArtifactKind[] = [
   'completion_report',
 ];
 
-function str(value: unknown, maxLen = 500): string {
-  if (typeof value !== 'string') return '';
-  return value.trim().slice(0, maxLen);
-}
-
-function strArr(value: unknown, maxItems = 30, maxLen = 200): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    .map((item) => item.trim().slice(0, maxLen))
-    .slice(0, maxItems);
-}
-
-function paramStr(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value[0] ?? '';
-  return value ?? '';
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
+// Shared input/date helpers imported from ../routerHelpers.ts.
 
 export function createPhase9Router(store: CommandCenterStore, helpers: BrainRouterHelpers): Router {
   const router = express.Router();

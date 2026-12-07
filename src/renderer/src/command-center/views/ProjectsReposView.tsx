@@ -18,6 +18,7 @@ interface ProjectsReposViewProps {
   verticals: EngineeringVertical[];
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
+  hideHeader?: boolean;
 }
 
 export function ProjectsReposView({
@@ -32,6 +33,7 @@ export function ProjectsReposView({
   verticals,
   onRefresh,
   onToast,
+  hideHeader = false,
 }: ProjectsReposViewProps): ReactElement {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(focusedProjectId ?? null);
   const [projectSubView, setProjectSubView] = useState<'overview' | 'intelligence'>('overview');
@@ -238,15 +240,44 @@ export function ProjectsReposView({
 
     return (
       <div className="kp-view-page">
-        <header className="kp-view-header">
-          <div>
-            <h1 className="kp-view-title">Projects</h1>
-            <p className="kp-view-subtitle">
-              Workspaces linking repositories, tasks, documents, and architecture indexes.
-            </p>
-          </div>
-          <div className="kp-view-actions">
-            {activeProject && (
+        {!hideHeader ? (
+          <header className="kp-view-header">
+            <div>
+              <h1 className="kp-view-title">Projects</h1>
+              <p className="kp-view-subtitle">
+                Workspaces linking repositories, tasks, documents, and architecture indexes.
+              </p>
+            </div>
+            <div className="kp-view-actions">
+              {activeProject && (
+                <div className="cc-tabs">
+                  <button
+                    type="button"
+                    className={`cc-tab ${projectSubView === 'overview' ? 'active' : ''}`}
+                    onClick={() => setProjectSubView('overview')}
+                  >
+                    Overview
+                  </button>
+                  <button
+                    type="button"
+                    className={`cc-tab ${projectSubView === 'intelligence' ? 'active' : ''}`}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    onClick={() => setProjectSubView('intelligence')}
+                  >
+                    <Cpu size={13} aria-hidden="true" />
+                    <span>Architecture &amp; files</span>
+                  </button>
+                </div>
+              )}
+              <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowProjectForm(true)}>
+                <Plus size={14} aria-hidden="true" />
+                <span>New Project</span>
+              </button>
+            </div>
+          </header>
+        ) : (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {activeProject ? (
               <div className="cc-tabs">
                 <button
                   type="button"
@@ -265,13 +296,13 @@ export function ProjectsReposView({
                   <span>Architecture &amp; files</span>
                 </button>
               </div>
-            )}
-            <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowProjectForm(true)}>
+            ) : <span />}
+            <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowProjectForm(true)}>
               <Plus size={14} aria-hidden="true" />
               <span>New Project</span>
             </button>
           </div>
-        </header>
+        )}
 
         <SideSheet
           open={showProjectForm}
@@ -551,24 +582,37 @@ export function ProjectsReposView({
 
   return (
     <div className="kp-view-page">
-      <header className="kp-view-header">
-        <div>
-          <h1 className="kp-view-title">Repositories</h1>
-          <p className="kp-view-subtitle">
-            GitHub and local Git repositories with branches, pull requests, CI runs, and code indexing.
-          </p>
-        </div>
-        <div className="kp-view-actions">
-          <button type="button" className="cc-btn" disabled={busy || projects.length === 0} onClick={() => void handleAttachLocalWorkspaceRepo()}>
+      {!hideHeader ? (
+        <header className="kp-view-header">
+          <div>
+            <h1 className="kp-view-title">Repositories</h1>
+            <p className="kp-view-subtitle">
+              GitHub and local Git repositories with branches, pull requests, CI runs, and code indexing.
+            </p>
+          </div>
+          <div className="kp-view-actions">
+            <button type="button" className="cc-btn" disabled={busy || projects.length === 0} onClick={() => void handleAttachLocalWorkspaceRepo()}>
+              <FolderGit2 size={14} aria-hidden="true" />
+              <span>Attach Local Workspace</span>
+            </button>
+            <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowRepoForm(true)}>
+              <Plus size={14} aria-hidden="true" />
+              <span>Connect GitHub Repo</span>
+            </button>
+          </div>
+        </header>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="cc-btn cc-btn-sm" disabled={busy || projects.length === 0} onClick={() => void handleAttachLocalWorkspaceRepo()}>
             <FolderGit2 size={14} aria-hidden="true" />
             <span>Attach Local Workspace</span>
           </button>
-          <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowRepoForm(true)}>
+          <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowRepoForm(true)}>
             <Plus size={14} aria-hidden="true" />
             <span>Connect GitHub Repo</span>
           </button>
         </div>
-      </header>
+      )}
 
       <SideSheet
         open={showRepoForm}

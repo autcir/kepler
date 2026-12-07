@@ -44,6 +44,11 @@ interface DocumentsGovernanceViewProps {
   currentUser: UserPublic;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
+  hideHeader?: boolean;
+  forcedKnowledgeTab?: 'docs' | 'memory';
+  forcedGovTab?: 'integrations' | 'team' | 'router' | 'policies' | 'audit';
+  allowedGovTabs?: Array<'integrations' | 'team' | 'router' | 'policies' | 'audit'>;
+  hideGovTabs?: boolean;
 }
 
 const ROLES: Role[] = ['owner', 'admin', 'tech_lead', 'developer', 'devops', 'reviewer', 'observer'];
@@ -52,7 +57,12 @@ const MEMORY_TYPES: MemoryType[] = [
   'project',
   'repository',
   'architecture',
+  'architecture_decision',
   'engineering_decision',
+  'best_practice',
+  'lesson_learned',
+  'coding_convention',
+  'security_guardrail',
   'technical_debt',
   'agent',
   'run_history',
@@ -76,9 +86,16 @@ export function DocumentsGovernanceView({
   currentUser,
   onRefresh,
   onToast,
+  hideHeader = false,
+  forcedKnowledgeTab,
+  forcedGovTab,
+  allowedGovTabs,
+  hideGovTabs = false,
 }: DocumentsGovernanceViewProps): ReactElement {
   // Knowledge sub-tab (Documents vs Central Brain Memory)
-  const [knowledgeTab, setKnowledgeTab] = useState<'docs' | 'memory'>('docs');
+  const [knowledgeTabState, setKnowledgeTabState] = useState<'docs' | 'memory'>(forcedKnowledgeTab ?? 'docs');
+  const knowledgeTab = forcedKnowledgeTab ?? knowledgeTabState;
+  const setKnowledgeTab = setKnowledgeTabState;
 
   // Documents state
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
@@ -106,7 +123,14 @@ export function DocumentsGovernanceView({
   const [supersedeContent, setSupersedeContent] = useState('');
 
   // Governance tabs
-  const [govTab, setGovTab] = useState<'integrations' | 'team' | 'router' | 'policies' | 'audit'>('integrations');
+  const visibleGovTabs = allowedGovTabs && allowedGovTabs.length > 0
+    ? allowedGovTabs
+    : (['integrations', 'team', 'router', 'policies', 'audit'] as const);
+  const [govTabState, setGovTabState] = useState<'integrations' | 'team' | 'router' | 'policies' | 'audit'>(
+    forcedGovTab ?? visibleGovTabs[0],
+  );
+  const govTab = forcedGovTab ?? (visibleGovTabs.includes(govTabState) ? govTabState : visibleGovTabs[0]);
+  const setGovTab = setGovTabState;
   const [intEdits, setIntEdits] = useState<Record<string, { endpointUrl: string; secret: string }>>({});
   const [testingInt, setTestingInt] = useState<string | null>(null);
 
@@ -358,33 +382,59 @@ export function DocumentsGovernanceView({
 
     return (
       <div className="kp-view-page">
-        <header className="kp-view-header">
-          <div>
-            <h1 className="kp-view-title">Knowledge &amp; Central Brain Memory</h1>
-            <p className="kp-view-subtitle">
-              Engineering documents (ADRs, runbooks) and structured versioned Brain Memory with provenance and project isolation.
-            </p>
-          </div>
-          <div className="kp-view-actions">
-            <div className="cc-tabs">
-              <button type="button" className={`cc-tab ${knowledgeTab === 'docs' ? 'active' : ''}`} onClick={() => setKnowledgeTab('docs')}>
-                Documents ({documents.length})
-              </button>
-              <button type="button" className={`cc-tab ${knowledgeTab === 'memory' ? 'active' : ''}`} onClick={() => setKnowledgeTab('memory')}>
-                Central Brain Memory ({memoryEntries.length})
-              </button>
+        {!hideHeader ? (
+          <header className="kp-view-header">
+            <div>
+              <h1 className="kp-view-title">Knowledge &amp; Central Brain Memory</h1>
+              <p className="kp-view-subtitle">
+                Engineering documents (ADRs, runbooks) and structured versioned Brain Memory with provenance and project isolation.
+              </p>
             </div>
+            <div className="kp-view-actions">
+              {!forcedKnowledgeTab && (
+                <div className="cc-tabs">
+                  <button type="button" className={`cc-tab ${knowledgeTab === 'docs' ? 'active' : ''}`} onClick={() => setKnowledgeTab('docs')}>
+                    Documents ({documents.length})
+                  </button>
+                  <button type="button" className={`cc-tab ${knowledgeTab === 'memory' ? 'active' : ''}`} onClick={() => setKnowledgeTab('memory')}>
+                    Central Brain Memory ({memoryEntries.length})
+                  </button>
+                </div>
+              )}
+              {knowledgeTab === 'docs' ? (
+                <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowNewDoc(true)}>
+                  <Plus size={14} aria-hidden="true" /> New Document
+                </button>
+              ) : (
+                <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowNewMem(true)}>
+                  <Plus size={14} aria-hidden="true" /> Record Memory
+                </button>
+              )}
+            </div>
+          </header>
+        ) : (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+            {!forcedKnowledgeTab && (
+              <div className="cc-tabs">
+                <button type="button" className={`cc-tab ${knowledgeTab === 'docs' ? 'active' : ''}`} onClick={() => setKnowledgeTab('docs')}>
+                  Documents ({documents.length})
+                </button>
+                <button type="button" className={`cc-tab ${knowledgeTab === 'memory' ? 'active' : ''}`} onClick={() => setKnowledgeTab('memory')}>
+                  Central Brain Memory ({memoryEntries.length})
+                </button>
+              </div>
+            )}
             {knowledgeTab === 'docs' ? (
-              <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowNewDoc(true)}>
+              <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowNewDoc(true)}>
                 <Plus size={14} aria-hidden="true" /> New Document
               </button>
             ) : (
-              <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowNewMem(true)}>
+              <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowNewMem(true)}>
                 <Plus size={14} aria-hidden="true" /> Record Memory
               </button>
             )}
           </div>
-        </header>
+        )}
 
         <SideSheet
           open={showNewMem}
@@ -533,10 +583,10 @@ export function DocumentsGovernanceView({
                 }}
                 aria-label="Filter memory type"
               >
-                <option value="">All 10 memory types ({memoryEntries.length})</option>
+                <option value="">All {MEMORY_TYPES.length} memory types ({memoryEntries.length})</option>
                 {MEMORY_TYPES.map((t) => (
                   <option key={t} value={t}>
-                    {t.replace('_', ' ')} ({memoryEntries.filter((m) => m.type === t).length})
+                    {t.replace(/_/g, ' ')} ({memoryEntries.filter((m) => m.type === t).length})
                   </option>
                 ))}
               </select>
@@ -967,25 +1017,47 @@ export function DocumentsGovernanceView({
     }
   }
 
+  const govTabLabels: Record<'integrations' | 'team' | 'router' | 'policies' | 'audit', string> = {
+    integrations: 'Integrations',
+    team: `Team & RBAC (${members.length})`,
+    router: `Model Router (${modelRoutes.length})`,
+    policies: 'Policies & Budgets',
+    audit: `Audit Log (${auditLogs.length})`,
+  };
+
   return (
     <div className="kp-view-page">
-      <header className="kp-view-header">
-        <div>
-          <h1 className="kp-view-title">Team, Integrations, Model Router &amp; Governance</h1>
-          <p className="kp-view-subtitle">
-            Server-side secret vault (AES-256-GCM), RBAC access control, configurable Model Router, policies, budgets, and immutable audit log.
-          </p>
-        </div>
-        <div className="kp-view-actions">
+      {!hideHeader ? (
+        <header className="kp-view-header">
+          <div>
+            <h1 className="kp-view-title">Team, Integrations, Model Router &amp; Governance</h1>
+            <p className="kp-view-subtitle">
+              Server-side secret vault (AES-256-GCM), RBAC access control, configurable Model Router, policies, budgets, and immutable audit log.
+            </p>
+          </div>
+          {!hideGovTabs && (
+            <div className="kp-view-actions">
+              <div className="cc-tabs">
+                {visibleGovTabs.map((tabId) => (
+                  <button key={tabId} type="button" className={`cc-tab ${govTab === tabId ? 'active' : ''}`} onClick={() => setGovTab(tabId)}>
+                    {govTabLabels[tabId]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </header>
+      ) : !hideGovTabs ? (
+        <div style={{ display: 'flex', justifyContent: 'flex-start', flexWrap: 'wrap' }}>
           <div className="cc-tabs">
-            <button type="button" className={`cc-tab ${govTab === 'integrations' ? 'active' : ''}`} onClick={() => setGovTab('integrations')}>Integrations</button>
-            <button type="button" className={`cc-tab ${govTab === 'team' ? 'active' : ''}`} onClick={() => setGovTab('team')}>Team &amp; RBAC ({members.length})</button>
-            <button type="button" className={`cc-tab ${govTab === 'router' ? 'active' : ''}`} onClick={() => setGovTab('router')}>Model Router ({modelRoutes.length})</button>
-            <button type="button" className={`cc-tab ${govTab === 'policies' ? 'active' : ''}`} onClick={() => setGovTab('policies')}>Policies &amp; Budgets</button>
-            <button type="button" className={`cc-tab ${govTab === 'audit' ? 'active' : ''}`} onClick={() => setGovTab('audit')}>Audit Log ({auditLogs.length})</button>
+            {visibleGovTabs.map((tabId) => (
+              <button key={tabId} type="button" className={`cc-tab ${govTab === tabId ? 'active' : ''}`} onClick={() => setGovTab(tabId)}>
+                {govTabLabels[tabId]}
+              </button>
+            ))}
           </div>
         </div>
-      </header>
+      ) : null}
 
       <SideSheet
         open={showAddMemberSheet}

@@ -62,11 +62,10 @@ import { createGovernorRouter } from './governor/router';
 import { createPhase9Router } from './intelligence/router';
 import { createWebParityRouter } from './execution/webParityRouter';
 import { createStoreCatalogRouter } from './storeCatalogRouter';
+import { type AuthedRequest as BaseAuthedRequest, nowIso, paramStr, str } from './routerHelpers';
 import { CommandCenterStore, WorkspaceWriteConflict, type StoredUser } from './store';
 
-interface AuthedRequest extends Request {
-  autcirUser?: StoredUser;
-  autcirToken?: string;
+interface AuthedRequest extends BaseAuthedRequest {
   rawBody?: Buffer;
 }
 
@@ -82,19 +81,7 @@ const VALID_DOC_CATS: readonly DocumentCategory[] = ['adr', 'runbook', 'incident
 const VALID_DOC_SOURCES: readonly DocumentSourceOfTruth[] = ['eros', 'repository', 'local'];
 const VALID_RUN_STATUSES: readonly RunStatus[] = ['queued', 'running', 'awaiting_approval', 'succeeded', 'failed', 'stopped'];
 
-function str(value: unknown, maxLen = 500): string {
-  if (typeof value !== 'string') return '';
-  return value.trim().slice(0, maxLen);
-}
-
-function paramStr(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value[0] ?? '';
-  return value ?? '';
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
+// Input helpers (str, paramStr, nowIso) live in ./routerHelpers.ts.
 
 function clientIp(req: Request): string {
   // X-Forwarded-For is chosen by the caller unless a reverse proxy rewrites it.

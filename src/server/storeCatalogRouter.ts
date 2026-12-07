@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { GoogleGenAI } from '@google/genai';
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Response } from 'express';
 import type { MemoryEntry, Permission, Repository } from '../shared/commandCenter';
 import {
   CURATED_MCP_CATALOG,
@@ -18,12 +18,9 @@ import { studyCodebaseDirectory } from './brain/repoStudyEngine';
 import { cloneRepositoryIntoWorkspace, getDefaultClonesRoot } from './execution/worktreeManager';
 import { probeMcpServer } from './integrations/mcp';
 import { getMcpStdioPoolStats, probeMcpStdioServer } from './integrations/mcpStdio';
+import { type AuthedRequest as AuthedReq, nowIso, str, strArr } from './routerHelpers';
 import { redactSecrets, validateExternalUrl } from './security';
-import type { CommandCenterStore, StoredUser } from './store';
-
-interface AuthedReq extends Request {
-  autcirUser?: StoredUser;
-}
+import type { CommandCenterStore } from './store';
 
 export interface StoreCatalogRouterDeps {
   store: CommandCenterStore;
@@ -33,29 +30,12 @@ export interface StoreCatalogRouterDeps {
 
 const DEFAULT_STUDY_GEMINI_MODEL = 'gemini-4-hydrogen';
 
-function str(val: unknown, maxLen = 400): string {
-  return typeof val === 'string' ? val.trim().slice(0, maxLen) : '';
-}
-
-function strArr(val: unknown, maxItems = 30, maxLen = 120): string[] {
-  if (!Array.isArray(val)) return [];
-  return val
-    .filter((v): v is string => typeof v === 'string')
-    .map((v) => v.trim().slice(0, maxLen))
-    .filter(Boolean)
-    .slice(0, maxItems);
-}
-
 function slugify(raw: string): string {
   return raw
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 64);
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
 }
 
 async function runDeepGeminiStudy(

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import express, { type NextFunction, type Request, type Response, type Router } from 'express';
+import express, { type Response, type Router } from 'express';
 import type {
   Agent,
   AgentSkill,
@@ -13,13 +13,12 @@ import type {
   MemoryEntry,
   OrchestrationPlan,
   OrchestrationStep,
-  Permission,
   Project,
   ProjectIntelligenceIndex,
 } from '../../shared/commandCenter';
 import type { InstalledMcpServer, InstalledPlugin } from '../../shared/storeCatalog';
 import { retrieveScopedMemory } from '../brain/engine';
-import { createTelemetrySpan, evaluateGovernanceProposal } from '../governor/policyEngine';
+import { evaluateGovernanceProposal } from '../governor/policyEngine';
 import { createGitHubPullRequest } from '../integrations/github';
 import {
   ALLOWED_CONTROL_KEYS,
@@ -62,40 +61,17 @@ import {
 import { realtimeBus } from '../realtimeBus';
 import { redactSecrets, validateAndResolveExternalUrl } from '../security';
 import type { CommandCenterStore, StoredUser } from '../store';
+import {
+  type AuthedRequest as AuthedHerdrRequest,
+  nowIso,
+  paramStr,
+  recordTelemetrySpan,
+  type RouterHelpers,
+  str,
+  strArr,
+} from '../routerHelpers';
 
-interface AuthedHerdrRequest extends Request {
-  autcirUser?: StoredUser;
-}
-
-export interface HerdrRouterHelpers {
-  requirePerm: (perm: Permission, resourceType: string) => (req: AuthedHerdrRequest, res: Response, next: NextFunction) => void;
-  canAccessProject: (user: StoredUser, project: Project) => boolean;
-  canAccessProjectId: (user: StoredUser, projectId?: string) => boolean;
-  denyProjectAccess: (user: StoredUser, res: Response, resourceType: string, resourceId: string, projectId?: string) => void;
-}
-
-function str(value: unknown, maxLen = 2000): string {
-  if (typeof value !== 'string') return '';
-  return value.trim().slice(0, maxLen);
-}
-
-function strArr(value: unknown, maxItems = 30, maxLen = 80): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((v): v is string => typeof v === 'string')
-    .map((v) => v.trim().slice(0, maxLen))
-    .filter(Boolean)
-    .slice(0, maxItems);
-}
-
-function paramStr(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value[0] ?? '';
-  return value ?? '';
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
+export type HerdrRouterHelpers = RouterHelpers;
 
 async function launchMission(input: {
   paneId: string;
@@ -373,17 +349,13 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
     startedAtMs: number,
     attributes: Record<string, string | number | boolean>,
   ): void {
-    const span = createTelemetrySpan({
+    recordTelemetrySpan(store, {
       name,
       component: 'herdr_fabric',
       status,
       startedAtMs,
       attributes,
     });
-    const state = store.getState();
-    state.telemetrySpans.unshift(span);
-    if (state.telemetrySpans.length > 400) state.telemetrySpans.length = 400;
-    store.save();
   }
 
   // 1. Live Herdr runtime status, 13-CLI capability matrix, sessions, machines & registered Herdr agents

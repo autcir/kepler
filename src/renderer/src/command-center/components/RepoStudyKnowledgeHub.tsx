@@ -28,6 +28,8 @@ export interface RepoStudyKnowledgeHubProps {
   onRefreshAll: () => Promise<void>;
   onRefreshReports: () => Promise<void>;
   onToast: (msg: string) => void;
+  hideHeader?: boolean;
+  hideMemorySection?: boolean;
 }
 
 type MemoryFilterTab =
@@ -64,6 +66,8 @@ export function RepoStudyKnowledgeHub({
   onRefreshAll,
   onRefreshReports,
   onToast,
+  hideHeader = false,
+  hideMemorySection = false,
 }: RepoStudyKnowledgeHubProps) {
   const [selectedRepoId, setSelectedRepoId] = useState<string>('');
   const [githubUrl, setGithubUrl] = useState('');
@@ -211,35 +215,64 @@ export function RepoStudyKnowledgeHub({
 
   return (
     <div className="kp-market-wrap">
-      <div className="kp-market-header">
-        <div>
-          <h1 className="kp-market-title">Codebase Study, Best Practices & Lessons</h1>
-          <p className="kp-market-sub">
-            {reports.length} studied repos · {counts.total} active Brain rules · {counts.bestPractices} best practices · {counts.lessons} lessons learned · {counts.security} security guardrails
-          </p>
-        </div>
-        <div className="kp-market-actions">
-          {canWrite && (
+      {!hideHeader ? (
+        <div className="kp-market-header">
+          <div>
+            <h1 className="kp-market-title">Codebase Study, Best Practices &amp; Lessons</h1>
+            <p className="kp-market-sub">
+              {reports.length} studied repos · {counts.total} active Brain rules · {counts.bestPractices} best practices · {counts.lessons} lessons learned · {counts.security} security guardrails
+            </p>
+          </div>
+          <div className="kp-market-actions">
+            {canWrite && (
+              <button
+                type="button"
+                className="cc-btn cc-btn-primary cc-btn-sm"
+                onClick={() => setShowAddForm((v) => !v)}
+              >
+                <Plus size={12} />
+                Add Rule / Lesson
+              </button>
+            )}
             <button
               type="button"
-              className="cc-btn cc-btn-primary cc-btn-sm"
-              onClick={() => setShowAddForm((v) => !v)}
+              className="cc-btn cc-btn-sm"
+              disabled={studying}
+              onClick={() => void Promise.all([onRefreshReports(), onRefreshAll()])}
             >
-              <Plus size={12} />
-              Add Rule / Lesson
+              <RefreshCw size={12} />
+              Refresh
             </button>
-          )}
-          <button
-            type="button"
-            className="cc-btn cc-btn-sm"
-            disabled={studying}
-            onClick={() => void Promise.all([onRefreshReports(), onRefreshAll()])}
-          >
-            <RefreshCw size={12} />
-            Refresh
-          </button>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span className="cc-row-meta">
+            {reports.length} studied repos · {counts.total} active Brain rules · {counts.bestPractices} best practices · {counts.lessons} lessons learned · {counts.security} security guardrails
+          </span>
+          <div className="kp-market-actions">
+            {canWrite && (
+              <button
+                type="button"
+                className="cc-btn cc-btn-primary cc-btn-sm"
+                onClick={() => setShowAddForm((v) => !v)}
+              >
+                <Plus size={12} />
+                Add Rule / Lesson
+              </button>
+            )}
+            <button
+              type="button"
+              className="cc-btn cc-btn-sm"
+              disabled={studying}
+              onClick={() => void Promise.all([onRefreshReports(), onRefreshAll()])}
+            >
+              <RefreshCw size={12} />
+              Refresh
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* SECTION 1: STUDY LOCAL CODEBASE OR CLONE & STUDY GITHUB REPOSITORY */}
       <section className="kp-study-panel" aria-label="Study codebase or GitHub repository">
@@ -443,6 +476,7 @@ export function RepoStudyKnowledgeHub({
       )}
 
       {/* SECTION 3: LIVE CENTRAL BRAIN BEST PRACTICES & LESSONS LEARNED LIBRARY */}
+      {!hideMemorySection ? (
       <section className="cc-stack-md" aria-label="Central Brain Best Practices and Lessons Library">
         <div className="kp-view-toolbar">
           <FilterChipBar
@@ -578,6 +612,7 @@ export function RepoStudyKnowledgeHub({
           </>
         )}
       </section>
+      ) : null}
     </div>
   );
 }

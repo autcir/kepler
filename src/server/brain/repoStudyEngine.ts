@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve } from 'node:path';
+import { resolveSafeFileInsideRoot, WORKSPACE_SKIP_DIRS } from '../execution/workspaceFs';
 
 export interface RepoStudyInsight {
   title: string;
@@ -22,15 +23,9 @@ export interface RepoStudyReport {
 }
 
 const IGNORED_DIRS = new Set([
-  'node_modules',
-  '.git',
-  'dist',
-  'build',
-  'out',
-  '.next',
+  ...WORKSPACE_SKIP_DIRS,
   '.nuxt',
   '.cache',
-  'coverage',
   '.kepler-worktrees',
   '__pycache__',
   'target',
@@ -88,10 +83,8 @@ function scanFilesBounded(rootDir: string, maxFiles = 600): string[] {
 }
 
 function safeReadSnippet(rootDir: string, relPath: string, maxBytes = 12_000): string | null {
-  if (relPath.split('/').some((seg) => seg.startsWith('.env'))) return null;
-  const full = resolve(rootDir, relPath);
-  if (!full.startsWith(resolve(rootDir))) return null;
-  if (!existsSync(full)) return null;
+  const full = resolveSafeFileInsideRoot(rootDir, relPath);
+  if (!full || !existsSync(full)) return null;
   try {
     if (!statSync(full).isFile()) return null;
     return readFileSync(full, 'utf8').slice(0, maxBytes);

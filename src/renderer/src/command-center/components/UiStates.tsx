@@ -294,3 +294,112 @@ export function ListShowMore({
     </div>
   );
 }
+
+export interface ConfirmDialogProps {
+  open: boolean;
+  title: string;
+  description: string;
+  details?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: 'primary' | 'danger';
+  busy?: boolean;
+  onConfirm: () => void | Promise<void>;
+  onCancel: () => void;
+}
+
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  details,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  tone = 'primary',
+  busy = false,
+  onConfirm,
+  onCancel,
+}: ConfirmDialogProps): ReactElement | null {
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cancelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        e.stopPropagation();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      prevFocus?.focus();
+    };
+  }, [open, busy, onCancel]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="kp-modal-backdrop kp-confirm-backdrop"
+      role="presentation"
+      onClick={() => {
+        if (!busy) onCancel();
+      }}
+    >
+      <div
+        className="kp-modal-panel kp-confirm-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="kp-confirm-title"
+        aria-describedby="kp-confirm-desc"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="kp-modal-head">
+          <div>
+            <h2 id="kp-confirm-title" className="kp-modal-title">
+              {title}
+            </h2>
+            <p id="kp-confirm-desc" className="kp-modal-sub">
+              {description}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="kp-sheet-close"
+            disabled={busy}
+            aria-label={`Close ${title}`}
+            onClick={onCancel}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+
+        {details && <pre className="kp-confirm-details cc-mono">{details}</pre>}
+
+        <div className="kp-confirm-foot">
+          <button
+            ref={cancelRef}
+            type="button"
+            className="cc-btn kp-touch-btn"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            className={`cc-btn ${tone === 'danger' ? 'cc-btn-danger' : 'cc-btn-primary'} kp-touch-btn`}
+            disabled={busy}
+            onClick={() => void onConfirm()}
+          >
+            {busy ? 'Working…' : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+

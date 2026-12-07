@@ -14,6 +14,7 @@ interface TasksViewProps {
   currentUser: UserPublic;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
+  hideHeader?: boolean;
 }
 
 type ViewTab = 'list' | 'board' | 'timeline' | 'my_work' | 'team_work' | 'blocked' | 'completed';
@@ -37,6 +38,7 @@ export function TasksView({
   currentUser,
   onRefresh,
   onToast,
+  hideHeader = false,
 }: TasksViewProps): ReactElement {
   const [viewTab, setViewTab] = useState<ViewTab>('list');
   const [projectFilter, setProjectFilter] = useState<string>('all');
@@ -171,14 +173,35 @@ export function TasksView({
 
   return (
     <div className="kp-view-page">
-      <header className="kp-view-header">
-        <div>
-          <h1 className="kp-view-title">Tasks</h1>
-          <p className="kp-view-subtitle">
-            Engineering backlog, human and agent assignment, linked pull requests, and verification evidence.
-          </p>
-        </div>
-        <div className="kp-view-actions">
+      {!hideHeader ? (
+        <header className="kp-view-header">
+          <div>
+            <h1 className="kp-view-title">Tasks</h1>
+            <p className="kp-view-subtitle">
+              Engineering backlog, human and agent assignment, linked pull requests, and verification evidence.
+            </p>
+          </div>
+          <div className="kp-view-actions">
+            <select
+              aria-label="Filter by project"
+              className="cc-select"
+              style={{ width: 176 }}
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+            >
+              <option value="all">All Projects</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>{p.key} · {p.name}</option>
+              ))}
+            </select>
+            <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowCreate(true)}>
+              <Plus size={14} aria-hidden="true" />
+              <span>New Task</span>
+            </button>
+          </div>
+        </header>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
           <select
             aria-label="Filter by project"
             className="cc-select"
@@ -191,12 +214,12 @@ export function TasksView({
               <option key={p.id} value={p.id}>{p.key} · {p.name}</option>
             ))}
           </select>
-          <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowCreate(true)}>
+          <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowCreate(true)}>
             <Plus size={14} aria-hidden="true" />
             <span>New Task</span>
           </button>
         </div>
-      </header>
+      )}
 
       <div className="kp-view-toolbar">
         <label className="kp-search-field">

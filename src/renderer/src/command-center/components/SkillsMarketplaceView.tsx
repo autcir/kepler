@@ -38,6 +38,9 @@ export interface SkillsMarketplaceViewProps {
   plugins: InstalledPlugin[];
   activeThemeId: AutCirThemeId;
   initialTab?: StoreCategory;
+  allowedTabs?: StoreCategory[];
+  hideHeader?: boolean;
+  hideInstalledSkillsGrid?: boolean;
   canGovern: boolean;
   onSelectTheme: (themeId: AutCirThemeId) => void;
   onRefreshGovernor: () => Promise<void>;
@@ -523,18 +526,58 @@ export function SkillsMarketplaceView({
   const enabledPluginCount = plugins.filter((p) => p.enabled).length;
   const approvedSkillCount = skills.filter((s) => s.trustStatus === 'approved').length;
 
+  const visibleTabs = useMemo<StoreCategory[]>(
+    () => (allowedTabs && allowedTabs.length > 0 ? allowedTabs : ['themes', 'skills', 'mcp', 'plugins', 'policies']),
+    [allowedTabs],
+  );
+  const resolvedTab = visibleTabs.includes(tab) ? tab : visibleTabs[0];
+
   return (
     <div className="kp-market-wrap">
-      <div className="kp-market-header">
-        <div>
-          <h1 className="kp-market-title">IDE Store</h1>
-          <p className="kp-market-sub">
-            {AUTCIR_THEMES.length} themes · {approvedSkillCount} active skills · {enabledMcpCount} enabled MCP servers · {enabledPluginCount} active plugins
-          </p>
-        </div>
+      {!hideHeader ? (
+        <div className="kp-market-header">
+          <div>
+            <h1 className="kp-market-title">IDE Store</h1>
+            <p className="kp-market-sub">
+              {AUTCIR_THEMES.length} themes · {approvedSkillCount} active skills · {enabledMcpCount} enabled MCP servers · {enabledPluginCount} active plugins
+            </p>
+          </div>
 
-        <div className="kp-market-actions">
-          {tab === 'skills' && canGovern && (
+          <div className="kp-market-actions">
+            {resolvedTab === 'skills' && canGovern && (
+              <button
+                type="button"
+                className="cc-btn cc-btn-primary cc-btn-sm"
+                onClick={() => setShowSkillForm((v) => !v)}
+              >
+                <Plus size={12} />
+                New SKILL.md
+              </button>
+            )}
+            {resolvedTab === 'mcp' && canGovern && (
+              <button
+                type="button"
+                className="cc-btn cc-btn-primary cc-btn-sm"
+                onClick={() => setShowMcpForm((v) => !v)}
+              >
+                <Plus size={12} />
+                Add Custom MCP
+              </button>
+            )}
+            <button
+              type="button"
+              className="cc-btn cc-btn-sm"
+              disabled={busy}
+              onClick={() => void Promise.all([onRefreshGovernor(), onRefreshStore()])}
+            >
+              <RefreshCw size={12} />
+              Refresh
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+          {resolvedTab === 'skills' && canGovern && (
             <button
               type="button"
               className="cc-btn cc-btn-primary cc-btn-sm"
@@ -544,7 +587,7 @@ export function SkillsMarketplaceView({
               New SKILL.md
             </button>
           )}
-          {tab === 'mcp' && canGovern && (
+          {resolvedTab === 'mcp' && canGovern && (
             <button
               type="button"
               className="cc-btn cc-btn-primary cc-btn-sm"
@@ -564,84 +607,98 @@ export function SkillsMarketplaceView({
             Refresh
           </button>
         </div>
-      </div>
+      )}
 
       {/* Unified Store Navigation Bar */}
-      <div className="kp-market-toolbar">
-        <div className="kp-market-tabs" role="tablist" aria-label="IDE Store categories">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'themes'}
-            className={`kp-market-tab ${tab === 'themes' ? 'active' : ''}`}
-            onClick={() => setTab('themes')}
-          >
-            <Palette size={13} />
-            Themes ({AUTCIR_THEMES.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'skills'}
-            className={`kp-market-tab ${tab === 'skills' ? 'active' : ''}`}
-            onClick={() => setTab('skills')}
-          >
-            <Sparkles size={13} />
-            Skills ({skills.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'mcp'}
-            className={`kp-market-tab ${tab === 'mcp' ? 'active' : ''}`}
-            onClick={() => setTab('mcp')}
-          >
-            <Plug size={13} />
-            MCP Servers ({mcpServers.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'plugins'}
-            className={`kp-market-tab ${tab === 'plugins' ? 'active' : ''}`}
-            onClick={() => setTab('plugins')}
-          >
-            <Puzzle size={13} />
-            Plugins ({plugins.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'policies'}
-            className={`kp-market-tab ${tab === 'policies' ? 'active' : ''}`}
-            onClick={() => setTab('policies')}
-          >
-            <ShieldCheck size={13} />
-            Tool Policies ({capabilities.length})
-          </button>
-        </div>
+      {(visibleTabs.length > 1 || resolvedTab !== 'themes') && (
+        <div className="kp-market-toolbar">
+          {visibleTabs.length > 1 && (
+            <div className="kp-market-tabs" role="tablist" aria-label="IDE Store categories">
+              {visibleTabs.includes('themes') && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={resolvedTab === 'themes'}
+                  className={`kp-market-tab ${resolvedTab === 'themes' ? 'active' : ''}`}
+                  onClick={() => setTab('themes')}
+                >
+                  <Palette size={13} />
+                  Themes ({AUTCIR_THEMES.length})
+                </button>
+              )}
+              {visibleTabs.includes('skills') && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={resolvedTab === 'skills'}
+                  className={`kp-market-tab ${resolvedTab === 'skills' ? 'active' : ''}`}
+                  onClick={() => setTab('skills')}
+                >
+                  <Sparkles size={13} />
+                  Skills ({skills.length})
+                </button>
+              )}
+              {visibleTabs.includes('mcp') && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={resolvedTab === 'mcp'}
+                  className={`kp-market-tab ${resolvedTab === 'mcp' ? 'active' : ''}`}
+                  onClick={() => setTab('mcp')}
+                >
+                  <Plug size={13} />
+                  MCP Servers ({mcpServers.length})
+                </button>
+              )}
+              {visibleTabs.includes('plugins') && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={resolvedTab === 'plugins'}
+                  className={`kp-market-tab ${resolvedTab === 'plugins' ? 'active' : ''}`}
+                  onClick={() => setTab('plugins')}
+                >
+                  <Puzzle size={13} />
+                  Plugins ({plugins.length})
+                </button>
+              )}
+              {visibleTabs.includes('policies') && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={resolvedTab === 'policies'}
+                  className={`kp-market-tab ${resolvedTab === 'policies' ? 'active' : ''}`}
+                  onClick={() => setTab('policies')}
+                >
+                  <ShieldCheck size={13} />
+                  Tool Policies ({capabilities.length})
+                </button>
+              )}
+            </div>
+          )}
 
-        {tab !== 'themes' && (
-          <div className="kp-market-search">
-            <Search size={13} />
-            <input
-              aria-label="Search IDE Store"
-              placeholder={
-                tab === 'mcp'
-                  ? 'Filter MCP servers or search official registry...'
-                  : tab === 'plugins'
-                    ? 'Filter IDE plugins or search OpenVSX...'
-                    : 'Search skills & tool policies...'
-              }
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-        )}
-      </div>
+          {resolvedTab !== 'themes' && (
+            <div className="kp-market-search">
+              <Search size={13} />
+              <input
+                aria-label="Search IDE Store"
+                placeholder={
+                  resolvedTab === 'mcp'
+                    ? 'Filter MCP servers or search official registry...'
+                    : resolvedTab === 'plugins'
+                      ? 'Filter IDE plugins or search OpenVSX...'
+                      : 'Search skills & tool policies...'
+                }
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* TAB 1: IDE THEMES */}
-      {tab === 'themes' && (
+      {resolvedTab === 'themes' && (
         <ThemeStudioView
           activeThemeId={activeThemeId}
           onSelectTheme={onSelectTheme}
@@ -650,7 +707,7 @@ export function SkillsMarketplaceView({
       )}
 
       {/* TAB 2: SKILLS */}
-      {tab === 'skills' && (
+      {resolvedTab === 'skills' && (
         <div className="cc-stack-lg">
           <SideSheet
             open={showSkillForm && canGovern}
@@ -699,6 +756,7 @@ export function SkillsMarketplaceView({
             </form>
           </SideSheet>
 
+          {!hideInstalledSkillsGrid && (
           <div>
             <div className="kp-market-section-title">Installed Skills ({filteredInstalledSkills.length})</div>
             {filteredInstalledSkills.length === 0 ? (
@@ -751,6 +809,7 @@ export function SkillsMarketplaceView({
               </>
             )}
           </div>
+          )}
 
           <div>
             <div className="kp-market-section-title">Curated Engineering Blueprints</div>
@@ -791,7 +850,7 @@ export function SkillsMarketplaceView({
       )}
 
       {/* TAB 3: MCP SERVERS */}
-      {tab === 'mcp' && (
+      {resolvedTab === 'mcp' && (
         <div className="cc-stack-lg">
           <SideSheet
             open={showMcpForm && canGovern}
@@ -1106,7 +1165,7 @@ export function SkillsMarketplaceView({
       )}
 
       {/* TAB 4: PLUGINS & IDE EXTENSIONS */}
-      {tab === 'plugins' && (
+      {resolvedTab === 'plugins' && (
         <div className="cc-stack-lg">
           <div>
             <div className="kp-market-section-title">
@@ -1244,7 +1303,7 @@ export function SkillsMarketplaceView({
       )}
 
       {/* TAB 5: GOVERNED TOOL POLICIES */}
-      {tab === 'policies' && (
+      {resolvedTab === 'policies' && (
         <div className="kp-market-grid">
           {filteredCaps.map((cap) => (
             <div key={cap.id} className="kp-market-card">

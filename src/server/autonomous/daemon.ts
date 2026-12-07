@@ -1,5 +1,5 @@
 import type { AutonomousMandate, ClosedLoopWorkflow, PortfolioSignal } from '../../shared/commandCenter';
-import { createTelemetrySpan } from '../governor/policyEngine';
+import { nowIso, recordTelemetrySpan } from '../routerHelpers';
 import type { CommandCenterStore } from '../store';
 import {
   advanceClosedLoopExecution,
@@ -7,10 +7,6 @@ import {
   reconcileInterruptedWorkflows,
 } from './closedLoop';
 import { scanRepositoryForMandate } from './portfolioMonitor';
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
 
 export interface DaemonTickSummary {
   tickAt: string;
@@ -84,7 +80,7 @@ export async function runMandateCycle(
   mandate.lastCycleSummary = `${scan.summary} Launched ${workflows.length} closed-loop workflow(s), resumed ${resumedCount}.`;
   mandate.updatedAt = ts;
 
-  const span = createTelemetrySpan({
+  recordTelemetrySpan(store, {
     name: `autonomous.mandate_cycle:${mandate.repositoryFullName}`,
     component: 'autonomous_daemon',
     status: mandate.status === 'halted_budget' ? 'blocked' : 'ok',
@@ -96,10 +92,6 @@ export async function runMandateCycle(
       resumedCount,
     },
   });
-  state.telemetrySpans.unshift(span);
-  if (state.telemetrySpans.length > 400) state.telemetrySpans.length = 400;
-
-  store.save();
   return {
     newSignals: scan.newSignals,
     workflows,

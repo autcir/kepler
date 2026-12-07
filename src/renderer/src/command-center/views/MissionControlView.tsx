@@ -145,7 +145,7 @@ import { KeplerTopBar } from '../components/KeplerTopBar';
 import { LiveWebTerminal } from '../components/LiveWebTerminal';
 import { RepoStudyKnowledgeHub } from '../components/RepoStudyKnowledgeHub';
 import { SkillsMarketplaceView } from '../components/SkillsMarketplaceView';
-import { StepStateBadge, ViewSkeleton } from '../components/UiStates';
+import { ConfirmDialog, StepStateBadge, ViewSkeleton } from '../components/UiStates';
 import { WorkspaceOnboardingModal } from '../components/WorkspaceOnboardingModal';
 import { AgentManagerInspector, type InspectorTab } from './AgentManagerInspector';
 import { AntigravityComposer, type ComposerMode } from './AntigravityComposer';
@@ -533,6 +533,12 @@ export function MissionControlView({
   const [mandatePrompt, setMandatePrompt] = useState('');
   const [mandateInterval, setMandateInterval] = useState('300');
   const [mandateBudget, setMandateBudget] = useState('25');
+  const [pendingApply, setPendingApply] = useState<{
+    sessionId: string;
+    hash: string;
+    summary: string;
+    details: string;
+  } | null>(null);
 
   const dragModeRef = useRef<null | 'left' | 'inspector' | 'terminal'>(null);
 
@@ -1272,6 +1278,19 @@ export function MissionControlView({
     }
   };
 
+  const executeApplySession = async (sessionId: string, hash: string) => {
+    setBusy(true);
+    try {
+      const res = await api.applyHerdrSession(sessionId, hash);
+      await loadData();
+      onToast(`Merged ${res.mergedBranch || 'worktree branch'} into ${res.targetBranch || 'base branch'}.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Merge/apply failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleApplySession = async (sessionId: string) => {
     setBusy(true);
     try {
@@ -1280,10 +1299,14 @@ export function MissionControlView({
       if (preview.changes.length > 0) {
         const shown = preview.changes.slice(0, 25).map((c) => `${c.status} ${c.path}`);
         const more = preview.changes.length > shown.length ? `\n... and ${preview.changes.length - shown.length} more` : '';
-        const removed = preview.removed.length > 0 ? `\nREMOVED: ${preview.removed.slice(0, 10).join(', ')}\n` : '';
-        if (!window.confirm(`Apply this branch?\n${preview.summary}${removed}\n${shown.join('\n')}${more}`)) {
-          return;
-        }
+        const removed = preview.removed.length > 0 ? `REMOVED: ${preview.removed.slice(0, 10).join(', ')}\n\n` : '';
+        setPendingApply({
+          sessionId,
+          hash: preview.hash,
+          summary: preview.summary,
+          details: `${removed}${shown.join('\n')}${more}`,
+        });
+        return;
       }
       const res = await api.applyHerdrSession(sessionId, preview.hash);
       await loadData();
@@ -1896,7 +1919,7 @@ export function MissionControlView({
       default:
         break;
     }
-  });
+  }, [paletteCommand]);
 
   const boundProfile = cliNameById.get(dockCliId);
   const hasStreamThread = streamTurns.length > 0 || streaming || Boolean(streamError);
@@ -4060,6 +4083,22 @@ export function MissionControlView({
           await Promise.all([loadData(), onRefresh()]);
         }}
         onToast={onToast}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingApply)}
+        title="Apply Branch Changes?"
+        description={pendingApply?.summary ?? ''}
+        details={pendingApply?.details}
+        confirmLabel="Apply & Merge Branch"
+        tone="danger"
+        busy={busy}
+        onCancel={() => setPendingApply(null)}
+        onConfirm={async () => {
+          const target = pendingApply;
+          setPendingApply(null);
+          if (target) await executeApplySession(target.sessionId, target.hash);
+        }}
       />
     </div>
   );

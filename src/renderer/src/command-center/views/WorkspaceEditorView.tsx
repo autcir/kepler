@@ -9,7 +9,7 @@ import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
 import { json } from '@codemirror/lang-json';
 import { api } from '../apiClient';
-import { EmptyStateCard } from '../components/UiStates';
+import { ConfirmDialog, EmptyStateCard } from '../components/UiStates';
 import type { InstalledPlugin } from '../../../../shared/storeCatalog';
 import type { WorkspaceCommand, WorkspaceDefinition, WorkspaceEntry, WorkspaceGitState, WorkspaceJob, WorkspaceLanguageResult, WorkspaceMatch, WorkspaceText } from '../../../../shared/workspaceEditor';
 
@@ -333,6 +333,13 @@ export function WorkspaceEditorView({
   const [commitMessage, setCommitMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone?: 'default' | 'danger';
+    action: () => void | Promise<void>;
+  } | null>(null);
   const [jobs, setJobs] = useState<WorkspaceJob[]>([]);
   const [selectedJob, setSelectedJob] = useState('');
   const currentJob = jobs.find((job) => job.id === selectedJob) ?? jobs.at(-1);
@@ -460,22 +467,34 @@ export function WorkspaceEditorView({
   }
 
   async function switchFolder(open: () => Promise<string | null>) {
-    if (dirty && !window.confirm('Discard unsaved editor changes?')) return;
-    const path = await open();
-    if (!path) return;
-    setRoot(path);
-    setDrafts([]);
-    setActive('');
-    setMatches(undefined);
-    setQuery('');
-    setNewName('');
-    setShellOpen(false);
-    setJump(undefined);
-    setDiff(undefined);
-    setJobs([]);
-    setSelectedJob('');
-    setShowClone(false);
-    await showFolder('');
+    const performSwitch = async () => {
+      const path = await open();
+      if (!path) return;
+      setRoot(path);
+      setDrafts([]);
+      setActive('');
+      setMatches(undefined);
+      setQuery('');
+      setNewName('');
+      setShellOpen(false);
+      setJump(undefined);
+      setDiff(undefined);
+      setJobs([]);
+      setSelectedJob('');
+      setShowClone(false);
+      await showFolder('');
+    };
+    if (dirty) {
+      setPendingConfirm({
+        title: 'Discard Unsaved Editor Changes?',
+        description: 'Switching workspace folders will discard unsaved edits in the currently open files.',
+        confirmLabel: 'Discard & Switch',
+        tone: 'danger',
+        action: () => run(performSwitch),
+      });
+      return;
+    }
+    await performSwitch();
   }
 
   async function openFolder() {
@@ -566,19 +585,32 @@ export function WorkspaceEditorView({
   }
 
   async function reload() {
-    if (!draft || (draft.text !== draft.edited && !window.confirm('Reload and discard unsaved changes to this file?'))) return;
-    if (bridge) {
-      const file = await bridge.read(draft.path);
-      setDrafts((existing) => existing.map((item) => item.path === file.path ? { ...file, edited: file.text } : item));
-    } else {
-      const file = await api.getWorkspaceFile(draft.path, projectId);
-      setDrafts((existing) =>
-        existing.map((item) =>
-          item.path === file.path ? { ...item, text: file.content, edited: file.content } : item,
-        ),
-      );
+    if (!draft) return;
+    const performReload = async () => {
+      if (bridge) {
+        const file = await bridge.read(draft.path);
+        setDrafts((existing) => existing.map((item) => item.path === file.path ? { ...file, edited: file.text } : item));
+      } else {
+        const file = await api.getWorkspaceFile(draft.path, projectId);
+        setDrafts((existing) =>
+          existing.map((item) =>
+            item.path === file.path ? { ...item, text: file.content, edited: file.content } : item,
+          ),
+        );
+      }
+      setGeneration((value) => value + 1);
+    };
+    if (draft.text !== draft.edited) {
+      setPendingConfirm({
+        title: 'Discard Unsaved File Changes?',
+        description: `Reload ${draft.path} from disk and discard your unsaved edits?`,
+        confirmLabel: 'Discard & Reload',
+        tone: 'danger',
+        action: () => run(performReload),
+      });
+      return;
     }
-    setGeneration((value) => value + 1);
+    await performReload();
   }
 
   const explorer = (
@@ -831,8 +863,13 @@ export function WorkspaceEditorView({
                     })}>Stage current file</button>}
                   <button type="button" className="cc-btn" disabled={busy || diff.branch === 'HEAD'}
                     onClick={() => {
-                      if (!window.confirm(`Push committed changes on ${diff.branch} to origin?`)) return;
-                      void run(async () => setMessage(await bridge.git({ action: 'push', branch: diff.branch })));
+                      const branch = diff.branch;
+                      setPendingConfirm({
+                        title: 'Push Branch to Origin',
+                        description: `Push committed changes on branch ${branch} to origin?`,
+                        confirmLabel: 'Push Branch',
+                        action: () => run(async () => setMessage(await bridge.git({ action: 'push', branch }))),
+                      });
                     }}>Push branch</button>
                 </div>
                 {diff.stagedTree && <form className="vdo-workspace-actions" onSubmit={(event) => {
@@ -853,11 +890,19 @@ export function WorkspaceEditorView({
                   <summary>Open GitHub pull request</summary>
                   <form className="vdo-workspace-actions" onSubmit={(event) => {
                     event.preventDefault();
-                    if (!window.confirm(`Create a GitHub pull request from ${diff.branch}?`)) return;
-                    void run(async () => {
-                      setMessage(await bridge.git({ action: 'pull-request', branch: diff.branch, title: prTitle, body: prBody }));
-                      setPrTitle('');
-                      setPrBody('');
+                    const branch = diff.branch;
+                    const title = prTitle;
+                    const body = prBody;
+                    setPendingConfirm({
+                      title: 'Create GitHub Pull Request',
+                      description: `Open a pull request from ${branch} titled "${title}"?`,
+                      confirmLabel: 'Create Pull Request',
+                      action: () =>
+                        run(async () => {
+                          setMessage(await bridge.git({ action: 'pull-request', branch, title, body }));
+                          setPrTitle('');
+                          setPrBody('');
+                        }),
                     });
                   }}>
                     <label>Title<input className="cc-input" required maxLength={200} value={prTitle}
@@ -874,6 +919,21 @@ export function WorkspaceEditorView({
           </details>}
         </section>
       </div>}
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title ?? ''}
+        description={pendingConfirm?.description ?? ''}
+        confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
+        tone={pendingConfirm?.tone ?? 'default'}
+        busy={busy}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={async () => {
+          const target = pendingConfirm;
+          setPendingConfirm(null);
+          if (target) await target.action();
+        }}
+      />
     </div>
   );
 }

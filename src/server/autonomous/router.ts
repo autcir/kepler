@@ -1,17 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import express, { type NextFunction, type Request, type Response, type Router } from 'express';
+import express, { type Router } from 'express';
 import type {
   AutonomousMandate,
   MandateAutonomyMode,
   MandateCheckScope,
   ModelRole,
   ModelRoute,
-  Permission,
-  Project,
 } from '../../shared/commandCenter';
-import { createTelemetrySpan } from '../governor/policyEngine';
+import {
+  type AuthedRequest as AuthedAutonomousRequest,
+  nowIso,
+  paramStr,
+  recordTelemetrySpan,
+  type RouterHelpers,
+  str,
+} from '../routerHelpers';
 import { redactSecrets, validateExternalUrl } from '../security';
-import type { CommandCenterStore, StoredUser } from '../store';
+import type { CommandCenterStore } from '../store';
 import { runLiveCapabilityActivationSuite } from './capabilityActivation';
 import {
   advanceClosedLoopExecution,
@@ -22,16 +27,7 @@ import { AutonomousGovernorDaemon, runMandateCycle } from './daemon';
 import { runModelComparisonSuite } from './modelComparison';
 import { computePortfolioReadiness } from './portfolioMonitor';
 
-interface AuthedAutonomousRequest extends Request {
-  autcirUser?: StoredUser;
-}
-
-export interface AutonomousRouterHelpers {
-  requirePerm: (perm: Permission, resourceType: string) => (req: AuthedAutonomousRequest, res: Response, next: NextFunction) => void;
-  canAccessProject: (user: StoredUser, project: Project) => boolean;
-  canAccessProjectId: (user: StoredUser, projectId?: string) => boolean;
-  denyProjectAccess: (user: StoredUser, res: Response, resourceType: string, resourceId: string, projectId?: string) => void;
-}
+export type AutonomousRouterHelpers = RouterHelpers;
 
 const VALID_ROLES: readonly ModelRole[] = [
   'chief_intelligence',
@@ -54,20 +50,6 @@ const VALID_CHECKS: readonly MandateCheckScope[] = [
 const DEFAULT_MANDATE_PROMPT =
   'Mantieni questo repository in condizioni tecniche conformi agli standard AutCir. Controlla sicurezza, dipendenze, qualità, architettura e pipeline. Individua autonomamente i problemi, stabilisci le priorità, assegna il lavoro agli agenti e porta gli interventi fino alla verifica. Richiedi autorizzazione per le operazioni protette.';
 
-function str(value: unknown, maxLen = 2000): string {
-  if (typeof value !== 'string') return '';
-  return value.trim().slice(0, maxLen);
-}
-
-function paramStr(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value[0] ?? '';
-  return value ?? '';
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
-
 export function createAutonomousRouter(
   store: CommandCenterStore,
   helpers: AutonomousRouterHelpers,
@@ -83,11 +65,7 @@ export function createAutonomousRouter(
     startedAtMs: number,
     attributes: Record<string, string | number | boolean>,
   ): void {
-    const span = createTelemetrySpan({ name, component, status, startedAtMs, attributes });
-    const state = store.getState();
-    state.telemetrySpans.unshift(span);
-    if (state.telemetrySpans.length > 400) state.telemetrySpans.length = 400;
-    store.save();
+    recordTelemetrySpan(store, { name, component, status, startedAtMs, attributes });
   }
 
   // =========================================================================
