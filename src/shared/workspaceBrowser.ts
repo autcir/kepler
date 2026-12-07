@@ -1,3 +1,11 @@
+export interface WorkspaceBrowserState {
+  url: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  error: string | null;
+}
+
 export interface BrowserReviewEvidence {
   file: string;
   capturedAt: string;
@@ -7,48 +15,34 @@ export interface BrowserReviewEvidence {
   baseCommitSha?: string;
 }
 
-export interface WorkspaceBrowserState {
-  url: string;
-  loading: boolean;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  error: string | null;
-}
-
 export interface WorkspaceBrowserBridge {
   layout(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void>;
   navigate(url: string): Promise<void>;
   action(action: 'back' | 'forward' | 'reload' | 'stop'): Promise<void>;
+  selection(): Promise<{ url: string; text: string }>;
+  enableAgent(): Promise<{ configPath: string; mcpScriptPath: string; origin?: string }>;
+  disableAgent(): Promise<void>;
   saveEvidence(
     sessionId: string,
     context?: { phase?: 'before' | 'after'; outcome?: 'pass' | 'fail'; baseCommitSha?: string },
   ): Promise<string>;
   listEvidence(sessionId: string): Promise<BrowserReviewEvidence[]>;
   revealEvidence(sessionId: string, file: string): Promise<void>;
-  selection(): Promise<{ url: string; text: string }>;
-  enableAgent(): Promise<{ endpoint: string; configPath: string; mcpScriptPath: string }>;
-  disableAgent(): Promise<void>;
   close(): Promise<void>;
-  onState(callback: (state: WorkspaceBrowserState) => void): () => void;
+  onState(cb: (state: WorkspaceBrowserState) => void): () => void;
 }
 
 export function isPreviewLoopback(url: URL): boolean {
-  const host = url.hostname.toLowerCase();
-  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  return url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
 }
 
-export function previewUrl(input: unknown): URL | null {
-  if (typeof input !== 'string') return null;
-  const trimmed = input.trim();
-  if (!trimmed || trimmed.length > 2048) return null;
-  let parsed: URL;
+export function previewUrl(raw: string): URL | null {
   try {
-    parsed = new URL(trimmed);
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:') return parsed;
+    if (parsed.protocol === 'http:' && isPreviewLoopback(parsed)) return parsed;
+    return null;
   } catch {
     return null;
   }
-  if (parsed.username || parsed.password) return null;
-  if (parsed.protocol === 'https:') return parsed;
-  if (parsed.protocol === 'http:' && isPreviewLoopback(parsed)) return parsed;
-  return null;
 }

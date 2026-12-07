@@ -1,5 +1,21 @@
 import { useMemo, useState, type FormEvent, type ReactElement } from 'react';
-import { ArrowUpRight, Cpu, FolderGit2, GitBranch, GitCommit, GitPullRequest, Plus, RefreshCw, Search, Trash2, CheckCircle2, XCircle, UserPlus, UserMinus } from 'lucide-react';
+import {
+  ArrowUpRight,
+  BookOpen,
+  Cpu,
+  FolderGit2,
+  GitBranch,
+  GitCommit,
+  GitPullRequest,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  CheckCircle2,
+  XCircle,
+  UserPlus,
+  UserMinus,
+} from 'lucide-react';
 import type { EngineeringVertical, KnowledgeDocument, Project, Repository, Task, UserPublic } from '../../../../shared/commandCenter';
 import { api } from '../apiClient';
 import { sliceWithShowMore } from '../uiPrimitives';
@@ -40,6 +56,10 @@ export function ProjectsReposView({
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null);
   const [repoTab, setRepoTab] = useState<'prs' | 'commits' | 'workflows' | 'branches' | 'issues' | 'releases'>('prs');
   const [indexingId, setIndexingId] = useState<string | null>(null);
+  const [studyingRepoId, setStudyingRepoId] = useState<string | null>(null);
+  const [quickRepoSlug, setQuickRepoSlug] = useState('');
+  const [quickWorktreeBranch, setQuickWorktreeBranch] = useState('');
+  const [worktreeBusy, setWorktreeBusy] = useState(false);
 
   // Create Project Form
   const [showProjectForm, setShowProjectForm] = useState(false);
@@ -228,6 +248,73 @@ export function ProjectsReposView({
       onToast(`Disconnected ${fullName}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to disconnect repository');
+    }
+  }
+
+  async function handleQuickConnectProjectRepo(e: FormEvent, projectId: string): Promise<void> {
+    e.preventDefault();
+    const clean = quickRepoSlug.trim();
+    if (!clean) return;
+    setBusy(true);
+    try {
+      const { repository } = await api.connectRepository({ fullName: clean, projectId });
+      setQuickRepoSlug('');
+      await onRefresh();
+      onToast(`Connected ${repository.fullName} to workspace`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to connect repository');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleQuickAttachLocalToProject(projectId: string): Promise<void> {
+    setBusy(true);
+    try {
+      const result = await api.chooseAndAttachLocalRepository(projectId);
+      if (!result) return;
+      await onRefresh();
+      onToast(`Attached local repository ${result.repository.fullName}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to attach local repository');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleStudyProjectRepo(projectId: string, repoId?: string): Promise<void> {
+    setStudyingRepoId(repoId || projectId);
+    try {
+      const res = await api.runRepoStudy({
+        projectId,
+        repositoryId: repoId,
+        autoIngestToBrain: true,
+      });
+      await onRefresh();
+      onToast(
+        `Studied ${res.report.repoLabel} (${res.report.scannedFiles} files, ${res.report.insights.length} insights saved to Brain)`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Repository study failed');
+    } finally {
+      setStudyingRepoId(null);
+    }
+  }
+
+  async function handleCreateProjectWorktree(e: FormEvent, projectId: string): Promise<void> {
+    e.preventDefault();
+    const branch = quickWorktreeBranch.trim();
+    if (!branch) return;
+    setWorktreeBusy(true);
+    try {
+      const res = await api.createWorkspaceWorktree(branch, projectId);
+      setQuickWorktreeBranch('');
+      await onRefresh();
+      onToast(`Created isolated git worktree "${res.worktree.branch}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to create worktree');
+    } finally {
+      setWorktreeBusy(false);
     }
   }
 
@@ -538,14 +625,76 @@ export function ProjectsReposView({
                   </div>
                 )}
 
-                <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 6 }}>Linked Repositories ({projectRepos.length})</div>
+                <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span>Linked Repositories ({projectRepos.length})</span>
+                  <div style={{ display: 'inline-flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="cc-btn cc-btn-sm"
+                      disabled={busy}
+                      onClick={() => void handleQuickAttachLocalToProject(activeProject.id)}
+                    >
+                      <FolderGit2 size={12} /> Attach Local
+                    </button>
+                    <button
+                      type="button"
+                      className="cc-btn cc-btn-sm"
+                      disabled={studyingRepoId === activeProject.id}
+                      onClick={() => void handleStudyProjectRepo(activeProject.id)}
+                    >
+                      <BookOpen size={12} /> {studyingRepoId === activeProject.id ? 'Studying…' : 'Study Workspace'}
+                    </button>
+                  </div>
+                </div>
+                <form
+                  className="kp-inline-form"
+                  style={{ marginBottom: 10 }}
+                  onSubmit={(e) => void handleQuickConnectProjectRepo(e, activeProject.id)}
+                >
+                  <input
+                    aria-label="Connect GitHub repository to project"
+                    className="cc-input cc-mono"
+                    placeholder="Connect GitHub repo (owner/repo or URL)…"
+                    value={quickRepoSlug}
+                    onChange={(e) => setQuickRepoSlug(e.target.value)}
+                  />
+                  <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm" disabled={busy || !quickRepoSlug.trim()}>
+                    <Plus size={12} /> Connect
+                  </button>
+                </form>
+                <form
+                  className="kp-inline-form"
+                  style={{ marginBottom: 10 }}
+                  onSubmit={(e) => void handleCreateProjectWorktree(e, activeProject.id)}
+                >
+                  <input
+                    aria-label="Create isolated git worktree branch for project"
+                    className="cc-input cc-mono"
+                    placeholder="New isolated worktree (e.g. feat/agent-workspace)…"
+                    value={quickWorktreeBranch}
+                    onChange={(e) => setQuickWorktreeBranch(e.target.value)}
+                  />
+                  <button type="submit" className="cc-btn cc-btn-sm" disabled={worktreeBusy || !quickWorktreeBranch.trim()}>
+                    <GitBranch size={12} /> Create Worktree
+                  </button>
+                </form>
                 {projectRepos.length === 0 ? (
-                  <div className="cc-row-meta" style={{ marginBottom: 14 }}>No GitHub repositories attached yet.</div>
+                  <div className="cc-row-meta" style={{ marginBottom: 14 }}>No repositories attached yet. Connect GitHub or attach a local folder above.</div>
                 ) : (
                   <div style={{ marginBottom: 14 }}>
                     {projectRepos.map((r) => (
-                      <div key={r.id} style={{ padding: '6px 0', borderBottom: '1px solid var(--cc-border)' }}>
-                        <span className="cc-mono">{r.fullName}</span> · {r.defaultBranch} · {r.syncStatus}
+                      <div key={r.id} style={{ padding: '6px 0', borderBottom: '1px solid var(--cc-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span>
+                          <span className="cc-mono">{r.fullName}</span> · {r.defaultBranch} · {r.syncStatus}
+                        </span>
+                        <button
+                          type="button"
+                          className="cc-btn cc-btn-sm"
+                          disabled={studyingRepoId === r.id}
+                          onClick={() => void handleStudyProjectRepo(activeProject.id, r.id)}
+                        >
+                          <BookOpen size={11} /> {studyingRepoId === r.id ? 'Studying…' : 'Study Repo'}
+                        </button>
                       </div>
                     ))}
                   </div>

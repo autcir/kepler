@@ -18,6 +18,7 @@ import {
   toggleNavGroup,
 } from './workspaceLayout';
 import { CURATED_KEPLER_SKILLS, filterSkillCatalog } from './skillCatalog';
+import { BUILTIN_DYNAMIC_MODELS } from '../../../shared/storeCatalog';
 
 test('width and height clampers enforce safe desktop bounds', () => {
   assert.equal(clampLeftWidth(50), LEFT_WIDTH_MIN);
@@ -147,4 +148,10 @@ test('filterSkillCatalog filters curated skills by slug, category, and keyword',
   const herdrMatches = filterSkillCatalog(CURATED_KEPLER_SKILLS, 'herdr');
   assert.equal(herdrMatches.some((s) => s.slug === 'herdr-parallel-refactor'), true);
   assert.equal(filterSkillCatalog(CURATED_KEPLER_SKILLS, 'nonexistent-xyz').length, 0);
+});
+
+test('plugins right tab persists cleanly and auto dynamic model is first choice', () => {
+  const saved = parseLayoutPrefs(serializeLayoutPrefs({ ...DEFAULT_LAYOUT_PREFS, rightTab: 'plugins' }));
+  assert.equal(saved.rightTab, 'plugins');
+  assert.equal(BUILTIN_DYNAMIC_MODELS[0]?.id, 'auto');
 });

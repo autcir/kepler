@@ -1,12 +1,3 @@
-export type WorkspaceCommand =
-  | 'dev'
-  | 'test'
-  | 'build'
-  | 'compose-up'
-  | 'compose-stop'
-  | 'compose-status'
-  | 'compose-logs';
-
 export interface WorkspaceEntry {
   path: string;
   name: string;
@@ -25,6 +16,26 @@ export interface WorkspaceMatch {
   text: string;
 }
 
+export interface WorkspaceDefinition {
+  path: string;
+  line: number;
+  column: number;
+}
+
+export interface WorkspaceLanguageResult {
+  suggestions: string[];
+  diagnostics: Array<{ line: number; message: string }>;
+}
+
+export type WorkspaceCommand =
+  | 'dev'
+  | 'test'
+  | 'build'
+  | 'compose-up'
+  | 'compose-stop'
+  | 'compose-status'
+  | 'compose-logs';
+
 export interface WorkspaceJob {
   id: string;
   command: WorkspaceCommand;
@@ -41,43 +52,36 @@ export interface WorkspaceGitState {
   stagedTree: string | null;
 }
 
-export interface WorkspaceDefinition {
-  path: string;
-  line: number;
-  column?: number;
-}
-
-export interface WorkspaceLanguageResult {
-  suggestions: string[];
-  diagnostics: Array<{ line: number; message: string; severity?: number }>;
-}
-
-export type CompatibleEditorAction =
-  | { action: 'open' | 'list' }
-  | { action: 'remove'; id: string }
-  | { action: 'install'; id: string; version: string };
-
 export interface WorkspaceEditorBridge {
-  compatibleEditor(action: CompatibleEditorAction): Promise<string>;
-  cloneGitHub(slug: string): Promise<string | null>;
   currentFolder(): Promise<string | null>;
-  jobs(): Promise<WorkspaceJob[]>;
-  run(command: WorkspaceCommand): Promise<void>;
-  stop(id: string): Promise<void>;
-  chooseRepository(): Promise<string | null>;
   openFolder(hint?: string): Promise<string | null>;
-  list(path: string): Promise<WorkspaceEntry[]>;
-  create(path: string): Promise<WorkspaceText>;
-  search(query: string): Promise<WorkspaceMatch[]>;
+  chooseRepository(): Promise<string | null>;
+  cloneRepository(slug: string): Promise<string>;
+  cloneGitHub(slug: string): Promise<string>;
+  list(dir: string): Promise<WorkspaceEntry[]>;
   read(path: string): Promise<WorkspaceText>;
-  save(file: { path: string; text: string; revision: string }): Promise<WorkspaceText>;
+  create(path: string): Promise<WorkspaceText>;
+  save(input: { path: string; revision: string; text: string }): Promise<WorkspaceText>;
+  search(query: string): Promise<WorkspaceMatch[]>;
+  suggest(path: string, text: string, line: number, character: number): Promise<WorkspaceLanguageResult>;
+  definition(path: string, text: string, line: number, character: number): Promise<WorkspaceDefinition[]>;
+  run(command: WorkspaceCommand): Promise<void>;
+  stop(jobId: string): Promise<void>;
+  jobs(): Promise<WorkspaceJob[]>;
   diff(): Promise<WorkspaceGitState>;
-  git(action: Record<string, unknown>): Promise<string>;
+  git(input: {
+    action: 'stage' | 'commit' | 'push' | 'pull-request';
+    path?: string;
+    message?: string;
+    stagedTree?: string | null;
+    branch?: string;
+    title?: string;
+    body?: string;
+  }): Promise<string>;
   startShell(cols: number, rows: number): Promise<string>;
   readShell(id: string): Promise<{ output: string; exitCode?: number }>;
-  writeShell(id: string, text: string): Promise<void>;
+  writeShell(id: string, input: string): Promise<void>;
   resizeShell(id: string, cols: number, rows: number): Promise<void>;
   closeShell(id: string): Promise<void>;
-  definition(path: string, text: string, line: number, character: number): Promise<WorkspaceDefinition[]>;
-  suggest(path: string, text: string, line: number, character: number): Promise<WorkspaceLanguageResult>;
+  compatibleEditor(input: { action: 'open' | 'list' | 'install' | 'remove'; id?: string; version?: string }): Promise<string>;
 }

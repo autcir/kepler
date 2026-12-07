@@ -119,11 +119,12 @@ import { KeplerLeftSidebar } from '../components/KeplerLeftSidebar';
 import { KeplerRightSidebar } from '../components/KeplerRightSidebar';
 import { KeplerTopBar } from '../components/KeplerTopBar';
 import { LiveWebTerminal } from '../components/LiveWebTerminal';
+import { SettingsDialog } from '../components/SettingsDialog';
 import { ConfirmDialog, StepStateBadge, ViewSkeleton } from '../components/UiStates';
 import { WorkspaceOnboardingModal } from '../components/WorkspaceOnboardingModal';
 import { AgentManagerInspector, type InspectorTab } from './AgentManagerInspector';
 import { AgentsHubView, type AgentsHubTab } from './AgentsHubView';
-import { AntigravityComposer, type ComposerMode } from './AntigravityComposer';
+import { AntigravityComposer, type ComposerMode, type ComposerPermissionMode } from './AntigravityComposer';
 import { InboxHubView, type InboxHubTab } from './InboxHubView';
 import { KnowledgeHubView, type KnowledgeHubTab } from './KnowledgeHubView';
 import type { ProjectsHubTab } from './ProjectsHubView';
@@ -307,17 +308,20 @@ export function MissionControlView({
   const [agentStudioMode, setAgentStudioMode] = useState<AgentStudioMode>('agent');
 
   // Mammouth-style Dynamic Model & Live Context Stack controls
-  const [selectedModelId, setSelectedModelId] = useState<string>('gemini-4-hydrogen');
+  const [selectedModelId, setSelectedModelId] = useState<string>('auto');
   const [selectedRouteId, setSelectedRouteId] = useState<string | undefined>(undefined);
+  const [permissionMode, setPermissionMode] = useState<ComposerPermissionMode>('ask_edits');
   const [activeSkillSlugs, setActiveSkillSlugs] = useState<string[] | null>(null);
   const [activeMcpIds, setActiveMcpIds] = useState<string[] | null>(null);
   const [activePluginIds, setActivePluginIds] = useState<string[] | null>(null);
   const [includeBestPractices, setIncludeBestPractices] = useState<boolean>(true);
 
-  // Phase 12 & SOTA — Streaming Central Brain, Checkpoints, Conversation Meta, Onboarding, Live Web Shell
+  // Phase 12 & SOTA — Streaming Central Brain, Checkpoints, Conversation Meta, Onboarding, Settings Dialog, Live Web Shell
   const [selectedAgentId, setSelectedAgentId] = useState<string>('');
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
+  const [settingsDialogTab, setSettingsDialogTab] = useState<SettingsHubTab>('appearance');
   const [terminalTab, setTerminalTab] = useState<'shell' | 'herdr'>('shell');
   const [herdrRenderMode, setHerdrRenderMode] = useState<'xterm' | 'log'>('xterm');
   const [composerAttachments, setComposerAttachments] = useState<ClientBrainAttachment[]>([]);
@@ -707,7 +711,11 @@ export function MissionControlView({
         setTerminalOpen((v) => !v);
       } else if (action === 'toggleThemes') {
         e.preventDefault();
-        onNavigate('settings', 'appearance');
+        setSettingsDialogTab('appearance');
+        setSettingsDialogOpen(true);
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === ',') {
+        e.preventDefault();
+        setSettingsDialogOpen((v) => !v);
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         streamAbortRef.current?.abort();
@@ -2087,6 +2095,8 @@ export function MissionControlView({
       canManage={canManage}
       composerMode={composerMode}
       onChangeMode={setComposerMode}
+      permissionMode={permissionMode}
+      onChangePermissionMode={setPermissionMode}
       selectedModelId={selectedModelId}
       onChangeModelId={(nextModelId, nextRouteId) => {
         setSelectedModelId(nextModelId);
@@ -2468,6 +2478,11 @@ export function MissionControlView({
           openAgentStudio(mode);
           if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
         }}
+        onOpenSettingsDialog={(tab) => {
+          if (tab) setSettingsDialogTab(tab);
+          setSettingsDialogOpen(true);
+          if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
+        }}
         onOpenWorkspaceOnboarding={() => {
           setOnboardingOpen(true);
           if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
@@ -2522,6 +2537,7 @@ export function MissionControlView({
           }
           activeCliLabel={boundProfile?.name || dockCliId}
           activePtyCount={activePtyCount}
+          pluginsCount={storePlugins.filter((p) => p.enabled).length}
           onExpandLeft={() => {
             if (window.matchMedia('(max-width: 1019px)').matches) {
               setBrowserOpen(false);
@@ -2540,6 +2556,11 @@ export function MissionControlView({
               }
               setRightOpen(next);
             }
+          }}
+          onOpenPlugins={() => {
+            setBrowserOpen(false);
+            setRightTab('plugins');
+            setRightOpen(true);
           }}
           onToggleTerminal={() => setTerminalOpen((v) => !v)}
           onToggleBrowser={() => {
@@ -2742,6 +2763,7 @@ export function MissionControlView({
                 agents={agents.length > 0 ? agents : herdrAgents}
                 verticals={verticals}
                 verticalCliBindings={verticalCliBindings}
+                herdrMachines={herdrMachines}
                 selectedVertical={activeVertical ?? null}
                 activeCli={boundProfile ?? null}
                 recentMissions={recentMissions}
@@ -3583,6 +3605,8 @@ export function MissionControlView({
             modelRoutes={modelRoutes}
             skills={governorSkills}
             capabilities={governorCapabilities}
+            storePlugins={storePlugins}
+            storeMcpServers={storeMcpServers}
             selectedVerticalId={selectedVerticalId}
             setWorkflowPropertiesHost={setWorkflowPropertiesHost}
             onChangeTab={(tab) => {
@@ -3601,6 +3625,11 @@ export function MissionControlView({
             onCaptureSession={(sessionId) => void handleCaptureTerminal(sessionId)}
             onCollectEvidence={(session) => void handleCollectEvidence(session)}
             onOpenTerminal={() => setTerminalOpen(true)}
+            onOpenBrowser={() => {
+              setEditorPreview(undefined);
+              setBrowserOpen(true);
+              setRightOpen(true);
+            }}
             onNavigateView={(view) => onNavigate(view)}
             onOpenMarket={() => onNavigate('settings', 'integrations')}
             onOpenAgentStudio={openAgentStudio}
@@ -3746,6 +3775,7 @@ export function MissionControlView({
         capabilities={governorCapabilities}
         mcpServers={storeMcpServers}
         plugins={storePlugins}
+        modelRoutes={appModelRoutes.length > 0 ? appModelRoutes : modelRoutes}
         herdrCatalog={herdrCatalog}
         canGovern={canGovern}
         onClose={() => setAgentStudioOpen(false)}
@@ -3787,6 +3817,40 @@ export function MissionControlView({
         }}
         onToast={onToast}
       />
+
+      {/* CENTERED ANTIGRAVITY SETTINGS DIALOG (Cmd/Ctrl+,) */}
+      <SettingsDialog open={settingsDialogOpen} onClose={() => setSettingsDialogOpen(false)}>
+        <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px' }}>
+          <SettingsHubView
+            activeTab={settingsDialogTab}
+            onTabChange={setSettingsDialogTab}
+            desktop={desktop}
+            organizationName={organizationName}
+            currentUser={currentUser}
+            themeId={themeId}
+            onSelectTheme={onSelectTheme}
+            projects={projects}
+            repositories={repositories}
+            verticals={verticals}
+            documents={documents}
+            memoryEntries={memoryEntries}
+            modelRoutes={appModelRoutes.length > 0 ? appModelRoutes : modelRoutes}
+            members={members}
+            integrations={integrations}
+            policies={policies}
+            budgets={budgets}
+            auditLogs={auditLogs}
+            runtime={runtimeBridge}
+            onOpenHerdrClis={() => {
+              setSettingsDialogOpen(false);
+              onNavigate('agents', 'herdr');
+            }}
+            onLogout={onLogout}
+            onRefresh={onRefresh}
+            onToast={onToast}
+          />
+        </div>
+      </SettingsDialog>
 
       {/* 1-CLICK OPEN-SOURCE WORKSPACE ONBOARDING & CLI READINESS MODAL */}
       <WorkspaceOnboardingModal

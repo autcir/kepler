@@ -6463,5 +6463,567 @@
   gap: var(--cc-space-3);
 }
 
+/* ============================================================================
+ * ANTIGRAVITY AGENTS — DECEMBER 2026 POLISH & FULL DYNAMIC STUDIO
+ * Calm single-surface shell, single-row composer, pre-composer workspace bar,
+ * interactive Agent Studio, unified Customizations, and centered Settings Dialog.
+ * ============================================================================ */
+:root {
+  --kp-shadow-composer: 0 12px 32px rgba(0, 0, 0, 0.22), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+  --kp-shadow-menu: 0 14px 36px rgba(0, 0, 0, 0.34);
+  --kp-shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.45);
+  --kp-radius-card: 12px;
+  --kp-radius-composer: 20px;
+  --kp-radius-pill: 999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-root *,
+  .cc-root *::before,
+  .cc-root *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* Calm Antigravity Left Sidebar (aligned icon + text, collapsible Tools) */
+.kp-ag-nav-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--cc-radius-sm);
+  background: transparent;
+  color: var(--cc-text-2);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--cc-dur-fast) var(--cc-ease-standard), color var(--cc-dur-fast) var(--cc-ease-standard);
+}
+
+.kp-ag-nav-row:hover {
+  background: var(--cc-surface-hover);
+  color: var(--cc-text);
+}
+
+.kp-ag-nav-row.active {
+  background: var(--cc-accent-subtle);
+  color: var(--cc-text);
+  font-weight: 600;
+}
+
+.kp-ag-nav-row-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.kp-ag-nav-row-left svg {
+  flex-shrink: 0;
+  color: var(--cc-text-3);
+}
+
+.kp-ag-nav-row.active .kp-ag-nav-row-left svg {
+  color: var(--cc-accent);
+}
+
+.kp-ag-nav-row-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-ag-nav-cta {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: var(--cc-radius-md);
+  border: 1px solid var(--cc-border-strong);
+  background: var(--cc-surface-2);
+  color: var(--cc-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--cc-dur-fast) var(--cc-ease-standard), border-color var(--cc-dur-fast) var(--cc-ease-standard);
+}
+
+.kp-ag-nav-cta:hover {
+  background: var(--cc-surface-hover);
+  border-color: var(--cc-accent);
+}
+
+.kp-ag-sidebar-meta {
+  font-size: 11px;
+  color: var(--cc-text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kp-ag-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cc-text-3);
+  flex-shrink: 0;
+}
+
+.kp-ag-status-dot.ok { background: var(--cc-ok); }
+.kp-ag-status-dot.warn { background: var(--cc-warn); }
+.kp-ag-status-dot.accent { background: var(--cc-accent); }
+
+/* Pre-Composer Workspace / Environment / Branch / Worktree Bar */
+.kp-ag-prebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 4px 10px;
+}
+
+.kp-ag-prebar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.kp-ag-prebtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--cc-radius-sm);
+  border: 1px solid var(--cc-border);
+  background: var(--cc-surface);
+  color: var(--cc-text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--cc-dur-fast) var(--cc-ease-standard), border-color var(--cc-dur-fast) var(--cc-ease-standard), color var(--cc-dur-fast) var(--cc-ease-standard);
+}
+
+.kp-ag-prebtn:hover,
+.kp-ag-prebtn.active {
+  background: var(--cc-surface-2);
+  border-color: var(--cc-border-strong);
+  color: var(--cc-text);
+}
+
+.kp-ag-prebtn svg {
+  color: var(--cc-text-3);
+  flex-shrink: 0;
+}
+
+/* Single-Row Compact Antigravity Composer */
+.ag-composer-card.kp-ag-composer-v2 {
+  border-radius: var(--kp-radius-composer);
+  background: var(--cc-surface);
+  border: 1px solid var(--cc-border-strong);
+  box-shadow: var(--kp-shadow-composer);
+  padding: 12px 14px 10px;
+  position: relative;
+}
+
+.ag-composer-card.kp-ag-composer-v2:focus-within {
+  border-color: var(--cc-accent);
+}
+
+.kp-ag-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cc-border);
+  flex-wrap: wrap;
+}
+
+.kp-ag-composer-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.kp-ag-composer-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.kp-ag-control-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 9px;
+  border-radius: var(--cc-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cc-text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--cc-dur-fast) var(--cc-ease-standard), color var(--cc-dur-fast) var(--cc-ease-standard), border-color var(--cc-dur-fast) var(--cc-ease-standard);
+}
+
+.kp-ag-control-btn:hover,
+.kp-ag-control-btn.active {
+  background: var(--cc-surface-2);
+  color: var(--cc-text);
+  border-color: var(--cc-border);
+}
+
+.kp-ag-control-btn svg {
+  color: var(--cc-text-3);
+  flex-shrink: 0;
+}
+
+.kp-ag-control-btn.active svg {
+  color: var(--cc-accent);
+}
+
+.kp-ag-send-round {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: var(--cc-accent-solid);
+  color: var(--cc-primary-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--cc-dur-fast) var(--cc-ease-standard), transform var(--cc-dur-fast) var(--cc-ease-standard), opacity var(--cc-dur-fast) var(--cc-ease-standard);
+}
+
+.kp-ag-send-round:hover:not(:disabled) {
+  background: var(--cc-accent-hover);
+}
+
+.kp-ag-send-round:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.kp-ag-send-round.is-stop {
+  background: var(--cc-danger);
+}
+
+/* Antigravity Calm Start Canvas */
+.kp-ag-hero-v2 {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.kp-ag-greeting {
+  margin: 0;
+  font-size: clamp(22px, 2.6vw, 28px);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--cc-text);
+}
+
+.kp-ag-hero-sub {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--cc-text-2);
+  max-width: 580px;
+}
+
+.kp-ag-action-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding: 0 4px;
+}
+
+.kp-ag-starter-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.kp-ag-starter-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--kp-radius-card);
+  border: 1px solid var(--cc-border);
+  background: var(--cc-surface);
+  color: var(--cc-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--cc-dur-fast) var(--cc-ease-standard), background var(--cc-dur-fast) var(--cc-ease-standard);
+}
+
+.kp-ag-starter-card:hover {
+  border-color: var(--cc-border-strong);
+  background: var(--cc-surface-2);
+}
+
+.kp-ag-starter-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cc-text);
+}
+
+.kp-ag-starter-desc {
+  font-size: 12px;
+  color: var(--cc-text-2);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Inline Agent Studio Two-Column Builder */
+.kp-studio-shell {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  gap: var(--cc-space-4);
+  align-items: start;
+}
+
+.kp-studio-roster {
+  background: var(--cc-surface);
+  border: 1px solid var(--cc-border);
+  border-radius: var(--kp-radius-card);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kp-studio-roster-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--cc-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cc-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.kp-studio-roster-item:hover {
+  background: var(--cc-surface-2);
+}
+
+.kp-studio-roster-item.active {
+  background: var(--cc-accent-subtle);
+  border-color: var(--cc-accent);
+}
+
+.kp-studio-builder {
+  background: var(--cc-surface);
+  border: 1px solid var(--cc-border);
+  border-radius: var(--kp-radius-card);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.kp-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kp-toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--cc-radius-sm);
+  border: 1px solid var(--cc-border);
+  background: var(--cc-surface-2);
+  color: var(--cc-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--cc-dur-fast) var(--cc-ease-standard), background var(--cc-dur-fast) var(--cc-ease-standard), color var(--cc-dur-fast) var(--cc-ease-standard);
+}
+
+.kp-toggle-chip:hover {
+  border-color: var(--cc-border-strong);
+  color: var(--cc-text);
+}
+
+.kp-toggle-chip.active {
+  border-color: var(--cc-accent);
+  background: var(--cc-accent-subtle);
+  color: var(--cc-text);
+  font-weight: 600;
+}
+
+/* Unified Plugins & Customizations Header Switcher */
+.kp-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: var(--cc-radius-md);
+  border: 1px solid var(--cc-border);
+  background: var(--cc-surface-2);
+  gap: 2px;
+}
+
+.kp-segmented-btn {
+  min-height: 32px;
+  padding: 4px 14px;
+  border-radius: calc(var(--cc-radius-md) - 3px);
+  border: none;
+  background: transparent;
+  color: var(--cc-text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.kp-segmented-btn.active {
+  background: var(--cc-surface);
+  color: var(--cc-text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+/* Centered Antigravity Settings Dialog (886x720 desktop, full-screen mobile) */
+.kp-settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 115;
+  background: rgba(0, 0, 0, 0.58);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.kp-settings-dialog {
+  width: min(886px, 100%);
+  height: min(720px, calc(100vh - 40px));
+  background: var(--cc-bg);
+  border: 1px solid var(--cc-border-strong);
+  border-radius: 16px;
+  box-shadow: var(--kp-shadow-dialog);
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.kp-settings-nav {
+  background: var(--cc-surface);
+  border-right: 1px solid var(--cc-border);
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+}
+
+.kp-settings-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.kp-settings-body-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--cc-border);
+  background: var(--cc-bg);
+}
+
+.kp-settings-body-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 20px 28px;
+}
+
+/* Responsive Adjustments (Tablet & 390px Mobile) */
+@media (max-width: 960px) {
+  .kp-studio-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .kp-ag-starter-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 819px) {
+  .kp-ag-control-btn,
+  .kp-ag-prebtn,
+  .kp-toggle-chip,
+  .kp-segmented-btn,
+  .kp-ag-nav-row {
+    min-height: var(--cc-touch-min);
+  }
+
+  .kp-settings-backdrop {
+    padding: 0;
+  }
+
+  .kp-settings-dialog {
+    width: 100vw;
+    height: 100vh;
+    border-radius: 0;
+    border: none;
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .kp-settings-nav {
+    border-right: none;
+    border-bottom: 1px solid var(--cc-border);
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 8px 12px;
+  }
+}
+
+
 
 

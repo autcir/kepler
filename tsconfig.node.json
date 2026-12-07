@@ -1,35 +1,17 @@
 {
   "compilerOptions": {
-    "target": "ES2023",
+    "target": "ES2022",
     "module": "ESNext",
-    "moduleResolution": "bundler",
-    "lib": ["ES2023"],
-    "types": ["node"],
+    "moduleResolution": "Bundler",
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
     "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "paths": {
-      "@private/*": ["./private/*", "./src/shared/noOverlay.ts"]
-    }
+    "types": ["node"]
   },
-  "include": [
-    "server.ts",
-    "daemon.ts",
-    "vite.web.config.ts",
-    "electron.vite.config.ts",
-    "scripts/**/*.ts",
-    "src/server/**/*.ts",
-    "src/shared/commandCenter.ts",
-    "src/shared/agentYaml.ts",
-    "src/shared/storeCatalog.ts",
-    "src/shared/workflows.ts",
-    "src/shared/workspaceBrowser.ts",
-    "src/shared/workspaceEditor.ts",
-    "src/shared/workspaceTools.ts",
-    "src/shared/noOverlay.ts"
-  ],
-  "exclude": ["node_modules", "out", "dist", "**/*.test.ts"]
+  "include": ["server.ts", "src/server/**/*.ts", "src/shared/commandCenter.ts", "src/shared/storeCatalog.ts", "src/shared/workflows.ts", "src/shared/workspaceBrowser.ts", "src/shared/workspaceEditor.ts", "src/shared/workspaceTools.ts"],
+  "exclude": ["**/*.test.ts", "node_modules", "out", "dist"]
 }

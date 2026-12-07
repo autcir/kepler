@@ -23,12 +23,63 @@ import type {
   CapabilityRegistryEntry,
   EngineeringVertical,
   HerdrCliProfile,
+  ModelRoute,
   Project,
 } from '../../../../shared/commandCenter';
-import type { InstalledMcpServer, InstalledPlugin } from '../../../../shared/storeCatalog';
+import {
+  BUILTIN_DYNAMIC_MODELS,
+  type InstalledMcpServer,
+  type InstalledPlugin,
+} from '../../../../shared/storeCatalog';
 import { api } from '../apiClient';
 
 export type AgentStudioMode = 'agent' | 'vertical';
+
+export const AGENT_TOOL_PRESETS = [
+  'git',
+  'shell',
+  'tests',
+  'mcp',
+  'browser',
+  'files',
+  'search',
+  'worktree',
+  'security_scan',
+  'playwright',
+] as const;
+
+export const AGENT_PROMPT_PRESETS: Array<{ id: string; label: string; prompt: string }> = [
+  {
+    id: 'architect',
+    label: 'Full-Stack Architect',
+    prompt:
+      'Design cohesive end-to-end features, respect project Brain invariants, keep modules cleanly typed, and verify every change with real tests.',
+  },
+  {
+    id: 'security',
+    label: 'Security & OWASP Auditor',
+    prompt:
+      'Audit all routes, auth checks, file paths, and external URLs against OWASP Top 10. Never leave secret material or unvalidated sinks in code.',
+  },
+  {
+    id: 'qa',
+    label: 'QA & Playwright Verifier',
+    prompt:
+      'Verify built surfaces against real runtime behavior, exercise interactive flows, check console/network output, and report concrete evidence.',
+  },
+  {
+    id: 'database',
+    label: 'Database & Migration Guard',
+    prompt:
+      'Protect schema integrity, prefer additive expand-contract migrations, verify index coverage, and enforce parameterized queries.',
+  },
+  {
+    id: 'devops',
+    label: 'DevOps & CI Healer',
+    prompt:
+      'Diagnose build and CI failures from logs, isolate minimal reproducible fixes, and leave pipelines green without bypassing safety checks.',
+  },
+];
 
 export interface AgentVerticalizerModalProps {
   open: boolean;
@@ -42,6 +93,7 @@ export interface AgentVerticalizerModalProps {
   capabilities?: CapabilityRegistryEntry[];
   mcpServers?: InstalledMcpServer[];
   plugins?: InstalledPlugin[];
+  modelRoutes?: ModelRoute[];
   herdrCatalog: HerdrCliProfile[];
   canGovern: boolean;
   onClose: () => void;
@@ -63,6 +115,7 @@ export function AgentVerticalizerModal({
   capabilities = [],
   mcpServers = [],
   plugins = [],
+  modelRoutes = [],
   herdrCatalog,
   canGovern,
   onClose,
@@ -79,10 +132,12 @@ export function AgentVerticalizerModal({
   const [agentName, setAgentName] = useState('');
   const [agentType, setAgentType] = useState<AgentType>('coding');
   const [agentProvider, setAgentProvider] = useState<AgentProvider>('herdr');
-  const [agentModel, setAgentModel] = useState('gemini-4-hydrogen');
+  const [agentModel, setAgentModel] = useState('auto');
+  const [customModelMode, setCustomModelMode] = useState(false);
   const [agentVerticalId, setAgentVerticalId] = useState(verticals[1]?.id || verticals[0]?.id || '');
   const [agentProjectId, setAgentProjectId] = useState(focusedProjectId || projects[0]?.id || '');
   const [agentTools, setAgentTools] = useState('git, shell, tests, mcp');
+  const [customToolDraft, setCustomToolDraft] = useState('');
   const [agentSystemPrompt, setAgentSystemPrompt] = useState('');
   const [agentSkills, setAgentSkills] = useState<string[]>([]);
   const [agentMcps, setAgentMcps] = useState<string[]>([]);
@@ -114,13 +169,42 @@ export function AgentVerticalizerModal({
   if (!open) return null;
 
   const approvedSkills = skills.filter((s) => s.trustStatus === 'approved').slice(0, 12);
+  const dynamicModelOptions = [
+    ...BUILTIN_DYNAMIC_MODELS.map((m) => ({ id: m.id, label: m.label })),
+    ...modelRoutes
+      .filter((r) => !BUILTIN_DYNAMIC_MODELS.some((b) => b.id === r.modelId))
+      .map((r) => ({ id: r.modelId, label: `${r.name} (${r.modelId})` })),
+  ];
+  const activeAgentToolList = agentTools
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  function toggleAgentTool(tool: string): void {
+    const exists = activeAgentToolList.includes(tool);
+    const next = exists
+      ? activeAgentToolList.filter((t) => t !== tool)
+      : [...activeAgentToolList, tool];
+    setAgentTools(next.join(', '));
+  }
+
+  function addCustomTool(): void {
+    const clean = customToolDraft.trim().toLowerCase().replace(/[^a-z0-9_:-]+/g, '_');
+    if (!clean) return;
+    if (!activeAgentToolList.includes(clean)) {
+      setAgentTools([...activeAgentToolList, clean].join(', '));
+    }
+    setCustomToolDraft('');
+  }
 
   function loadAgentIntoForm(agent: Agent, duplicate = false): void {
     setEditingAgentId(duplicate ? null : agent.id);
     setAgentName(duplicate ? `${agent.name} Copy` : agent.name);
     setAgentType(agent.type);
     setAgentProvider(agent.provider);
-    setAgentModel(agent.model || 'gemini-4-hydrogen');
+    const loadedModel = agent.model || 'auto';
+    setAgentModel(loadedModel);
+    setCustomModelMode(!dynamicModelOptions.some((o) => o.id === loadedModel));
     setAgentVerticalId(agent.assignedVerticalIds[0] || '');
     setAgentProjectId(agent.assignedProjectId || '');
     setAgentTools((agent.supportedTools || []).join(', '));
@@ -139,10 +223,12 @@ export function AgentVerticalizerModal({
     setAgentName('');
     setAgentType('coding');
     setAgentProvider('herdr');
-    setAgentModel('gemini-4-hydrogen');
+    setAgentModel('auto');
+    setCustomModelMode(false);
     setAgentVerticalId(verticals[1]?.id || verticals[0]?.id || '');
     setAgentProjectId(focusedProjectId || projects[0]?.id || '');
     setAgentTools('git, shell, tests, mcp');
+    setCustomToolDraft('');
     setAgentSystemPrompt('');
     setAgentSkills([]);
     setAgentMcps([]);
@@ -209,7 +295,7 @@ export function AgentVerticalizerModal({
       if (editingAgentId) {
         await api.updateAgent(editingAgentId, {
           name: trimmed,
-          model: agentModel.trim() || 'gemini-4-hydrogen',
+          model: agentModel.trim() || 'auto',
           systemPrompt: agentSystemPrompt.trim(),
           assignedVerticalIds: agentVerticalId ? [agentVerticalId] : [],
           assignedSkillSlugs: agentSkills,
@@ -230,7 +316,7 @@ export function AgentVerticalizerModal({
           name: trimmed,
           type: agentType,
           provider: agentProvider,
-          model: agentModel.trim() || 'gemini-4-hydrogen',
+          model: agentModel.trim() || 'auto',
           systemPrompt: agentSystemPrompt.trim() || undefined,
           assignedProjectId: agentProjectId || undefined,
           assignedVerticalIds: agentVerticalId ? [agentVerticalId] : [],
@@ -595,15 +681,38 @@ export function AgentVerticalizerModal({
                 </select>
               </label>
 
-              <label className="kp-field">
-                <span>Model Profile</span>
-                <input
-                  className="cc-input cc-mono"
-                  placeholder="gemini-4-hydrogen / claude-sonnet-4"
-                  value={agentModel}
-                  onChange={(e) => setAgentModel(e.target.value)}
-                />
-              </label>
+              <div className="kp-field">
+                <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Model Profile</span>
+                  <button
+                    type="button"
+                    className="kp-ag-text-link"
+                    onClick={() => setCustomModelMode((v) => !v)}
+                  >
+                    {customModelMode ? 'Preset list' : 'Custom model ID'}
+                  </button>
+                </span>
+                {customModelMode ? (
+                  <input
+                    className="cc-input cc-mono"
+                    placeholder="auto / gemini-4-hydrogen / claude-sonnet-4"
+                    value={agentModel}
+                    onChange={(e) => setAgentModel(e.target.value)}
+                  />
+                ) : (
+                  <select
+                    className="cc-select"
+                    value={agentModel}
+                    onChange={(e) => setAgentModel(e.target.value)}
+                  >
+                    {dynamicModelOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             </div>
 
             <div className="kp-form-grid-2">
@@ -683,16 +792,30 @@ export function AgentVerticalizerModal({
               </label>
             </div>
 
-            <label className="kp-field">
-              <span>Agent System Prompt &amp; Guardrails</span>
+            <div className="kp-field">
+              <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                <span>Agent System Prompt &amp; Guardrails</span>
+                <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+                  {AGENT_PROMPT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="kp-ag-text-link"
+                      onClick={() => setAgentSystemPrompt(preset.prompt)}
+                    >
+                      + {preset.label}
+                    </button>
+                  ))}
+                </span>
+              </span>
               <textarea
                 className="cc-textarea"
-                rows={2}
+                rows={3}
                 placeholder="Specialized persona instructions injected into Central Brain & Herdr sessions for this agent..."
                 value={agentSystemPrompt}
                 onChange={(e) => setAgentSystemPrompt(e.target.value)}
               />
-            </label>
+            </div>
 
             {/* Per-Agent Skill Assignment Picker */}
             {approvedSkills.length > 0 && (
@@ -783,15 +906,41 @@ export function AgentVerticalizerModal({
               </div>
             )}
 
-            <label className="kp-field">
-              <span>Authorized CLI Tools (comma-separated)</span>
-              <input
-                className="cc-input cc-mono"
-                placeholder="git, shell, tests, mcp"
-                value={agentTools}
-                onChange={(e) => setAgentTools(e.target.value)}
-              />
-            </label>
+            <div className="kp-field">
+              <span>Authorized Capabilities &amp; Tools ({activeAgentToolList.length} enabled)</span>
+              <div className="kp-studio-pick-grid">
+                {Array.from(new Set([...AGENT_TOOL_PRESETS, ...activeAgentToolList])).map((tool) => {
+                  const active = activeAgentToolList.includes(tool);
+                  return (
+                    <button
+                      key={tool}
+                      type="button"
+                      className={`kp-studio-pick-chip cc-mono${active ? ' active' : ''}`}
+                      onClick={() => toggleAgentTool(tool)}
+                    >
+                      <span className="kp-ag-truncate">{tool}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="kp-inline-form" style={{ marginTop: 4 }}>
+                <input
+                  className="cc-input cc-mono"
+                  placeholder="Add custom tool (e.g. docker, prisma, kubectl)…"
+                  value={customToolDraft}
+                  onChange={(e) => setCustomToolDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addCustomTool();
+                    }
+                  }}
+                />
+                <button type="button" className="cc-btn cc-btn-sm" onClick={addCustomTool}>
+                  <Plus size={12} /> Add
+                </button>
+              </div>
+            </div>
 
             {!editingAgentId && (
               <label className="kp-check-line">

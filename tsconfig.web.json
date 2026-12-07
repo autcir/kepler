@@ -1,39 +1,32 @@
 {
   "compilerOptions": {
-    "target": "ES2023",
+    "target": "ES2022",
     "module": "ESNext",
-    "moduleResolution": "bundler",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "moduleResolution": "Bundler",
     "jsx": "react-jsx",
-    "types": ["vite/client"],
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
     "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "paths": {
-      "@private/*": ["./private/*", "./src/shared/noOverlay.ts"]
-    }
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"]
   },
   "include": [
+    "src/preload/index.d.ts",
     "src/renderer/src/webMain.tsx",
     "src/renderer/src/App.tsx",
-    "src/renderer/src/command-center/**/*",
-    "src/preload/index.d.ts",
+    "src/renderer/src/command-center/**/*.ts",
+    "src/renderer/src/command-center/**/*.tsx",
     "src/shared/commandCenter.ts",
-    "src/shared/agentYaml.ts",
     "src/shared/storeCatalog.ts",
+    "src/shared/visibility.ts",
     "src/shared/workflows.ts",
     "src/shared/workspaceBrowser.ts",
     "src/shared/workspaceEditor.ts",
-    "src/shared/workspaceTools.ts",
-    "src/shared/visibility.ts",
-    "src/shared/bridge.ts",
-    "src/shared/accounts.ts",
-    "src/shared/deploySetup.ts",
-    "src/shared/i18n/index.ts",
-    "src/shared/noOverlay.ts"
+    "src/shared/workspaceTools.ts"
   ],
-  "exclude": ["node_modules", "out", "dist", "**/*.test.ts"]
+  "exclude": ["**/*.test.ts", "node_modules", "out", "dist"]
 }

@@ -6,6 +6,7 @@ import {
   Code2,
   GitBranch,
   Lightbulb,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -86,6 +87,10 @@ export function RepoStudyKnowledgeHub({
   const [newContent, setNewContent] = useState('');
   const [newType, setNewType] = useState<MemoryType>('best_practice');
   const [savingRule, setSavingRule] = useState(false);
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editContent, setEditContent] = useState('');
+  const [editType, setEditType] = useState<MemoryType>('best_practice');
 
   const activeReport = useMemo(
     () => reports.find((r) => r.id === activeReportId) ?? reports[0] ?? null,
@@ -210,6 +215,25 @@ export function RepoStudyKnowledgeHub({
       onToast(`Archived "${entry.title}"`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to archive memory');
+    }
+  };
+
+  const handleSaveEditedMemory = async (entry: MemoryEntry) => {
+    if (editTitle.trim().length < 2 || editContent.trim().length < 4) return;
+    setSavingRule(true);
+    try {
+      await api.updateMemoryEntry(entry.id, {
+        title: editTitle.trim(),
+        content: editContent.trim(),
+        type: editType,
+      });
+      setEditingMemoryId(null);
+      await onRefreshAll();
+      onToast(`Updated rule "${editTitle.trim()}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update Brain rule');
+    } finally {
+      setSavingRule(false);
     }
   };
 
@@ -576,33 +600,95 @@ export function RepoStudyKnowledgeHub({
         ) : (
           <>
             <div className="kp-market-grid">
-              {activeMemories.slice(0, memLimit).map((entry) => (
-                <div key={entry.id} className="kp-market-card">
-                  <div className="kp-market-card-head">
-                    <div style={{ minWidth: 0 }}>
-                      <div className="kp-market-card-name">{entry.title}</div>
-                      <div className="kp-market-card-slug cc-mono">
-                        {entry.type.replace(/_/g, ' ')} · {entry.scope} · {entry.source}
+              {activeMemories.slice(0, memLimit).map((entry) => {
+                const isEditing = editingMemoryId === entry.id;
+                return (
+                  <div key={entry.id} className="kp-market-card">
+                    {isEditing ? (
+                      <div className="cc-stack-sm">
+                        <input
+                          aria-label="Edit rule title"
+                          className="cc-input"
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                        />
+                        <select
+                          aria-label="Edit rule category"
+                          className="cc-select"
+                          value={editType}
+                          onChange={(e) => setEditType(e.target.value as MemoryType)}
+                        >
+                          <option value="best_practice">Best Practice</option>
+                          <option value="lesson_learned">Lesson Learned</option>
+                          <option value="architecture">Architecture</option>
+                          <option value="security_guardrail">Security Guardrail</option>
+                          <option value="coding_convention">Coding Convention</option>
+                        </select>
+                        <textarea
+                          aria-label="Edit rule details"
+                          className="cc-textarea"
+                          rows={3}
+                          value={editContent}
+                          onChange={(e) => setEditContent(e.target.value)}
+                        />
+                        <div className="kp-market-card-foot">
+                          <button type="button" className="cc-btn cc-btn-sm" onClick={() => setEditingMemoryId(null)}>
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="cc-btn cc-btn-primary cc-btn-sm"
+                            disabled={savingRule || editTitle.trim().length < 2 || editContent.trim().length < 4}
+                            onClick={() => void handleSaveEditedMemory(entry)}
+                          >
+                            <Check size={12} /> Save Rule
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                  <p className="kp-market-card-desc">{entry.content}</p>
-                  <div className="kp-market-card-foot">
-                    <span className="cc-row-meta" style={{ marginTop: 0 }}>
-                      v{entry.version} · active in agent prompts
-                    </span>
-                    {canWrite && (
-                      <button
-                        type="button"
-                        className="cc-btn cc-btn-sm"
-                        onClick={() => void handleArchiveMemory(entry)}
-                      >
-                        Archive
-                      </button>
+                    ) : (
+                      <>
+                        <div className="kp-market-card-head">
+                          <div style={{ minWidth: 0 }}>
+                            <div className="kp-market-card-name">{entry.title}</div>
+                            <div className="kp-market-card-slug cc-mono">
+                              {entry.type.replace(/_/g, ' ')} · {entry.scope} · {entry.source}
+                            </div>
+                          </div>
+                        </div>
+                        <p className="kp-market-card-desc">{entry.content}</p>
+                        <div className="kp-market-card-foot">
+                          <span className="cc-row-meta" style={{ marginTop: 0 }}>
+                            v{entry.version} · active in agent prompts
+                          </span>
+                          {canWrite && (
+                            <div style={{ display: 'inline-flex', gap: 6 }}>
+                              <button
+                                type="button"
+                                className="cc-btn cc-btn-sm"
+                                onClick={() => {
+                                  setEditingMemoryId(entry.id);
+                                  setEditTitle(entry.title);
+                                  setEditContent(entry.content);
+                                  setEditType(entry.type);
+                                }}
+                              >
+                                <Pencil size={11} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="cc-btn cc-btn-sm"
+                                onClick={() => void handleArchiveMemory(entry)}
+                              >
+                                Archive
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </>
                     )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
             <ListShowMore
               remaining={activeMemories.length - memLimit}

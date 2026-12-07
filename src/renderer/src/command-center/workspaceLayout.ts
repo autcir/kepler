@@ -13,7 +13,7 @@ import type {
   Task,
 } from '../../../shared/commandCenter';
 
-export type RightSidebarTab = 'herdr' | 'brain' | 'market' | 'inspector';
+export type RightSidebarTab = 'herdr' | 'brain' | 'market' | 'inspector' | 'plugins';
 
 export type LeftNavGroupKey = 'conversations' | 'specialists' | 'workspace' | 'backoffice';
 
@@ -73,7 +73,13 @@ export function clampTerminalHeight(height: number): number {
 }
 
 function isRightTab(value: unknown): value is RightSidebarTab {
-  return value === 'herdr' || value === 'brain' || value === 'market' || value === 'inspector';
+  return (
+    value === 'herdr' ||
+    value === 'brain' ||
+    value === 'market' ||
+    value === 'inspector' ||
+    value === 'plugins'
+  );
 }
 
 export function parseLayoutPrefs(raw: string | null | undefined): WorkspaceLayoutPrefs {

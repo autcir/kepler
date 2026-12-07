@@ -1,24 +1,28 @@
-import { useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
 import {
   ArrowRight,
   BookOpen,
   Bot,
   FolderGit2,
+  GitBranch,
+  Laptop,
   Layers,
   Plus,
+  Puzzle,
+  Server,
   Sparkles,
-  Store,
   Terminal,
 } from 'lucide-react';
 import type {
   Agent,
   EngineeringVertical,
   HerdrCliProfile,
+  HerdrMachine,
   HerdrSession,
   Project,
   Repository,
 } from '../../../../shared/commandCenter';
-import { api } from '../apiClient';
+import { api, type ClientGitWorktree } from '../apiClient';
 import {
   formatRelativeTime,
   type WorkspaceMissionItem,
@@ -33,6 +37,7 @@ export interface ActiveWorkspaceCanvasProps {
   agents?: Agent[];
   verticals?: EngineeringVertical[];
   verticalCliBindings?: Record<string, string>;
+  herdrMachines?: HerdrMachine[];
   selectedVertical: EngineeringVertical | null;
   activeCli: HerdrCliProfile | null;
   recentMissions: Array<WorkspaceMissionItem & { workspaceName?: string }>;
@@ -69,6 +74,7 @@ export function ActiveWorkspaceCanvas({
   currentProject,
   projects,
   repositories,
+  herdrMachines = [],
   recentMissions,
   activeSessions,
   starters,
@@ -96,9 +102,33 @@ export function ActiveWorkspaceCanvas({
   const [newProjectName, setNewProjectName] = useState('');
   const [submittingProject, setSubmittingProject] = useState(false);
 
+  const [selectedHostId, setSelectedHostId] = useState<string>('local');
+  const [worktrees, setWorktrees] = useState<ClientGitWorktree[]>([]);
+  const [creatingWorktree, setCreatingWorktree] = useState(false);
+  const [newWorktreeBranch, setNewWorktreeBranch] = useState('');
+  const [submittingWorktree, setSubmittingWorktree] = useState(false);
+
   const projectRepos = currentProject
     ? repositories.filter((r) => r.projectId === currentProject.id)
     : repositories;
+
+  const activeRepo = projectRepos.find((r) => r.id === dockRepoId) ?? projectRepos[0] ?? null;
+
+  useEffect(() => {
+    let active = true;
+    const pid = dockProjectId || currentProject?.id;
+    void api
+      .listWorkspaceWorktrees(pid)
+      .then((res) => {
+        if (active) setWorktrees(res.worktrees ?? []);
+      })
+      .catch(() => {
+        if (active) setWorktrees([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [dockProjectId, currentProject?.id]);
 
   async function handleCreateProject(e: FormEvent): Promise<void> {
     e.preventDefault();
@@ -111,138 +141,249 @@ export function ActiveWorkspaceCanvas({
       setCreatingProject(false);
       await onRefreshAll();
       onProjectCreated(res.project);
-      onToast(`Workspace "${res.project.name}" created.`);
+      onToast(`Project "${res.project.name}" created.`);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to create workspace');
+      onToast(err instanceof Error ? err.message : 'Failed to create project');
     } finally {
       setSubmittingProject(false);
+    }
+  }
+
+  async function handleCreateWorktree(e: FormEvent): Promise<void> {
+    e.preventDefault();
+    const branch = newWorktreeBranch.trim();
+    if (!branch) return;
+    setSubmittingWorktree(true);
+    try {
+      const pid = dockProjectId || currentProject?.id;
+      const res = await api.createWorkspaceWorktree(branch, pid);
+      const listed = await api.listWorkspaceWorktrees(pid);
+      setWorktrees(listed.worktrees ?? []);
+      setNewWorktreeBranch('');
+      setCreatingWorktree(false);
+      onToast(`Created isolated worktree branch "${res.worktree.branch}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to create isolated worktree');
+    } finally {
+      setSubmittingWorktree(false);
     }
   }
 
   return (
     <div className="kp-ag-stage">
       <div className="kp-ag-stage-inner">
-        {/* Authentic Google Antigravity Clean Centered Header */}
-        <section className="kp-ag-hero" aria-label="Start new conversation">
-          <h1 className="kp-ag-headline">
-            <span>Start new conversation in</span>{' '}
-            {projects.length > 0 ? (
+        {/* Clean Antigravity Greeting */}
+        <section className="kp-ag-hero-v2" aria-label="Start new conversation">
+          <h1 className="kp-ag-greeting">
+            {currentProject ? `Work in ${currentProject.name}` : 'Start a new conversation'}
+          </h1>
+          <p className="kp-ag-hero-sub">
+            Select a project workspace, branch worktree, agent specialist, and plugins — or study a repository to build custom rules.
+          </p>
+        </section>
+
+        {/* Pre-Composer Antigravity Workspace / Host / Branch & Worktree Bar */}
+        <div className="kp-ag-prebar" aria-label="Workspace execution context">
+          <div className="kp-ag-prebar-group">
+            {/* Execution Environment (Local vs Remote SSH Machine) */}
+            <label className="kp-ag-prebtn" title="Execution host">
+              {selectedHostId === 'local' ? <Laptop size={13} aria-hidden="true" /> : <Server size={13} aria-hidden="true" />}
               <select
-                aria-label="Workspace"
-                className="kp-ag-hero-select"
-                value={dockProjectId || currentProject?.id || ''}
-                onChange={(e) => {
-                  if (e.target.value === '__new__') {
-                    setCreatingProject(true);
-                  } else {
-                    onChangeDockProject(e.target.value);
-                  }
-                }}
+                aria-label="Execution environment"
+                className="ag-inline-select"
+                style={{ border: 'none', background: 'transparent', padding: 0, minHeight: 0, fontSize: 12.5 }}
+                value={selectedHostId}
+                onChange={(e) => setSelectedHostId(e.target.value)}
               >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
+                <option value="local">This Computer</option>
+                {herdrMachines.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} ({m.host})
                   </option>
                 ))}
-                <option value="__new__">+ New workspace…</option>
               </select>
+            </label>
+
+            {/* Project Workspace Picker + New Project */}
+            {projects.length > 0 ? (
+              <label className="kp-ag-prebtn" title="Target project workspace">
+                <FolderGit2 size={13} aria-hidden="true" />
+                <select
+                  aria-label="Workspace project"
+                  className="ag-inline-select"
+                  style={{ border: 'none', background: 'transparent', padding: 0, minHeight: 0, fontSize: 12.5 }}
+                  value={dockProjectId || currentProject?.id || ''}
+                  onChange={(e) => {
+                    if (e.target.value === '__new__') {
+                      setCreatingProject(true);
+                    } else {
+                      onChangeDockProject(e.target.value);
+                    }
+                  }}
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                  <option value="__new__">+ New project…</option>
+                </select>
+              </label>
             ) : (
               <button
                 type="button"
-                className="kp-ag-hero-add"
+                className="kp-ag-prebtn"
                 onClick={() => setCreatingProject(true)}
               >
-                <Plus size={16} />
-                <span>workspace</span>
+                <Plus size={13} aria-hidden="true" />
+                <span>New project</span>
               </button>
             )}
-          </h1>
 
-          {projectRepos.length > 0 && (
-            <div className="kp-ag-repo-row">
-              <select
-                aria-label="Repository"
-                className="ag-inline-select"
-                value={dockRepoId}
-                onChange={(e) => onChangeDockRepo(e.target.value)}
-              >
-                <option value="">All repositories</option>
-                {projectRepos.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.fullName} ({r.defaultBranch})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+            {/* Repository + Branch / Isolated Worktree Picker */}
+            {projectRepos.length > 0 && (
+              <label className="kp-ag-prebtn" title="Target repository and branch">
+                <GitBranch size={13} aria-hidden="true" />
+                <select
+                  aria-label="Repository"
+                  className="ag-inline-select"
+                  style={{ border: 'none', background: 'transparent', padding: 0, minHeight: 0, fontSize: 12.5 }}
+                  value={dockRepoId}
+                  onChange={(e) => onChangeDockRepo(e.target.value)}
+                >
+                  <option value="">All repos ({projectRepos.length})</option>
+                  {projectRepos.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.fullName} · {r.defaultBranch}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
-          {creatingProject && (
-            <form className="kp-inline-form kp-ag-new-ws-form" onSubmit={(e) => void handleCreateProject(e)}>
-              <input
-                aria-label="New workspace name"
-                className="cc-input"
-                placeholder="Workspace name…"
-                value={newProjectName}
-                onChange={(e) => setNewProjectName(e.target.value)}
-                required
-                minLength={2}
-                autoFocus
-              />
-              <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm" disabled={submittingProject}>
-                {submittingProject ? 'Creating…' : 'Create'}
+            <button
+              type="button"
+              className={`kp-ag-prebtn ${creatingWorktree ? 'active' : ''}`}
+              onClick={() => setCreatingWorktree((v) => !v)}
+              title="Create an isolated git worktree branch for parallel agent work"
+            >
+              <GitBranch size={13} aria-hidden="true" />
+              <span>
+                {worktrees.length > 1
+                  ? `${worktrees.length} worktrees`
+                  : activeRepo?.defaultBranch || 'New worktree'}
+              </span>
+            </button>
+          </div>
+
+          <div className="kp-ag-prebar-group">
+            {onOpenRepoStudy && (
+              <button type="button" className="kp-ag-prebtn" onClick={onOpenRepoStudy}>
+                <BookOpen size={13} aria-hidden="true" />
+                <span>Study Repo</span>
               </button>
-              <button type="button" className="cc-btn cc-btn-sm" onClick={() => setCreatingProject(false)}>
-                Cancel
-              </button>
-            </form>
-          )}
-        </section>
+            )}
+          </div>
+        </div>
 
-        {/* Single Unified Antigravity Composer Surface (Zero Double-Boxing) */}
+        {/* Inline New Project Form */}
+        {creatingProject && (
+          <form
+            className="kp-inline-form kp-ag-new-ws-form"
+            style={{ marginBottom: 12 }}
+            onSubmit={(e) => void handleCreateProject(e)}
+          >
+            <input
+              aria-label="New project name"
+              className="cc-input"
+              placeholder="Project workspace name…"
+              value={newProjectName}
+              onChange={(e) => setNewProjectName(e.target.value)}
+              required
+              minLength={2}
+              autoFocus
+            />
+            <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm" disabled={submittingProject}>
+              {submittingProject ? 'Creating…' : 'Create Project'}
+            </button>
+            <button type="button" className="cc-btn cc-btn-sm" onClick={() => setCreatingProject(false)}>
+              Cancel
+            </button>
+          </form>
+        )}
+
+        {/* Inline New Isolated Worktree Form */}
+        {creatingWorktree && (
+          <form
+            className="kp-inline-form kp-ag-new-ws-form"
+            style={{ marginBottom: 12 }}
+            onSubmit={(e) => void handleCreateWorktree(e)}
+          >
+            <input
+              aria-label="New worktree branch name"
+              className="cc-input cc-mono"
+              placeholder="feat/agent-experiment"
+              value={newWorktreeBranch}
+              onChange={(e) => setNewWorktreeBranch(e.target.value)}
+              required
+              autoFocus
+            />
+            <button type="submit" className="cc-btn cc-btn-primary cc-btn-sm" disabled={submittingWorktree}>
+              {submittingWorktree ? 'Creating…' : 'Create Worktree'}
+            </button>
+            <button type="button" className="cc-btn cc-btn-sm" onClick={() => setCreatingWorktree(false)}>
+              Cancel
+            </button>
+          </form>
+        )}
+
+        {/* Single Unified Antigravity Composer Surface */}
         <section className="kp-ag-composer-wrap" aria-label="Agent chat composer">
           {composerElement}
           {mcpOptionsElement}
-          <div className="kp-ag-quick-strip" aria-label="Workspace dynamic tools">
+
+          <div className="kp-ag-action-strip" aria-label="Dynamic agent stack summary">
             <span className="kp-ag-stack-meta">
-              {skillsCount} skills · {activeMcpCount} MCP · {activePluginCount} plugins · {bestPracticesCount} Brain lessons
+              {skillsCount} skills · {activeMcpCount} MCP · {activePluginCount} plugins · {bestPracticesCount} Brain rules
             </span>
             <div className="kp-ag-quick-links">
+              <button type="button" className="kp-ag-subtle-btn" onClick={() => onOpenAgentStudio('agent')}>
+                <Bot size={12} aria-hidden="true" />
+                <span>Agent Studio</span>
+              </button>
+              <button type="button" className="kp-ag-subtle-btn" onClick={onOpenMarket}>
+                <Puzzle size={12} aria-hidden="true" />
+                <span>Plugins &amp; Store</span>
+              </button>
               {onOpenRepoStudy && (
                 <button type="button" className="kp-ag-subtle-btn" onClick={onOpenRepoStudy}>
-                  <BookOpen size={11} />
-                  <span>Study Codebase &amp; Lessons</span>
+                  <BookOpen size={12} aria-hidden="true" />
+                  <span>Analyze Repo</span>
                 </button>
               )}
-              <button type="button" className="kp-ag-subtle-btn" onClick={onOpenMarket}>
-                <Store size={11} />
-                <span>IDE Store</span>
-              </button>
-              <button type="button" className="kp-ag-subtle-btn" onClick={() => onOpenAgentStudio('agent')}>
-                <Bot size={11} />
-                <span>Custom Agents</span>
-              </button>
             </div>
           </div>
         </section>
 
         {/* Quiet 3-Item Starter Suggestions */}
         {starters.length > 0 && (
-          <div className="kp-ag-starter-pills" aria-label="Suggested prompts">
+          <div className="kp-ag-starter-row" aria-label="Suggested prompts">
             {starters.slice(0, 3).map((starter) => (
               <button
                 key={starter.label}
                 type="button"
-                className="kp-ag-starter-chip"
+                className="kp-ag-starter-card"
                 onClick={() => onSelectStarter(starter.prompt)}
                 title={starter.prompt}
               >
-                <span>{starter.label}</span>
+                <span className="kp-ag-starter-title">{starter.label}</span>
+                <span className="kp-ag-starter-desc">{starter.prompt}</span>
               </button>
             ))}
           </div>
         )}
 
-        {/* Recent Conversations (Only shown when conversations or sessions exist) */}
+        {/* Recent Conversations & Live Panes */}
         {(recentMissions.length > 0 || activeSessions.length > 0) && (
           <section className="kp-ag-threads" aria-label="Recent conversations">
             <div className="kp-section-kicker">

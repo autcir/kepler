@@ -131,6 +131,7 @@ export function SkillsMarketplaceView({
   onToast,
 }: SkillsMarketplaceViewProps) {
   const [tab, setTab] = useState<StoreCategory>(initialTab);
+  const [viewScope, setViewScope] = useState<'all' | 'marketplace' | 'installed'>('all');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [skillsLimit, setSkillsLimit] = useState(12);
@@ -147,6 +148,14 @@ export function SkillsMarketplaceView({
   const [skillSlug, setSkillSlug] = useState('');
   const [skillDesc, setSkillDesc] = useState('');
   const [skillBody, setSkillBody] = useState('# Custom Skill\n\nDescribe the operating rules and verification steps.');
+
+  // Custom plugin registration state
+  const [showPluginForm, setShowPluginForm] = useState(false);
+  const [pluginName, setPluginName] = useState('');
+  const [pluginPublisher, setPluginPublisher] = useState('custom');
+  const [pluginDesc, setPluginDesc] = useState('');
+  const [pluginCategory, setPluginCategory] = useState<InstalledPlugin['category']>('devops');
+  const [pluginCaps, setPluginCaps] = useState('lint, format, diagnostics');
 
   // Custom MCP registration state
   const [showMcpForm, setShowMcpForm] = useState(false);
@@ -474,6 +483,35 @@ export function SkillsMarketplaceView({
     }
   };
 
+  const handleCreateCustomPlugin = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!pluginName.trim()) return;
+    setBusy(true);
+    try {
+      const caps = pluginCaps
+        .split(',')
+        .map((c) => c.trim())
+        .filter(Boolean);
+      await api.installStorePlugin({
+        name: pluginName.trim(),
+        publisher: pluginPublisher.trim() || 'custom',
+        description: pluginDesc.trim() || 'Custom engineering IDE plugin',
+        category: pluginCategory,
+        capabilities: caps.length > 0 ? caps : [pluginCategory],
+        source: 'custom',
+      });
+      setPluginName('');
+      setPluginDesc('');
+      setShowPluginForm(false);
+      await onRefreshStore();
+      onToast(`Created custom plugin "${pluginName.trim()}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to create custom plugin');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleUninstallPlugin = async (plugin: InstalledPlugin) => {
     setBusy(true);
     try {
@@ -540,13 +578,38 @@ export function SkillsMarketplaceView({
       {!hideHeader ? (
         <div className="kp-market-header">
           <div>
-            <h1 className="kp-market-title">IDE Store</h1>
+            <h1 className="kp-market-title">Plugins &amp; Customizations</h1>
             <p className="kp-market-sub">
               {AUTCIR_THEMES.length} themes · {approvedSkillCount} active skills · {enabledMcpCount} enabled MCP servers · {enabledPluginCount} active plugins
             </p>
           </div>
 
           <div className="kp-market-actions">
+            {resolvedTab !== 'themes' && resolvedTab !== 'policies' && (
+              <div className="kp-segmented" role="group" aria-label="Filter scope">
+                <button
+                  type="button"
+                  className={`kp-segmented-btn ${viewScope === 'all' ? 'active' : ''}`}
+                  onClick={() => setViewScope('all')}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  className={`kp-segmented-btn ${viewScope === 'installed' ? 'active' : ''}`}
+                  onClick={() => setViewScope('installed')}
+                >
+                  Installed
+                </button>
+                <button
+                  type="button"
+                  className={`kp-segmented-btn ${viewScope === 'marketplace' ? 'active' : ''}`}
+                  onClick={() => setViewScope('marketplace')}
+                >
+                  Marketplace
+                </button>
+              </div>
+            )}
             {resolvedTab === 'skills' && canGovern && (
               <button
                 type="button"
@@ -567,6 +630,16 @@ export function SkillsMarketplaceView({
                 Add Custom MCP
               </button>
             )}
+            {resolvedTab === 'plugins' && canGovern && (
+              <button
+                type="button"
+                className="cc-btn cc-btn-primary cc-btn-sm"
+                onClick={() => setShowPluginForm((v) => !v)}
+              >
+                <Plus size={12} />
+                New Custom Plugin
+              </button>
+            )}
             <button
               type="button"
               className="cc-btn cc-btn-sm"
@@ -579,36 +652,75 @@ export function SkillsMarketplaceView({
           </div>
         </div>
       ) : (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-          {resolvedTab === 'skills' && canGovern && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {resolvedTab !== 'themes' && resolvedTab !== 'policies' ? (
+            <div className="kp-segmented" role="group" aria-label="Filter scope">
+              <button
+                type="button"
+                className={`kp-segmented-btn ${viewScope === 'all' ? 'active' : ''}`}
+                onClick={() => setViewScope('all')}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                className={`kp-segmented-btn ${viewScope === 'installed' ? 'active' : ''}`}
+                onClick={() => setViewScope('installed')}
+              >
+                Installed
+              </button>
+              <button
+                type="button"
+                className={`kp-segmented-btn ${viewScope === 'marketplace' ? 'active' : ''}`}
+                onClick={() => setViewScope('marketplace')}
+              >
+                Marketplace
+              </button>
+            </div>
+          ) : (
+            <span />
+          )}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {resolvedTab === 'skills' && canGovern && (
+              <button
+                type="button"
+                className="cc-btn cc-btn-primary cc-btn-sm"
+                onClick={() => setShowSkillForm((v) => !v)}
+              >
+                <Plus size={12} />
+                New SKILL.md
+              </button>
+            )}
+            {resolvedTab === 'mcp' && canGovern && (
+              <button
+                type="button"
+                className="cc-btn cc-btn-primary cc-btn-sm"
+                onClick={() => setShowMcpForm((v) => !v)}
+              >
+                <Plus size={12} />
+                Add Custom MCP
+              </button>
+            )}
+            {resolvedTab === 'plugins' && canGovern && (
+              <button
+                type="button"
+                className="cc-btn cc-btn-primary cc-btn-sm"
+                onClick={() => setShowPluginForm((v) => !v)}
+              >
+                <Plus size={12} />
+                New Custom Plugin
+              </button>
+            )}
             <button
               type="button"
-              className="cc-btn cc-btn-primary cc-btn-sm"
-              onClick={() => setShowSkillForm((v) => !v)}
+              className="cc-btn cc-btn-sm"
+              disabled={busy}
+              onClick={() => void Promise.all([onRefreshGovernor(), onRefreshStore()])}
             >
-              <Plus size={12} />
-              New SKILL.md
+              <RefreshCw size={12} />
+              Refresh
             </button>
-          )}
-          {resolvedTab === 'mcp' && canGovern && (
-            <button
-              type="button"
-              className="cc-btn cc-btn-primary cc-btn-sm"
-              onClick={() => setShowMcpForm((v) => !v)}
-            >
-              <Plus size={12} />
-              Add Custom MCP
-            </button>
-          )}
-          <button
-            type="button"
-            className="cc-btn cc-btn-sm"
-            disabled={busy}
-            onClick={() => void Promise.all([onRefreshGovernor(), onRefreshStore()])}
-          >
-            <RefreshCw size={12} />
-            Refresh
-          </button>
+          </div>
         </div>
       )}
 
@@ -759,7 +871,7 @@ export function SkillsMarketplaceView({
             </form>
           </SideSheet>
 
-          {!hideInstalledSkillsGrid && (
+          {!hideInstalledSkillsGrid && viewScope !== 'marketplace' && (
           <div>
             <div className="kp-market-section-title">Installed Skills ({filteredInstalledSkills.length})</div>
             {filteredInstalledSkills.length === 0 ? (
@@ -814,6 +926,7 @@ export function SkillsMarketplaceView({
           </div>
           )}
 
+          {viewScope !== 'installed' && (
           <div>
             <div className="kp-market-section-title">Curated Engineering Blueprints</div>
             <div className="kp-market-grid">
@@ -849,6 +962,7 @@ export function SkillsMarketplaceView({
               })}
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -929,6 +1043,7 @@ export function SkillsMarketplaceView({
             </form>
           </SideSheet>
 
+          {viewScope !== 'marketplace' && (
           <div>
             <div className="kp-market-section-title">
               Installed MCP Servers ({filteredInstalledMcps.length} · {enabledMcpCount} active in agent context)
@@ -1079,7 +1194,10 @@ export function SkillsMarketplaceView({
               ))}
             </div>
           </div>
+          )}
 
+          {viewScope !== 'installed' && (
+          <>
           <div>
             <div className="kp-market-section-title">Curated Developer MCP Catalog</div>
             <div className="kp-market-grid">
@@ -1164,12 +1282,78 @@ export function SkillsMarketplaceView({
               </div>
             )}
           </div>
+          </>
+          )}
         </div>
       )}
 
       {/* TAB 4: PLUGINS & IDE EXTENSIONS */}
       {resolvedTab === 'plugins' && (
         <div className="cc-stack-lg">
+          <SideSheet
+            open={showPluginForm && canGovern}
+            title="New Custom Plugin"
+            subtitle="Define a custom IDE or agent capability plugin."
+            onClose={() => setShowPluginForm(false)}
+          >
+            <form className="cc-stack-md" onSubmit={(e) => void handleCreateCustomPlugin(e)}>
+              <input
+                aria-label="Plugin name"
+                className="cc-input"
+                placeholder="Plugin name (e.g. Strict Type & Lint Guard)"
+                value={pluginName}
+                onChange={(e) => setPluginName(e.target.value)}
+                required
+              />
+              <input
+                aria-label="Publisher"
+                className="cc-input cc-mono"
+                placeholder="publisher (default: custom)"
+                value={pluginPublisher}
+                onChange={(e) => setPluginPublisher(e.target.value)}
+              />
+              <select
+                aria-label="Plugin category"
+                className="cc-select"
+                value={pluginCategory}
+                onChange={(e) => setPluginCategory(e.target.value as InstalledPlugin['category'])}
+              >
+                <option value="devops">DevOps</option>
+                <option value="language">Language</option>
+                <option value="lint">Lint &amp; Format</option>
+                <option value="testing">Testing</option>
+                <option value="git">Git</option>
+                <option value="security">Security</option>
+                <option value="database">Database</option>
+                <option value="api">API</option>
+              </select>
+              <input
+                aria-label="Plugin capabilities"
+                className="cc-input cc-mono"
+                placeholder="Capabilities (comma-separated: lint, tests, audit)"
+                value={pluginCaps}
+                onChange={(e) => setPluginCaps(e.target.value)}
+              />
+              <textarea
+                aria-label="Plugin description"
+                className="cc-textarea"
+                rows={3}
+                placeholder="Describe what this plugin enables in the editor and agent workflows…"
+                value={pluginDesc}
+                onChange={(e) => setPluginDesc(e.target.value)}
+              />
+              <div className="kp-market-form-foot">
+                <button type="button" className="cc-btn kp-touch-btn" onClick={() => setShowPluginForm(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="cc-btn cc-btn-primary kp-touch-btn" disabled={busy || !pluginName.trim()}>
+                  Create Plugin
+                </button>
+              </div>
+            </form>
+          </SideSheet>
+
+          {viewScope !== 'marketplace' && (
           <div>
             <div className="kp-market-section-title">
               Installed IDE Plugins ({filteredInstalledPlugins.length} · {enabledPluginCount} enabled)
@@ -1217,7 +1401,10 @@ export function SkillsMarketplaceView({
               ))}
             </div>
           </div>
+          )}
 
+          {viewScope !== 'installed' && (
+          <>
           <div>
             <div className="kp-market-section-title">Curated Developer Plugins</div>
             <div className="kp-market-grid">
@@ -1302,6 +1489,8 @@ export function SkillsMarketplaceView({
               </div>
             )}
           </div>
+          </>
+          )}
         </div>
       )}
 

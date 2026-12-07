@@ -1,8 +1,29 @@
-import type { ReactElement } from 'react';
-import { Activity, Bot, Layers, LayoutGrid, Play, Plus, Radio, Send, Square, Terminal } from 'lucide-react';
+import { useMemo, useState, type FormEvent, type ReactElement } from 'react';
+import {
+  Activity,
+  Bot,
+  Check,
+  Copy,
+  Download,
+  Layers,
+  LayoutGrid,
+  Play,
+  Plug,
+  Plus,
+  Puzzle,
+  Radio,
+  Send,
+  Sparkles,
+  Square,
+  Terminal,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import type {
   Agent,
+  AgentProvider,
   AgentRun,
+  AgentType,
   EngineeringVertical,
   MemoryEntry,
   ModelRoute,
@@ -11,13 +32,16 @@ import type {
   Repository,
   Task,
 } from '../../../../shared/commandCenter';
+import { BUILTIN_DYNAMIC_MODELS } from '../../../../shared/storeCatalog';
 import { humanStatus, toneForStatus } from '../agentManagerHelpers';
+import { api } from '../apiClient';
+import { AGENT_PROMPT_PRESETS, AGENT_TOOL_PRESETS } from '../components/AgentVerticalizerModal';
 import { EmptyStateCard, StepStateBadge } from '../components/UiStates';
 import type { MissionRuntimeBridge } from '../missionRuntimeTypes';
 import { AgentsRunsView } from './AgentsRunsView';
 import { VerticalsView } from './VerticalsView';
 
-export type AgentsHubTab = 'agents' | 'verticals' | 'runs' | 'herdr' | 'grid';
+export type AgentsHubTab = 'agents' | 'studio' | 'verticals' | 'runs' | 'herdr' | 'grid';
 
 interface AgentsHubViewProps {
   activeTab: AgentsHubTab;
@@ -58,16 +82,229 @@ export function AgentsHubView({
   ).length;
   const installedCliCount = runtime.herdrCatalog.filter((c) => c.binaryInstalledLocally).length;
 
+  // Inline Agent Studio builder state
+  const [studioSearch, setStudioSearch] = useState('');
+  const [studioEditingId, setStudioEditingId] = useState<string | null>(null);
+  const [studioName, setStudioName] = useState('');
+  const [studioType, setStudioType] = useState<AgentType>('coding');
+  const [studioProvider, setStudioProvider] = useState<AgentProvider>('herdr');
+  const [studioModel, setStudioModel] = useState('auto');
+  const [studioCustomModel, setStudioCustomModel] = useState(false);
+  const [studioVerticalId, setStudioVerticalId] = useState(verticals[0]?.id || '');
+  const [studioProjectId, setStudioProjectId] = useState(projects[0]?.id || '');
+  const [studioCliId, setStudioCliId] = useState(runtime.herdrCatalog[0]?.id || 'claude-code');
+  const [studioPrompt, setStudioPrompt] = useState('');
+  const [studioSkills, setStudioSkills] = useState<string[]>([]);
+  const [studioMcps, setStudioMcps] = useState<string[]>([]);
+  const [studioPlugins, setStudioPlugins] = useState<string[]>([]);
+  const [studioTools, setStudioTools] = useState<string[]>(['git', 'shell', 'tests', 'mcp']);
+  const [studioToolInput, setStudioToolInput] = useState('');
+  const [studioMaxRuns, setStudioMaxRuns] = useState(3);
+  const [studioMaxCost, setStudioMaxCost] = useState(10);
+  const [studioSaving, setStudioSaving] = useState(false);
+  const [studioShowYaml, setStudioShowYaml] = useState(false);
+  const [studioYamlDraft, setStudioYamlDraft] = useState('');
+
+  const dynamicModels = useMemo(
+    () => [
+      ...BUILTIN_DYNAMIC_MODELS.map((m) => ({ id: m.id, label: m.label })),
+      ...modelRoutes
+        .filter((r) => !BUILTIN_DYNAMIC_MODELS.some((b) => b.id === r.modelId))
+        .map((r) => ({ id: r.modelId, label: `${r.name} (${r.modelId})` })),
+    ],
+    [modelRoutes],
+  );
+
+  const filteredStudioAgents = useMemo(() => {
+    const q = studioSearch.trim().toLowerCase();
+    if (!q) return effectiveAgents;
+    return effectiveAgents.filter((a) =>
+      `${a.name} ${a.type} ${a.provider} ${a.model}`.toLowerCase().includes(q),
+    );
+  }, [effectiveAgents, studioSearch]);
+
+  function resetStudioForm(): void {
+    setStudioEditingId(null);
+    setStudioName('');
+    setStudioType('coding');
+    setStudioProvider('herdr');
+    setStudioModel('auto');
+    setStudioCustomModel(false);
+    setStudioVerticalId(verticals[0]?.id || '');
+    setStudioProjectId(projects[0]?.id || '');
+    setStudioCliId(runtime.herdrCatalog[0]?.id || 'claude-code');
+    setStudioPrompt('');
+    setStudioSkills([]);
+    setStudioMcps([]);
+    setStudioPlugins([]);
+    setStudioTools(['git', 'shell', 'tests', 'mcp']);
+    setStudioToolInput('');
+    setStudioMaxRuns(3);
+    setStudioMaxCost(10);
+  }
+
+  function loadAgentToStudio(agent: Agent, duplicate = false): void {
+    setStudioEditingId(duplicate ? null : agent.id);
+    setStudioName(duplicate ? `${agent.name} Copy` : agent.name);
+    setStudioType(agent.type);
+    setStudioProvider(agent.provider);
+    const mdl = agent.model || 'auto';
+    setStudioModel(mdl);
+    setStudioCustomModel(!dynamicModels.some((o) => o.id === mdl));
+    setStudioVerticalId(agent.assignedVerticalIds[0] || '');
+    setStudioProjectId(agent.assignedProjectId || '');
+    setStudioCliId(agent.preferredCliId || '');
+    setStudioPrompt(agent.systemPrompt || '');
+    setStudioSkills(agent.assignedSkillSlugs || []);
+    setStudioMcps(agent.assignedMcpServerIds || []);
+    setStudioPlugins(agent.assignedPluginIds || []);
+    setStudioTools(agent.supportedTools?.length ? agent.supportedTools : ['git', 'shell', 'tests']);
+    setStudioMaxRuns(agent.maxConcurrentRuns ?? 3);
+    setStudioMaxCost(agent.maxCostPerRunUsd ?? 10);
+  }
+
+  function toggleChip(list: string[], value: string, setter: (next: string[]) => void): void {
+    setter(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
+  }
+
+  function addCustomStudioTool(): void {
+    const clean = studioToolInput.trim().toLowerCase().replace(/[^a-z0-9_:-]+/g, '_');
+    if (!clean) return;
+    if (!studioTools.includes(clean)) setStudioTools([...studioTools, clean]);
+    setStudioToolInput('');
+  }
+
+  async function handleSaveStudioAgent(launchNow: boolean): Promise<void> {
+    const trimmed = studioName.trim();
+    if (trimmed.length < 2) {
+      onToast('Enter an agent name of at least 2 characters.');
+      return;
+    }
+    setStudioSaving(true);
+    try {
+      let savedAgent: Agent;
+      if (studioEditingId) {
+        const res = await api.updateAgent(studioEditingId, {
+          name: trimmed,
+          model: studioModel.trim() || 'auto',
+          systemPrompt: studioPrompt.trim(),
+          assignedVerticalIds: studioVerticalId ? [studioVerticalId] : [],
+          assignedSkillSlugs: studioSkills,
+          assignedMcpServerIds: studioMcps,
+          assignedPluginIds: studioPlugins,
+          preferredCliId: studioCliId || undefined,
+          maxConcurrentRuns: studioMaxRuns,
+          maxCostPerRunUsd: studioMaxCost,
+          supportedTools: studioTools,
+          projectPermissions: studioProjectId ? [studioProjectId] : [],
+        });
+        savedAgent = res.agent;
+        onToast(`Updated agent "${trimmed}".`);
+      } else {
+        const res = await api.registerAgent({
+          name: trimmed,
+          type: studioType,
+          provider: studioProvider,
+          model: studioModel.trim() || 'auto',
+          systemPrompt: studioPrompt.trim() || undefined,
+          assignedProjectId: studioProjectId || undefined,
+          assignedVerticalIds: studioVerticalId ? [studioVerticalId] : [],
+          assignedSkillSlugs: studioSkills,
+          assignedMcpServerIds: studioMcps,
+          assignedPluginIds: studioPlugins,
+          preferredCliId: studioCliId || undefined,
+          maxConcurrentRuns: studioMaxRuns,
+          maxCostPerRunUsd: studioMaxCost,
+          capabilities: [studioType, ...(studioVerticalId ? [studioVerticalId] : [])],
+          supportedTools: studioTools,
+        });
+        savedAgent = res.agent;
+        onToast(`Created custom agent "${trimmed}".`);
+      }
+
+      if (launchNow) {
+        const spawnRes = await api.spawnHerdrSession({
+          title: `${savedAgent.name} (${savedAgent.model})`,
+          cliId: savedAgent.preferredCliId || studioCliId || 'claude-code',
+          agentId: savedAgent.id,
+          projectId: studioProjectId || undefined,
+          verticalId: studioVerticalId || undefined,
+          initialPrompt: studioPrompt.trim() || undefined,
+        });
+        runtime.onFocusHerdrSession(spawnRes.session);
+      }
+
+      await Promise.all([onRefresh(), runtime.onRefreshMission()]);
+      if (!studioEditingId) resetStudioForm();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save custom agent');
+    } finally {
+      setStudioSaving(false);
+    }
+  }
+
+  async function handleStudioDeleteAgent(agent: Agent): Promise<void> {
+    setStudioSaving(true);
+    try {
+      await api.deleteAgent(agent.id);
+      if (studioEditingId === agent.id) resetStudioForm();
+      await Promise.all([onRefresh(), runtime.onRefreshMission()]);
+      onToast(`Deleted agent "${agent.name}".`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to delete agent');
+    } finally {
+      setStudioSaving(false);
+    }
+  }
+
+  async function handleStudioExportYaml(agent: Agent): Promise<void> {
+    try {
+      const res = await api.exportAgentYaml(agent.id);
+      await navigator.clipboard?.writeText(res.yaml).catch(() => undefined);
+      onToast(`Copied ${res.filename} manifest to clipboard.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to export kepler.yaml');
+    }
+  }
+
+  async function handleStudioImportYaml(): Promise<void> {
+    if (!studioYamlDraft.trim()) return;
+    setStudioSaving(true);
+    try {
+      const res = await api.importAgentYaml(studioYamlDraft);
+      setStudioYamlDraft('');
+      setStudioShowYaml(false);
+      await Promise.all([onRefresh(), runtime.onRefreshMission()]);
+      loadAgentToStudio(res.agent);
+      onToast(`Imported agent "${res.agent.name}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Invalid kepler.yaml');
+    } finally {
+      setStudioSaving(false);
+    }
+  }
+
   return (
     <div className="kp-view-page">
       <header className="kp-view-header">
         <div>
-          <h1 className="kp-view-title">Agents &amp; Execution Fabric</h1>
+          <h1 className="kp-view-title">Agents &amp; Studio</h1>
           <p className="kp-view-subtitle">
-            Autonomous agent registry, specialist engineering verticals, run supervision, Herdr 13-CLI routing, and parallel terminals.
+            Build custom agents with exact skills, plugins, MCPs, and dynamic models, or supervise live subagents across worktrees.
           </p>
         </div>
         <div className="kp-view-actions">
+          <button
+            type="button"
+            className="cc-btn cc-btn-sm"
+            onClick={() => {
+              resetStudioForm();
+              onTabChange('studio');
+            }}
+          >
+            <Plus size={13} aria-hidden="true" />
+            <span>Create Custom Agent</span>
+          </button>
           {runtime.canManage && (
             <button
               type="button"
@@ -89,12 +326,23 @@ export function AgentsHubView({
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === 'studio'}
+          className={`kp-hub-tab ${activeTab === 'studio' ? 'active' : ''}`}
+          onClick={() => onTabChange('studio')}
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          <span>Agent Studio</span>
+          <span className="kp-hub-tab-count cc-num">{effectiveAgents.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === 'agents'}
           className={`kp-hub-tab ${activeTab === 'agents' ? 'active' : ''}`}
           onClick={() => onTabChange('agents')}
         >
           <Bot size={14} aria-hidden="true" />
-          <span>Agents</span>
+          <span>Roster</span>
           <span className="kp-hub-tab-count cc-num">{effectiveAgents.length}</span>
         </button>
         <button
@@ -144,6 +392,469 @@ export function AgentsHubView({
           <span className="kp-hub-tab-count cc-num">{runtime.activePtyCount}</span>
         </button>
       </div>
+
+      {activeTab === 'studio' && (
+        <div className="kp-studio-shell">
+          {/* Left column: Agent Roster + YAML Import */}
+          <section className="cc-panel" aria-label="Custom Agent Roster">
+            <div className="cc-panel-head">
+              <div>
+                <h2 className="cc-panel-title">Agent Personas ({filteredStudioAgents.length})</h2>
+                <span className="cc-panel-sub">Select an agent to customize or start fresh</span>
+              </div>
+              <div style={{ display: 'inline-flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-sm"
+                  onClick={() => setStudioShowYaml((v) => !v)}
+                >
+                  <Upload size={12} />
+                  <span>YAML</span>
+                </button>
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-primary cc-btn-sm"
+                  onClick={resetStudioForm}
+                >
+                  <Plus size={12} />
+                  <span>New</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="cc-panel-body cc-stack-sm">
+              <input
+                type="search"
+                className="cc-input"
+                aria-label="Filter agents"
+                placeholder="Search agents by name, role, or model…"
+                value={studioSearch}
+                onChange={(e) => setStudioSearch(e.target.value)}
+              />
+
+              {studioShowYaml && (
+                <div className="kp-ag-inline-drawer">
+                  <textarea
+                    className="cc-textarea cc-mono"
+                    rows={4}
+                    placeholder={'apiVersion: kepler.dev/v1\nkind: AgentPersona\nname: Security Reviewer\ntype: review\nmodel: auto'}
+                    value={studioYamlDraft}
+                    onChange={(e) => setStudioYamlDraft(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                    <button type="button" className="cc-btn cc-btn-sm" onClick={() => setStudioShowYaml(false)}>
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="cc-btn cc-btn-primary cc-btn-sm"
+                      disabled={studioSaving || !studioYamlDraft.trim()}
+                      onClick={() => void handleStudioImportYaml()}
+                    >
+                      Import kepler.yaml
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="kp-ag-item-stack">
+                {filteredStudioAgents.map((agent) => (
+                  <div
+                    key={agent.id}
+                    className={`kp-ag-agent-tile ${studioEditingId === agent.id ? 'live' : ''}`}
+                  >
+                    <div className="kp-ag-agent-tile-head">
+                      <span className="kp-ag-tile-icon accent">
+                        <Bot size={13} />
+                      </span>
+                      <button
+                        type="button"
+                        className="kp-ag-tile-body"
+                        style={{ background: 'transparent', border: 0, textAlign: 'left', padding: 0, cursor: 'pointer' }}
+                        onClick={() => loadAgentToStudio(agent)}
+                      >
+                        <div className="kp-ag-tile-top">
+                          <strong className="kp-ag-truncate">{agent.name}</strong>
+                          <span className="kp-ag-tile-model cc-mono">{agent.model || 'auto'}</span>
+                        </div>
+                        <div className="kp-ag-tile-sub kp-ag-truncate">
+                          {agent.type} · {agent.assignedSkillSlugs?.length ?? 0} skills · {agent.assignedMcpServerIds?.length ?? 0} MCP · {agent.assignedPluginIds?.length ?? 0} plugins
+                        </div>
+                      </button>
+                      <div className="kp-ag-tile-actions">
+                        <button
+                          type="button"
+                          className="kp-ag-mini-btn"
+                          title="Duplicate persona"
+                          onClick={() => loadAgentToStudio(agent, true)}
+                        >
+                          <Copy size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="kp-ag-mini-btn"
+                          title="Copy kepler.yaml"
+                          onClick={() => void handleStudioExportYaml(agent)}
+                        >
+                          <Download size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="kp-ag-mini-btn"
+                          title="Delete agent"
+                          disabled={studioSaving}
+                          onClick={() => void handleStudioDeleteAgent(agent)}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Right column: Full Visual Agent Builder */}
+          <form
+            className="cc-panel"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              void handleSaveStudioAgent(false);
+            }}
+          >
+            <div className="cc-panel-head">
+              <div>
+                <h2 className="cc-panel-title">
+                  {studioEditingId ? `Customize "${studioName}"` : 'Build Custom Agent'}
+                </h2>
+                <span className="cc-panel-sub">
+                  Bind model routing, workspace scope, system prompt, skills, MCP servers, and plugins
+                </span>
+              </div>
+              {studioEditingId && (
+                <button type="button" className="cc-btn cc-btn-sm" onClick={resetStudioForm}>
+                  Reset to New
+                </button>
+              )}
+            </div>
+
+            <div className="cc-panel-body cc-stack-md">
+              <div className="kp-form-grid-2">
+                <label className="kp-field">
+                  <span>Agent Name</span>
+                  <input
+                    className="cc-input"
+                    required
+                    minLength={2}
+                    placeholder="e.g. Full-Stack Architect"
+                    value={studioName}
+                    onChange={(e) => setStudioName(e.target.value)}
+                  />
+                </label>
+
+                <div className="kp-field">
+                  <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Dynamic Model</span>
+                    <button
+                      type="button"
+                      className="kp-ag-text-link"
+                      onClick={() => setStudioCustomModel((v) => !v)}
+                    >
+                      {studioCustomModel ? 'Model presets' : 'Custom model ID'}
+                    </button>
+                  </span>
+                  {studioCustomModel ? (
+                    <input
+                      className="cc-input cc-mono"
+                      placeholder="auto / gemini-4-hydrogen / claude-sonnet-4"
+                      value={studioModel}
+                      onChange={(e) => setStudioModel(e.target.value)}
+                    />
+                  ) : (
+                    <select
+                      className="cc-select"
+                      value={studioModel}
+                      onChange={(e) => setStudioModel(e.target.value)}
+                    >
+                      {dynamicModels.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+
+              <div className="kp-form-grid-3">
+                <label className="kp-field">
+                  <span>Role</span>
+                  <select
+                    className="cc-select"
+                    value={studioType}
+                    disabled={Boolean(studioEditingId)}
+                    onChange={(e) => setStudioType(e.target.value as AgentType)}
+                  >
+                    <option value="coding">Coding Specialist</option>
+                    <option value="devops">DevOps &amp; CI/CD</option>
+                    <option value="review">Security &amp; Review</option>
+                    <option value="orchestrator">Orchestrator</option>
+                    <option value="mcp">MCP Tool Runner</option>
+                  </select>
+                </label>
+
+                <label className="kp-field">
+                  <span>Execution Provider</span>
+                  <select
+                    className="cc-select"
+                    value={studioProvider}
+                    disabled={Boolean(studioEditingId)}
+                    onChange={(e) => setStudioProvider(e.target.value as AgentProvider)}
+                  >
+                    <option value="herdr">Herdr Fabric</option>
+                    <option value="claude_code">Claude Code</option>
+                    <option value="codex">Codex CLI</option>
+                    <option value="openhands">OpenHands</option>
+                    <option value="mcp">MCP Agent</option>
+                  </select>
+                </label>
+
+                <label className="kp-field">
+                  <span>Preferred CLI</span>
+                  <select
+                    className="cc-select cc-mono"
+                    value={studioCliId}
+                    onChange={(e) => setStudioCliId(e.target.value)}
+                  >
+                    <option value="">Inherit Vertical</option>
+                    {runtime.herdrCatalog.map((cli) => (
+                      <option key={cli.id} value={cli.id}>
+                        {cli.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="kp-form-grid-2">
+                <label className="kp-field">
+                  <span>Vertical Domain</span>
+                  <select
+                    className="cc-select"
+                    value={studioVerticalId}
+                    onChange={(e) => setStudioVerticalId(e.target.value)}
+                  >
+                    <option value="">Generalist</option>
+                    {verticals.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.code} · {v.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="kp-field">
+                  <span>Workspace Project Scope</span>
+                  <select
+                    className="cc-select"
+                    value={studioProjectId}
+                    onChange={(e) => setStudioProjectId(e.target.value)}
+                  >
+                    <option value="">All Projects</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.key})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="kp-field">
+                <span style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                  <span>System Instructions &amp; Guardrails</span>
+                  <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+                    {AGENT_PROMPT_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="kp-ag-text-link"
+                        onClick={() => setStudioPrompt(preset.prompt)}
+                      >
+                        + {preset.label}
+                      </button>
+                    ))}
+                  </span>
+                </span>
+                <textarea
+                  className="cc-textarea"
+                  rows={3}
+                  placeholder="Custom system prompt, safety boundaries, and Brain integration guidelines…"
+                  value={studioPrompt}
+                  onChange={(e) => setStudioPrompt(e.target.value)}
+                />
+              </div>
+
+              {/* Tools & Capabilities */}
+              <div className="kp-field">
+                <span>Capabilities &amp; Tools ({studioTools.length})</span>
+                <div className="kp-studio-pick-grid">
+                  {Array.from(new Set([...AGENT_TOOL_PRESETS, ...studioTools])).map((tool) => {
+                    const active = studioTools.includes(tool);
+                    return (
+                      <button
+                        key={tool}
+                        type="button"
+                        className={`kp-toggle-chip cc-mono${active ? ' active' : ''}`}
+                        onClick={() => toggleChip(studioTools, tool, setStudioTools)}
+                      >
+                        {tool}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="kp-inline-form" style={{ marginTop: 4 }}>
+                  <input
+                    className="cc-input cc-mono"
+                    placeholder="Add custom tool tag…"
+                    value={studioToolInput}
+                    onChange={(e) => setStudioToolInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addCustomStudioTool();
+                      }
+                    }}
+                  />
+                  <button type="button" className="cc-btn cc-btn-sm" onClick={addCustomStudioTool}>
+                    <Plus size={12} /> Add
+                  </button>
+                </div>
+              </div>
+
+              {/* Skills / MCPs / Plugins assignment */}
+              {runtime.governorSkills.length > 0 && (
+                <div className="kp-field">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Sparkles size={11} style={{ color: 'var(--cc-accent)' }} />
+                    Skills ({studioSkills.length})
+                  </span>
+                  <div className="kp-studio-pick-grid">
+                    {runtime.governorSkills.slice(0, 14).map((sk) => {
+                      const active = studioSkills.includes(sk.slug);
+                      return (
+                        <button
+                          key={sk.id}
+                          type="button"
+                          className={`kp-toggle-chip${active ? ' active' : ''}`}
+                          onClick={() => toggleChip(studioSkills, sk.slug, setStudioSkills)}
+                        >
+                          {sk.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {runtime.storeMcpServers.length > 0 && (
+                <div className="kp-field">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Plug size={11} style={{ color: 'var(--kp-blue-bright)' }} />
+                    MCP Servers ({studioMcps.length})
+                  </span>
+                  <div className="kp-studio-pick-grid">
+                    {runtime.storeMcpServers.map((srv) => {
+                      const active = studioMcps.includes(srv.id);
+                      return (
+                        <button
+                          key={srv.id}
+                          type="button"
+                          className={`kp-toggle-chip${active ? ' active' : ''}`}
+                          onClick={() => toggleChip(studioMcps, srv.id, setStudioMcps)}
+                        >
+                          {srv.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {runtime.storePlugins.length > 0 && (
+                <div className="kp-field">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Puzzle size={11} style={{ color: 'var(--cc-accent)' }} />
+                    Plugins ({studioPlugins.length})
+                  </span>
+                  <div className="kp-studio-pick-grid">
+                    {runtime.storePlugins.map((plg) => {
+                      const active = studioPlugins.includes(plg.id);
+                      return (
+                        <button
+                          key={plg.id}
+                          type="button"
+                          className={`kp-toggle-chip${active ? ' active' : ''}`}
+                          onClick={() => toggleChip(studioPlugins, plg.id, setStudioPlugins)}
+                        >
+                          {plg.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="kp-form-grid-2">
+                <label className="kp-field">
+                  <span>Max Concurrent Runs</span>
+                  <input
+                    type="number"
+                    className="cc-input cc-mono"
+                    min={1}
+                    max={20}
+                    value={studioMaxRuns}
+                    onChange={(e) => setStudioMaxRuns(Math.max(1, Number(e.target.value) || 1))}
+                  />
+                </label>
+                <label className="kp-field">
+                  <span>Max Cost / Run (USD)</span>
+                  <input
+                    type="number"
+                    step="0.5"
+                    className="cc-input cc-mono"
+                    min={0.25}
+                    max={200}
+                    value={studioMaxCost}
+                    onChange={(e) => setStudioMaxCost(Math.max(0.25, Number(e.target.value) || 1))}
+                  />
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap', paddingTop: 6 }}>
+                <button
+                  type="submit"
+                  className="cc-btn cc-btn-sm"
+                  disabled={studioSaving || studioName.trim().length < 2}
+                >
+                  <Check size={13} />
+                  <span>{studioSaving ? 'Saving…' : studioEditingId ? 'Save Changes' : 'Save Agent'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-primary cc-btn-sm"
+                  disabled={studioSaving || studioName.trim().length < 2 || !runtime.canManage}
+                  onClick={() => void handleSaveStudioAgent(true)}
+                >
+                  <Play size={13} />
+                  <span>{studioEditingId ? 'Save & Launch Pane' : 'Create & Launch Pane'}</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
 
       {activeTab === 'agents' && (
         <AgentsRunsView

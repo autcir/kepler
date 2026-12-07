@@ -6,7 +6,7 @@ export interface WorkspaceUpdateInfo {
   update?: {
     version: string;
     url: string;
-    verifiedInstallationAvailable: boolean;
+    verifiedInstallationAvailable?: boolean;
   };
 }
 
@@ -15,28 +15,20 @@ export interface GitHubWorkspace {
     nameWithOwner: string;
     url: string;
     description?: string;
-    hasIssuesEnabled?: boolean;
+    hasIssuesEnabled: boolean;
   };
   pulls: Array<{ number: number; title: string; state: string; url: string }>;
   issues: Array<{ number: number; title: string; state: string; url: string }>;
-  runs: Array<{ displayTitle: string; status: string; conclusion?: string | null; url: string }>;
+  runs: Array<{ displayTitle: string; status: string; conclusion?: string; url: string }>;
 }
 
 export interface DockerContainer {
   ID: string;
   Names: string;
   Image: string;
-  State: string;
   Status: string;
+  State: string;
   Ports?: string;
-}
-
-export interface OpenVsxExtension {
-  namespace: string;
-  name: string;
-  version: string;
-  title: string;
-  description: string;
 }
 
 export interface McpRegistryEntry {
@@ -47,31 +39,37 @@ export interface McpRegistryEntry {
   remote?: string;
 }
 
-export type ComparableReleaseVersion = [number, number, number, number];
-
-export function releaseVersion(raw: string): ComparableReleaseVersion | null {
-  const match = raw.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/);
-  if (!match) return null;
-  return [
-    Number(match[1]),
-    Number(match[2]),
-    Number(match[3]),
-    match[4] !== undefined ? Number(match[4]) : Infinity,
-  ];
+export interface OpenVsxExtension {
+  namespace: string;
+  name: string;
+  version: string;
+  title: string;
+  description: string;
 }
 
-export function compareReleaseVersions(a: ComparableReleaseVersion, b: ComparableReleaseVersion): number {
-  for (let i = 0; i < 4; i += 1) {
-    if (a[i] !== b[i]) return a[i] - b[i];
+export type ComparableVersion = [number, number, number, number, string];
+
+export function releaseVersion(raw: string): ComparableVersion | null {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([a-zA-Z0-9.-]+))?$/.exec(raw.trim());
+  if (!m) return null;
+  const pre = m[4] ?? '';
+  const preRank = pre ? 0 : Infinity;
+  return [Number(m[1]), Number(m[2]), Number(m[3]), preRank, pre];
+}
+
+export function compareReleaseVersions(a: ComparableVersion, b: ComparableVersion): number {
+  for (let i = 0; i < 4; i++) {
+    if (a[i] !== b[i]) return (a[i] as number) - (b[i] as number);
   }
-  return 0;
+  if (a[4] === b[4]) return 0;
+  return a[4] < b[4] ? -1 : 1;
 }
 
 export function workspaceAppImageNames(version: string): string[] {
   return [
-    `Kepler-${version}.AppImage`,
     `Kepler-${version}-x86_64.AppImage`,
-    `kepler-${version}.AppImage`,
+    `Kepler-${version}.AppImage`,
     `kepler-${version}-x86_64.AppImage`,
+    `kepler-${version}.AppImage`,
   ];
 }

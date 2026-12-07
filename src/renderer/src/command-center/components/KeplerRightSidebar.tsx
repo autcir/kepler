@@ -10,17 +10,20 @@ import {
   Cpu,
   Download,
   ExternalLink,
+  Eye,
   FileCode2,
   FolderGit2,
   GitBranch,
   Layers,
   LayoutGrid,
   Maximize2,
+  MessageSquare,
   Minimize2,
   PanelRightClose,
   Play,
   Plug,
   Plus,
+  Puzzle,
   Radio,
   RefreshCw,
   Search,
@@ -52,6 +55,7 @@ import type {
   Task,
   TaskStatus,
 } from '../../../../shared/commandCenter';
+import type { InstalledMcpServer, InstalledPlugin } from '../../../../shared/storeCatalog';
 import type { McpRegistryEntry } from '../../../../shared/workspaceTools';
 import { humanStatus } from '../agentManagerHelpers';
 import { api, type ClientGitWorktree } from '../apiClient';
@@ -77,6 +81,8 @@ export interface KeplerRightSidebarProps {
   skills: AgentSkill[];
   capabilities: CapabilityRegistryEntry[];
   modelRoutes: ModelRoute[];
+  storePlugins?: InstalledPlugin[];
+  storeMcpServers?: InstalledMcpServer[];
   selectedVerticalId: string;
   busy: boolean;
   canApprove: boolean;
@@ -95,7 +101,11 @@ export interface KeplerRightSidebarProps {
   onOpenBrain: (projectId?: string, sessionId?: string) => void;
   onOpenEditor: (repoPath?: string) => void;
   onOpenTerminal: () => void;
+  onOpenBrowser?: () => void;
   onOpenMarket: () => void;
+  onTogglePlugin?: (plugin: InstalledPlugin) => Promise<void>;
+  onToggleMcpServer?: (server: InstalledMcpServer) => Promise<void>;
+  onProbeMcpServer?: (server: InstalledMcpServer) => Promise<void>;
   onOpenParallelGrid?: () => void;
   onSpawnSquad?: () => void;
   onQuickLaunchAgent?: (agent: Agent) => void;
@@ -127,6 +137,8 @@ export function KeplerRightSidebar({
   skills,
   capabilities,
   modelRoutes,
+  storePlugins = [],
+  storeMcpServers = [],
   selectedVerticalId,
   busy,
   canApprove,
@@ -145,7 +157,11 @@ export function KeplerRightSidebar({
   onOpenBrain,
   onOpenEditor,
   onOpenTerminal,
+  onOpenBrowser,
   onOpenMarket,
+  onTogglePlugin,
+  onToggleMcpServer,
+  onProbeMcpServer,
   onOpenParallelGrid,
   onSpawnSquad,
   onQuickLaunchAgent,
@@ -159,7 +175,23 @@ export function KeplerRightSidebar({
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [togglingPluginId, setTogglingPluginId] = useState<string | null>(null);
+  const [togglingMcpId, setTogglingMcpId] = useState<string | null>(null);
+  const [probingMcpId, setProbingMcpId] = useState<string | null>(null);
   const fullscreenBtnRef = useRef<HTMLButtonElement | null>(null);
+  const launcherRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!launcherOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (launcherRef.current && !launcherRef.current.contains(e.target as Node)) {
+        setLauncherOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [launcherOpen]);
 
   useEffect(() => {
     if (!open && isFullscreen) setIsFullscreen(false);
@@ -569,6 +601,61 @@ export function KeplerRightSidebar({
     }
   }
 
+  async function handleTogglePluginItem(plugin: InstalledPlugin): Promise<void> {
+    setTogglingPluginId(plugin.id);
+    try {
+      if (onTogglePlugin) {
+        await onTogglePlugin(plugin);
+      } else {
+        await api.updateStorePlugin(plugin.id, { enabled: !plugin.enabled });
+        await onRefreshHerdrAndGovernor();
+        onToast(`${plugin.name} ${plugin.enabled ? 'disabled' : 'enabled'}.`);
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to toggle plugin');
+    } finally {
+      setTogglingPluginId(null);
+    }
+  }
+
+  async function handleToggleMcpItem(server: InstalledMcpServer): Promise<void> {
+    setTogglingMcpId(server.id);
+    try {
+      if (onToggleMcpServer) {
+        await onToggleMcpServer(server);
+      } else {
+        await api.updateStoreMcpServer(server.id, { enabled: !server.enabled });
+        await onRefreshHerdrAndGovernor();
+        onToast(`${server.name} ${server.enabled ? 'paused' : 'enabled'}.`);
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to toggle MCP server');
+    } finally {
+      setTogglingMcpId(null);
+    }
+  }
+
+  async function handleProbeMcpItem(server: InstalledMcpServer): Promise<void> {
+    setProbingMcpId(server.id);
+    try {
+      if (onProbeMcpServer) {
+        await onProbeMcpServer(server);
+      } else {
+        const res = await api.probeStoreMcpServer(server.id);
+        await onRefreshHerdrAndGovernor();
+        onToast(
+          res.ok
+            ? `${server.name} connected${res.latencyMs ? ` (${res.latencyMs}ms)` : ''}`
+            : `${server.name}: ${res.server.lastError || 'probe failed'}`,
+        );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to probe MCP server');
+    } finally {
+      setProbingMcpId(null);
+    }
+  }
+
   if (browserOpen && open) {
     return (
       <aside className="kp-right kp-ag-right open" style={{ width }} aria-label="Workspace preview browser">
@@ -595,9 +682,9 @@ export function KeplerRightSidebar({
       aria-hidden={!open}
       aria-label="Review, Agents, Brain, and Skills panel"
     >
-      {/* 1. Flush Underline Tab Bar with Fullscreen & Close */}
+      {/* 1. Flush Underline Tab Bar with + Quick Launcher, Fullscreen & Close */}
       <header className="kp-ag-right-head">
-        <div className="kp-ag-right-tabs" role="tablist" aria-label="Right panel tabs">
+        <div className="kp-ag-right-tabs" role="tablist" aria-label="Right panel tabs" style={{ overflowX: 'auto' }}>
           <button
             type="button"
             role="tab"
@@ -620,6 +707,15 @@ export function KeplerRightSidebar({
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'plugins'}
+            className={`kp-ag-tab ${activeTab === 'plugins' ? 'active' : ''}`}
+            onClick={() => onChangeTab('plugins')}
+          >
+            <span>Plugins</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'brain'}
             className={`kp-ag-tab ${activeTab === 'brain' ? 'active' : ''}`}
             onClick={() => onChangeTab('brain')}
@@ -638,7 +734,57 @@ export function KeplerRightSidebar({
           </button>
         </div>
 
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, position: 'relative' }} ref={launcherRef}>
+          <button
+            type="button"
+            className={`ag-icon-btn ${launcherOpen ? 'active' : ''}`}
+            onClick={() => setLauncherOpen((v) => !v)}
+            aria-label="Open panel launcher"
+            aria-expanded={launcherOpen}
+            title="Switch or launch workspace surface"
+          >
+            <Plus size={14} aria-hidden="true" />
+          </button>
+          {launcherOpen && (
+            <div className="ag-menu-popover" style={{ right: 0, left: 'auto', top: 'calc(100% + 6px)', minWidth: 210 }} role="menu">
+              <div className="ag-menu-head">Open Surface</div>
+              <button type="button" className="ag-menu-item" onClick={() => { onChangeTab('inspector'); setLauncherOpen(false); }}>
+                <span>Review &amp; File Diffs</span>
+                <FileCode2 size={13} />
+              </button>
+              <button type="button" className="ag-menu-item" onClick={() => { onChangeTab('herdr'); setLauncherOpen(false); }}>
+                <span>Subagents &amp; Worktrees</span>
+                <Bot size={13} />
+              </button>
+              <button type="button" className="ag-menu-item" onClick={() => { onChangeTab('plugins'); setLauncherOpen(false); }}>
+                <span>Plugins &amp; MCP Servers</span>
+                <Puzzle size={13} />
+              </button>
+              <button type="button" className="ag-menu-item" onClick={() => { onChangeTab('brain'); setLauncherOpen(false); }}>
+                <span>Central Brain &amp; Rules</span>
+                <Brain size={13} />
+              </button>
+              <div className="ag-menu-divider" />
+              <button type="button" className="ag-menu-item" onClick={() => { onOpenEditor(context.primaryRepo?.localPath); setLauncherOpen(false); }}>
+                <span>Code Editor</span>
+                <FileCode2 size={13} />
+              </button>
+              <button type="button" className="ag-menu-item" onClick={() => { onOpenTerminal(); setLauncherOpen(false); }}>
+                <span>Interactive Terminal</span>
+                <Terminal size={13} />
+              </button>
+              {onOpenBrowser && (
+                <button type="button" className="ag-menu-item" onClick={() => { onOpenBrowser(); setLauncherOpen(false); }}>
+                  <span>Live App Browser</span>
+                  <Eye size={13} />
+                </button>
+              )}
+              <button type="button" className="ag-menu-item" onClick={() => { onOpenAgentStudio('agent'); setLauncherOpen(false); }}>
+                <span>New Custom Agent</span>
+                <Sparkles size={13} />
+              </button>
+            </div>
+          )}
           <button
             ref={fullscreenBtnRef}
             type="button"
@@ -893,6 +1039,15 @@ export function KeplerRightSidebar({
                         </div>
                       </div>
                       <div className="kp-ag-tile-actions" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="kp-ag-mini-btn"
+                          title="Message subagent"
+                          aria-label={`Message ${session.paneId}`}
+                          onClick={() => setExpandedPaneId(isExpanded ? null : session.id)}
+                        >
+                          <MessageSquare size={11} />
+                        </button>
                         <button
                           type="button"
                           className="kp-ag-mini-btn"
@@ -1909,10 +2064,129 @@ export function KeplerRightSidebar({
               )}
               <button type="button" className="kp-ag-subtle-btn" onClick={onOpenMarket}>
                 <ExternalLink size={12} />
-                <span>Open Full Skills, MCP &amp; OpenVSX Market</span>
+                <span>Open Full Skills, MCP &amp; Plugins Store</span>
               </button>
             </section>
           )}
+        </div>
+      )}
+
+      {/* TAB 5: PLUGINS & MCP LIVE TOGGLE DECK */}
+      {activeTab === 'plugins' && (
+        <div className="kp-ag-right-scroll">
+          <section className="kp-ag-panel-sec">
+            <div className="kp-ag-sec-head">
+              <div className="kp-ag-sec-title">
+                <Puzzle size={13} style={{ color: 'var(--cc-accent)' }} />
+                <span>Installed Plugins</span>
+                <span className="kp-ag-sec-pill">
+                  {storePlugins.filter((p) => p.enabled).length}/{storePlugins.length}
+                </span>
+              </div>
+              <button type="button" className="kp-ag-text-link" onClick={onOpenMarket}>
+                Manage Store
+              </button>
+            </div>
+
+            {storePlugins.length === 0 ? (
+              <p className="kp-empty-note">
+                No IDE/agent plugins installed yet. Open the Plugins &amp; Store catalog to install or create custom plugins.
+              </p>
+            ) : (
+              <div className="kp-ag-flat-list">
+                {storePlugins.map((plugin) => (
+                  <div key={plugin.id} className="kp-ag-flat-item">
+                    <div className="kp-ag-kv-row">
+                      <span className="kp-ag-truncate" style={{ fontWeight: 600, color: 'var(--cc-text)' }}>
+                        {plugin.name}
+                      </span>
+                      <button
+                        type="button"
+                        className={`kp-ag-policy-toggle ${plugin.enabled ? 'on' : 'off'}`}
+                        disabled={!canGovern || togglingPluginId === plugin.id}
+                        onClick={() => void handleTogglePluginItem(plugin)}
+                      >
+                        {togglingPluginId === plugin.id ? '…' : plugin.enabled ? 'Enabled' : 'Paused'}
+                      </button>
+                    </div>
+                    <div className="kp-meta-line">
+                      <span>{plugin.publisher}</span>
+                      <span>·</span>
+                      <span className="cc-mono">v{plugin.version}</span>
+                      <span>·</span>
+                      <span>{plugin.category}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="kp-ag-panel-sec">
+            <div className="kp-ag-sec-head">
+              <div className="kp-ag-sec-title">
+                <Plug size={13} style={{ color: 'var(--kp-blue-bright)' }} />
+                <span>MCP Servers</span>
+                <span className="kp-ag-sec-pill">
+                  {storeMcpServers.filter((s) => s.enabled).length}/{storeMcpServers.length}
+                </span>
+              </div>
+              <button type="button" className="kp-ag-text-link" onClick={() => onChangeTab('market')}>
+                Skills &amp; Registry
+              </button>
+            </div>
+
+            {storeMcpServers.length === 0 ? (
+              <p className="kp-empty-note">
+                No MCP servers installed yet. Add custom or curated MCP servers in Plugins &amp; Store.
+              </p>
+            ) : (
+              <div className="kp-ag-flat-list">
+                {storeMcpServers.map((srv) => (
+                  <div key={srv.id} className="kp-ag-flat-item">
+                    <div className="kp-ag-kv-row">
+                      <span className="kp-ag-truncate" style={{ fontWeight: 600, color: 'var(--cc-text)' }}>
+                        {srv.name}
+                      </span>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="kp-ag-mini-btn"
+                          disabled={!canGovern || probingMcpId === srv.id}
+                          onClick={() => void handleProbeMcpItem(srv)}
+                          title="Probe live MCP tools"
+                        >
+                          {probingMcpId === srv.id ? '…' : 'Probe'}
+                        </button>
+                        <button
+                          type="button"
+                          className={`kp-ag-policy-toggle ${srv.enabled ? 'on' : 'off'}`}
+                          disabled={!canGovern || togglingMcpId === srv.id}
+                          onClick={() => void handleToggleMcpItem(srv)}
+                        >
+                          {togglingMcpId === srv.id ? '…' : srv.enabled ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="kp-meta-line">
+                      <span className="cc-mono">{srv.transport}</span>
+                      <span>·</span>
+                      <span>{srv.tools.length} tools</span>
+                      <span>·</span>
+                      <span style={{ color: srv.status === 'connected' ? 'var(--cc-ok)' : srv.status === 'error' ? 'var(--cc-danger)' : 'var(--cc-text-3)' }}>
+                        {srv.status}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button type="button" className="kp-ag-subtle-btn" onClick={onOpenMarket}>
+              <Plus size={12} />
+              <span>Add Plugins, Skills &amp; MCP Servers</span>
+            </button>
+          </section>
         </div>
       )}
 
