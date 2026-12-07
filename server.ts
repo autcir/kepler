@@ -5,9 +5,10 @@ import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import { createApiRouter } from './src/server/api';
 import { AutonomousGovernorDaemon } from './src/server/autonomous/daemon';
 import { startMorningBenchFromEnv } from './src/server/brain/morningBench';
+import { attachPtyWebSocketServer } from './src/server/execution/webPtyWs';
 import { HerdrLiveMonitor } from './src/server/integrations/herdrLiveMonitor';
 import { shutdownMcpStdioPool } from './src/server/integrations/mcpStdio';
-import { configureVaultKeyFile, isLoopbackBindHost } from './src/server/security';
+import { configureVaultKeyFile, isLoopbackBindHost, SessionManager } from './src/server/security';
 import { CommandCenterStore } from './src/server/store';
 
 function resolveServerArgs(): { port: number; host: string } {
@@ -111,7 +112,8 @@ async function startServer(): Promise<void> {
       `[Kepler] Host workspace controls are disabled because the server binds ${host}. Set KEPLER_ALLOW_HOST_WORKSPACE=true only on a machine you control.`,
     );
   }
-  app.use('/api/v1', createApiRouter(store, undefined, daemon, { allowHostWorkspace }));
+  const sessions = new SessionManager(store.sqlite);
+  app.use('/api/v1', createApiRouter(store, sessions, daemon, { allowHostWorkspace }));
 
   const isProd = process.env.NODE_ENV === 'production';
   const webDist = resolve(process.cwd(), 'out', 'web');
@@ -192,6 +194,13 @@ export class ErrorOverlay extends HTMLElement {}
 
   const httpServer = app.listen(port, host, () => {
     console.log(`[AutCir DevOps Command Center] Listening on http://${host}:${port}`);
+  });
+  attachPtyWebSocketServer({
+    httpServer,
+    store,
+    sessions,
+    allowHostWorkspace,
+    isAllowedOrigin,
   });
 
   let shuttingDown = false;

@@ -47,6 +47,7 @@ import {
 } from '../agentManagerHelpers';
 import { buildArtifactVersions, downloadTextArtifact } from '../uiPrimitives';
 import { StepStateBadge } from '../components/UiStates';
+import type { ClientSessionTelemetry } from '../apiClient';
 
 export type InspectorTab = 'artifacts' | 'capabilities' | 'models' | 'mandates' | 'reliability';
 type ArtifactDocTab = 'plan' | 'tasks' | 'evidence' | 'gate';
@@ -78,6 +79,7 @@ interface Props {
   comments: ArtifactComment[];
   browserEvidenceRevision: number;
   reviewDestination: HerdrSession | null;
+  streamTelemetry?: ClientSessionTelemetry | null;
   onAddComment: (targetKey: string, targetLabel: string, body: string) => Promise<boolean>;
   onSendCommentToAgent: (comment: ArtifactComment) => Promise<void>;
   onRunStepOnHerdr: (step: OrchestrationStep) => Promise<void>;
@@ -495,6 +497,38 @@ export function AgentManagerInspector(props: Props): ReactElement {
       <div className="ag-right-scroll">
         {inspectorTab === 'artifacts' && (
           <div key={`${artifactTab}-${selectedVersion}`} className="kp-artifact-content">
+            {props.streamTelemetry && props.streamTelemetry.turnCount > 0 && (
+              <details className="kp-telemetry-strip">
+                <summary className="kp-telemetry-summary">
+                  <span>Session Telemetry</span>
+                  <span className="cc-mono cc-num">
+                    {props.streamTelemetry.turnCount} turn{props.streamTelemetry.turnCount === 1 ? '' : 's'} ·{' '}
+                    {(props.streamTelemetry.totalInputTokens + props.streamTelemetry.totalOutputTokens).toLocaleString()} tok · $
+                    {props.streamTelemetry.estimatedCostUsd.toFixed(4)}
+                  </span>
+                </summary>
+                <div className="kp-telemetry-grid cc-mono cc-num">
+                  <div>
+                    <span className="kp-telemetry-lbl">Tools</span>
+                    <strong>{props.streamTelemetry.toolCallCount}</strong>
+                  </div>
+                  <div>
+                    <span className="kp-telemetry-lbl">In / Out</span>
+                    <strong>
+                      {props.streamTelemetry.totalInputTokens.toLocaleString()} / {props.streamTelemetry.totalOutputTokens.toLocaleString()}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="kp-telemetry-lbl">Latency</span>
+                    <strong>{(props.streamTelemetry.totalDurationMs / 1000).toFixed(1)}s</strong>
+                  </div>
+                  <div>
+                    <span className="kp-telemetry-lbl">Providers</span>
+                    <strong>{props.streamTelemetry.providers.join(', ') || 'gemini'}</strong>
+                  </div>
+                </div>
+              </details>
+            )}
             {/* SUB-TAB 1: implementation_plan.md DOCUMENT WITH INLINE COMMENTS */}
             {artifactTab === 'plan' && (
               <>

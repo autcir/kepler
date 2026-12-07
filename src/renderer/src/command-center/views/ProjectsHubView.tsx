@@ -70,7 +70,7 @@ export function ProjectsHubView({
         >
           <FolderKanban size={14} aria-hidden="true" />
           <span>Projects</span>
-          <span className="kp-hub-tab-count">{projects.length}</span>
+          <span className="kp-hub-tab-count cc-num">{projects.length}</span>
         </button>
         <button
           type="button"
@@ -81,7 +81,7 @@ export function ProjectsHubView({
         >
           <FolderGit2 size={14} aria-hidden="true" />
           <span>Repositories</span>
-          <span className="kp-hub-tab-count">{repositories.length}</span>
+          <span className="kp-hub-tab-count cc-num">{repositories.length}</span>
         </button>
         <button
           type="button"
@@ -92,7 +92,7 @@ export function ProjectsHubView({
         >
           <ListChecks size={14} aria-hidden="true" />
           <span>Tasks</span>
-          <span className="kp-hub-tab-count">{openTasksCount}</span>
+          <span className="kp-hub-tab-count cc-num">{openTasksCount}</span>
         </button>
       </div>
 

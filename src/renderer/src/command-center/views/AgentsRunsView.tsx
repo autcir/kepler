@@ -191,7 +191,7 @@ export function AgentsRunsView({
     const issuesCount = agents.filter((a) => a.status === 'error' || a.adapterStatus === 'not_implemented').length;
 
     return (
-      <div className="kp-view-page">
+      <div className={hideHeader ? 'cc-stack-md' : 'kp-view-page'}>
         {!hideHeader ? (
           <header className="kp-view-header">
             <div>
@@ -473,7 +473,7 @@ export function AgentsRunsView({
   const failedRunsCount = runs.filter((r) => r.status === 'failed' || r.status === 'stopped').length;
 
   return (
-    <div className="kp-view-page">
+    <div className={hideHeader ? 'cc-stack-md' : 'kp-view-page'}>
       {!hideHeader ? (
         <header className="kp-view-header">
           <div>

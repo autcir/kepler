@@ -2,13 +2,16 @@ import type { FormEvent } from 'react';
 import type {
   Agent,
   AgentSkill,
+  AutonomousMandate,
   CapabilityRegistryEntry,
   ClosedLoopWorkflow,
+  DaemonRuntimeState,
   HerdrCliProfile,
   HerdrMachine,
   HerdrRoutingRecommendation,
   HerdrRuntimeStatus,
   HerdrSession,
+  PortfolioReadinessReport,
   PortfolioSignal,
 } from '../../../shared/commandCenter';
 import type {
@@ -27,6 +30,7 @@ export interface MissionRuntimeBridge {
   herdrMachines: HerdrMachine[];
   herdrSessions: HerdrSession[];
   herdrAgents: Agent[];
+  activePtyCount: number;
   verticalCliBindings: Record<string, string>;
   governorSkills: AgentSkill[];
   governorCapabilities: CapabilityRegistryEntry[];
@@ -46,6 +50,9 @@ export interface MissionRuntimeBridge {
     };
     hostWorkspaceEnabled: boolean;
   } | null;
+  daemonState: (DaemonRuntimeState & { processedIdempotencyKeysCount: number }) | null;
+  mandates: AutonomousMandate[];
+  readiness: PortfolioReadinessReport | null;
   signals: PortfolioSignal[];
   workflows: ClosedLoopWorkflow[];
   selectedPlanIdForRoute: string;
@@ -73,9 +80,12 @@ export interface MissionRuntimeBridge {
   onRoutePlanToHerdr: (planId: string, spawnSessions: boolean) => Promise<void>;
   onRegisterHerdrCli: (cliId: string) => Promise<void>;
   onFocusHerdrSession: (session: HerdrSession) => void;
+  onFocusGridSession: (session: HerdrSession) => void;
   onAuthorizeWorkflow: (workflowId: string, decision: 'approve' | 'reject') => Promise<void>;
   onOpenMissionItem: (kind: 'workflow' | 'plan' | 'chat', id: string) => void;
   onOpenMandates: () => void;
+  onDaemonControl: (body: { enabled?: boolean; action?: 'tick'; forceDue?: boolean }) => Promise<void>;
+  onCrashRecovery: () => Promise<void>;
   onRefreshMission: () => Promise<void>;
   onRefreshStore: () => Promise<void>;
 }

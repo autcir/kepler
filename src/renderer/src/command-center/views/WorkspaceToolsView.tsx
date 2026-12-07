@@ -1,6 +1,5 @@
 import { WORKSPACE_AUTO_UPDATE_KEY } from '../../../../shared/workspaceTools';
 import { OpenVsxCatalog } from './OpenVsxCatalog';
-import { McpCatalog } from './McpCatalog';
 import { useId, useState, type FormEvent } from 'react';
 import { api } from '../apiClient';
 import { ConfirmDialog, EmptyStateCard, ErrorStateCard } from '../components/UiStates';
@@ -186,12 +185,7 @@ export function WorkspaceToolsView({
             </section>
           )}
 
-          {showCatalogs && (
-            <>
-              <McpCatalog />
-              <OpenVsxCatalog />
-            </>
-          )}
+          {showCatalogs && <OpenVsxCatalog />}
 
           {showUpdates && (
             <section className="cc-panel" aria-labelledby="vdo-updates-heading">
@@ -338,7 +332,7 @@ export function WorkspaceToolsView({
         title={pendingConfirm?.title ?? ''}
         description={pendingConfirm?.description ?? ''}
         confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
-        tone={pendingConfirm?.tone ?? 'default'}
+        tone={pendingConfirm?.tone ?? 'primary'}
         busy={installingUpdate || dockerBusy}
         onCancel={() => setPendingConfirm(null)}
         onConfirm={async () => {

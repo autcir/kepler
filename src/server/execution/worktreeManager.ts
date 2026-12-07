@@ -200,6 +200,104 @@ export function removeIsolatedWorktree(
   }
 }
 
+export function getIsolatedWorktreeDiff(
+  repoRoot: string,
+  worktreePath: string,
+): { ok: true; branch: string; mainBranch: string; status: string; diff: string; commitCount: number } | { ok: false; error: string } {
+  const root = resolve(repoRoot);
+  const container = resolve(root, '.kepler-worktrees');
+  const target = resolve(worktreePath);
+  if (!target.startsWith(container + sep) || !existsSync(target)) {
+    return { ok: false, error: 'Worktree must reside inside .kepler-worktrees/ and exist on disk.' };
+  }
+  try {
+    const mainBranch =
+      execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 }).trim() || 'main';
+    const branch =
+      execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: target, encoding: 'utf8', timeout: 3000 }).trim() || 'HEAD';
+    const status = execFileSync('git', ['status', '--short'], { cwd: target, encoding: 'utf8', timeout: 3000 }).trim();
+    const uncommittedDiff = execFileSync('git', ['diff', 'HEAD'], { cwd: target, encoding: 'utf8', timeout: 4000 });
+    let branchDiff = '';
+    let commitCount = 0;
+    try {
+      const countRaw = execFileSync('git', ['rev-list', '--count', `${mainBranch}..${branch}`], {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 3000,
+      }).trim();
+      commitCount = Number.parseInt(countRaw, 10) || 0;
+      if (commitCount > 0) {
+        branchDiff = execFileSync('git', ['diff', `${mainBranch}...${branch}`], {
+          cwd: root,
+          encoding: 'utf8',
+          timeout: 4000,
+        });
+      }
+    } catch {
+      // Branch may be unborn or detached; fall back to working tree diff
+    }
+    const combinedDiff = [branchDiff.trim(), uncommittedDiff.trim()].filter(Boolean).join('\n\n').slice(0, 80_000);
+    return {
+      ok: true,
+      branch,
+      mainBranch,
+      status,
+      diff: combinedDiff,
+      commitCount,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message.slice(0, 240) : 'Failed to inspect worktree diff.' };
+  }
+}
+
+export function mergeIsolatedWorktree(
+  repoRoot: string,
+  worktreePath: string,
+  commitMessage?: string,
+): { ok: true; mergedBranch: string; mainBranch: string; output: string } | { ok: false; error: string } {
+  const root = resolve(repoRoot);
+  const container = resolve(root, '.kepler-worktrees');
+  const target = resolve(worktreePath);
+  if (!target.startsWith(container + sep) || !existsSync(target)) {
+    return { ok: false, error: 'Only Kepler-managed worktrees under .kepler-worktrees/ can be merged.' };
+  }
+  try {
+    const mainStatus = execFileSync('git', ['status', '--short'], { cwd: root, encoding: 'utf8', timeout: 3000 }).trim();
+    if (mainStatus) {
+      return { ok: false, error: 'Main checkout has uncommitted changes. Commit or stash before merging worktree.' };
+    }
+    const wtStatus = execFileSync('git', ['status', '--short'], { cwd: target, encoding: 'utf8', timeout: 3000 }).trim();
+    if (wtStatus) {
+      execFileSync('git', ['add', '-A'], { cwd: target, encoding: 'utf8', timeout: 5000 });
+      execFileSync(
+        'git',
+        ['commit', '-m', (commitMessage || 'chore(kepler): checkpoint isolated worktree changes').slice(0, 120)],
+        { cwd: target, encoding: 'utf8', timeout: 5000 },
+      );
+    }
+    const mainBranch =
+      execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 3000 }).trim() || 'main';
+    const branch =
+      execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: target, encoding: 'utf8', timeout: 3000 }).trim();
+    if (!branch || branch === 'HEAD' || branch === mainBranch) {
+      return { ok: false, error: 'Worktree must be on a named feature branch distinct from main checkout.' };
+    }
+    const output = execFileSync('git', ['merge', '--no-ff', branch, '-m', `Merge isolated worktree branch ${branch}`], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 8000,
+    }).trim();
+    return {
+      ok: true,
+      mergedBranch: branch,
+      mainBranch,
+      output: output || `Merged ${branch} into ${mainBranch}`,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message.slice(0, 240) : 'Worktree merge failed.' };
+  }
+}
+
 export async function cloneRepositoryIntoWorkspace(
   baseClonesDir: string,
   rawUrl: string,

@@ -3,16 +3,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'vitest';
-import { compactConversationHistory, getBrainToolSchemas } from './llmStream';
+import { compactConversationHistory, executeAgentTool, formatRateLimitHint, getBrainToolSchemas } from './llmStream';
 import { dispatchOperationalAlert, emitOtelSpan } from '../integrations/telemetryAndAlerts';
 import { CommandCenterStore } from '../store';
+import { restoreCheckpointToDisk } from '../execution/worktreeManager';
 
 describe('llmStream tool schema parity & history compaction', () => {
-  it('derives identical 13-tool definitions across Gemini, Anthropic, and OpenAI schemas', () => {
+  it('derives identical 18-tool definitions across Gemini, Anthropic, and OpenAI schemas', () => {
     const schemas = getBrainToolSchemas();
-    assert.equal(schemas.gemini.length, 13);
-    assert.equal(schemas.anthropic.length, 13);
-    assert.equal(schemas.openai.length, 13);
+    assert.equal(schemas.gemini.length, 18);
+    assert.equal(schemas.anthropic.length, 18);
+    assert.equal(schemas.openai.length, 18);
 
     const geminiNames = schemas.gemini.map((t) => t.name);
     const anthropicNames = schemas.anthropic.map((t) => t.name);
@@ -20,6 +21,11 @@ describe('llmStream tool schema parity & history compaction', () => {
 
     assert.deepEqual(geminiNames, anthropicNames);
     assert.deepEqual(geminiNames, openAiNames);
+    assert.ok(geminiNames.includes('create_file'));
+    assert.ok(geminiNames.includes('apply_patch'));
+    assert.ok(geminiNames.includes('run_tests'));
+    assert.ok(geminiNames.includes('spawn_subagent'));
+    assert.ok(geminiNames.includes('discover_mcp_tools'));
 
     for (let i = 0; i < schemas.gemini.length; i += 1) {
       const gProps = Object.keys(schemas.gemini[i].parameters?.properties ?? {}).sort();
@@ -36,6 +42,8 @@ describe('llmStream tool schema parity & history compaction', () => {
       sessionId: 'sess-1',
       role: (idx % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
       content: `Turn ${idx} message content`,
+      toolCalls: [],
+      artifacts: [],
       createdAt: new Date(1700000000000 + idx * 1000).toISOString(),
     }));
 
@@ -43,6 +51,78 @@ describe('llmStream tool schema parity & history compaction', () => {
     assert.equal(compacted.compactedCount, 8);
     assert.equal(compacted.turns.length, 7);
     assert.ok(compacted.turns[0].content.includes('Compacted Conversation Memory — 8 earlier turn(s) summarized'));
+  });
+
+  it('executes create_file and apply_patch safely with checkpoints & confinement, and rewinds cleanly', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-tools-'));
+    const repoRoot = path.join(tmpDir, 'repo');
+    fs.mkdirSync(repoRoot, { recursive: true });
+    const store = new CommandCenterStore(path.join(tmpDir, 'state.json'));
+    const emitted: unknown[] = [];
+
+    try {
+      const ctx = {
+        localRoot: repoRoot,
+        repoFullName: 'local/test',
+        store,
+        sessionId: 'sess-tools',
+        turnId: 'turn-tools',
+        emitArtifact: (art: unknown) => emitted.push(art),
+      };
+
+      // Reject .env traversal
+      const blocked = await executeAgentTool('create_file', { filePath: '.env.local', content: 'SECRET=1' }, ctx);
+      assert.equal(blocked.ok, false);
+
+      // Create confined file
+      const created = await executeAgentTool(
+        'create_file',
+        { filePath: 'src/hello.ts', content: 'export const n = 1;\n', summary: 'Create hello.ts' },
+        ctx,
+      );
+      assert.equal(created.ok, true);
+      const cpCreate = String(created.output.checkpointId);
+      assert.equal(fs.readFileSync(path.join(repoRoot, 'src/hello.ts'), 'utf8'), 'export const n = 1;\n');
+
+      // Apply patch with checkpoint
+      const patched = await executeAgentTool(
+        'apply_patch',
+        {
+          filePath: 'src/hello.ts',
+          summary: 'Bump value to 2',
+          before: 'export const n = 1;',
+          after: 'export const n = 2;',
+        },
+        ctx,
+      );
+      assert.equal(patched.ok, true);
+      assert.equal(emitted.length, 2);
+      assert.equal(fs.readFileSync(path.join(repoRoot, 'src/hello.ts'), 'utf8'), 'export const n = 2;\n');
+
+      // Rewind to before patch
+      const rewind1 = restoreCheckpointToDisk({
+        sqlite: store.sqlite,
+        repoRoot,
+        checkpointId: String(patched.output.checkpointId),
+      });
+      assert.equal(rewind1.ok, true);
+      assert.equal(fs.readFileSync(path.join(repoRoot, 'src/hello.ts'), 'utf8'), 'export const n = 1;\n');
+
+      // Rewind to before create removes file
+      const rewind0 = restoreCheckpointToDisk({ sqlite: store.sqlite, repoRoot, checkpointId: cpCreate });
+      assert.equal(rewind0.ok, true);
+      assert.equal(fs.existsSync(path.join(repoRoot, 'src/hello.ts')), false);
+    } finally {
+      store.sqlite.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('detects 429/503 rate limits and extracts retry-after / reset hints', () => {
+    const rl = formatRateLimitHint(429, { get: (k) => (k === 'retry-after' ? '12' : null) });
+    assert.equal(rl.isRateLimited, true);
+    assert.ok(rl.hint.includes('retry after 12s'));
+    assert.equal(formatRateLimitHint(200, null).isRateLimited, false);
   });
 });
 

@@ -82,7 +82,7 @@ const DELIVERY_ORDER: Record<string, number> = {
 };
 
 const QUICK_PROMPTS = [
-  'Implementa autenticazione refresh token con API backend, migrazione database, UI frontend e test QA',
+  'Implement refresh token auth with backend API, database migration, frontend UI, and QA tests',
   'Deploy payment auth service to production and rotate JWT secret keys',
   'Audit frontend accessibility, responsive layout, and XSS markdown rendering',
 ];

@@ -1,24 +1,17 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
-  Activity,
   BookOpen,
   Bot,
   Brain,
   Check,
-  CheckSquare,
   ChevronDown,
   ChevronRight,
-  Code2,
-  FileText,
   Folder,
-  FolderGit2,
   FolderKanban,
   FolderOpen,
   GitFork,
   Inbox,
-  Layers,
   LayoutDashboard,
-  LayoutGrid,
   LogOut,
   MessageSquare,
   MoreHorizontal,
@@ -29,16 +22,11 @@ import {
   Pin,
   Play,
   Plus,
-  Scale,
   Search,
   Settings,
-  ShieldCheck,
-  Sliders,
-  Store,
   Terminal,
   Trash2,
   Workflow,
-  Wrench,
   X,
 } from 'lucide-react';
 import type {
@@ -68,6 +56,7 @@ export interface KeplerLeftSidebarProps {
   width: number;
   activeView: string;
   centerMode: string;
+  settingsTab?: string;
   organizationName: string;
   currentUser: UserPublic;
   userInitials: string;
@@ -105,20 +94,8 @@ export interface KeplerLeftSidebarProps {
   onSelectProject: (projectId: string | null) => void;
   onToggleGroup: (group: LeftNavGroupKey) => void;
   onSidebarFilterChange: (value: string) => void;
-  onNavigateView: (view: string) => void;
-  onSetCenterMode: (
-    mode:
-      | 'agent_thread'
-      | 'inbox'
-      | 'parallel_grid'
-      | 'herdr_fleet'
-      | 'themes'
-      | 'editor'
-      | 'workflows'
-      | 'workspace_tools'
-      | 'marketplace'
-      | 'repo_study',
-  ) => void;
+  onNavigateView: (view: string, tab?: string) => void;
+  onSetCenterMode: (mode: 'agent_thread' | 'editor' | 'workflows') => void;
   onStartNewMission: (projectId?: string, repositoryId?: string) => void;
   onOpenMission: (kind: 'workflow' | 'plan' | 'chat', id: string) => void;
   onFocusSession: (session: HerdrSession) => void;
@@ -152,12 +129,12 @@ export function KeplerLeftSidebar({
   width,
   activeView,
   centerMode,
+  settingsTab,
   organizationName,
   currentUser,
   userInitials,
   activeTheme,
   projects,
-  repositories,
   focusedProjectId,
   collapsedGroups,
   sidebarFilter,
@@ -167,9 +144,6 @@ export function KeplerLeftSidebar({
   herdrCatalog,
   herdrSessions,
   agents,
-  tasks,
-  runs,
-  skillsCount,
   attentionCount,
   selectedVerticalId,
   activeWorkflowId,
@@ -213,10 +187,6 @@ export function KeplerLeftSidebar({
   const [renameDraft, setRenameDraft] = useState('');
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
-  const openTasksCount = tasks.filter(
-    (t) => t.status !== 'done' && (!focusedProjectId || t.projectId === focusedProjectId),
-  ).length;
-
   const activeSessions = useMemo(
     () => herdrSessions.filter((s) => s.state !== 'stopped'),
     [herdrSessions],
@@ -233,20 +203,12 @@ export function KeplerLeftSidebar({
   }, [filteredVerticals, showAllVerticals, sidebarFilter, selectedVerticalId]);
 
   const isNavActive = (id: string): boolean => {
-    if (centerMode === 'module') return activeView === id;
     if (id === 'mission_control') {
       return centerMode === 'agent_thread' && !activeWorkflowId && !activePlanId && !activeStreamSessionId;
     }
     if (id === 'editor') return centerMode === 'editor';
     if (id === 'workflows') return centerMode === 'workflows';
-    if (id === 'marketplace') return centerMode === 'marketplace';
-    if (id === 'repo_study') return centerMode === 'repo_study';
-    if (id === 'workspace_tools') return centerMode === 'workspace_tools';
-    if (id === 'inbox_center') return centerMode === 'inbox';
-    if (id === 'parallel_grid') return centerMode === 'parallel_grid';
-    if (id === 'herdr_fleet') return centerMode === 'herdr_fleet';
-    if (id === 'themes') return centerMode === 'themes';
-    return false;
+    return activeView === id;
   };
 
   useEffect(() => {
@@ -296,19 +258,37 @@ export function KeplerLeftSidebar({
             type="button"
             className={`kp-nav-item ${centerMode === 'agent_thread' ? 'active' : ''}`}
             onClick={() => onStartNewMission(focusedProjectId ?? undefined)}
-            aria-label="Conversations"
-            title="Conversations"
+            aria-label="Chat"
+            title="Start conversation"
           >
             <MessageSquare size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
-            className={`kp-nav-item ${isNavActive('inbox_center') || isNavActive('inbox') ? 'active' : ''}`}
-            onClick={() => onSetCenterMode('inbox')}
+            className={`kp-nav-item ${isNavActive('inbox') ? 'active' : ''}`}
+            onClick={() => onNavigateView('inbox')}
             aria-label={attentionCount > 0 ? `Inbox (${attentionCount} pending)` : 'Inbox'}
             title="Inbox"
           >
             <Inbox size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={`kp-nav-item ${isNavActive('overview') ? 'active' : ''}`}
+            onClick={() => onNavigateView('overview')}
+            aria-label="Overview"
+            title="Overview"
+          >
+            <LayoutDashboard size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={`kp-nav-item ${isNavActive('brain') ? 'active' : ''}`}
+            onClick={() => onNavigateView('brain')}
+            aria-label="Brain"
+            title="Brain"
+          >
+            <Brain size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -321,15 +301,6 @@ export function KeplerLeftSidebar({
           </button>
           <button
             type="button"
-            className={`kp-nav-item ${isNavActive('agents') ? 'active' : ''}`}
-            onClick={() => onNavigateView('agents')}
-            aria-label="Agents"
-            title="Agents"
-          >
-            <Bot size={16} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
             className={`kp-nav-item ${isNavActive('workflows') ? 'active' : ''}`}
             onClick={() => onSetCenterMode('workflows')}
             aria-label="Workflows"
@@ -339,32 +310,40 @@ export function KeplerLeftSidebar({
           </button>
           <button
             type="button"
-            className={`kp-nav-item ${isNavActive('repo_study') || isNavActive('brain') || isNavActive('documents') ? 'active' : ''}`}
-            onClick={() => onSetCenterMode('repo_study')}
+            className={`kp-nav-item ${isNavActive('knowledge') ? 'active' : ''}`}
+            onClick={() => onNavigateView('knowledge')}
             aria-label="Knowledge"
             title="Knowledge"
           >
             <BookOpen size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={`kp-nav-item ${isNavActive('agents') ? 'active' : ''}`}
+            onClick={() => onNavigateView('agents')}
+            aria-label="Agents"
+            title="Agents"
+          >
+            <Bot size={16} aria-hidden="true" />
           </button>
         </nav>
 
         <div className="kp-left-footer" style={{ marginTop: 'auto' }}>
           <button
             type="button"
-            className={`kp-nav-item ${!collapsedGroups.backoffice ? 'active' : ''}`}
-            onClick={() => {
-              if (onExpand) onExpand();
-              if (collapsedGroups.backoffice) onToggleGroup('backoffice');
-            }}
+            className={`kp-nav-item ${isNavActive('settings') ? 'active' : ''}`}
+            onClick={() => onNavigateView('settings')}
             aria-label="Settings"
-            title="Settings and Back Office"
+            title="Settings"
           >
             <Settings size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
-            className={`ag-icon-btn kp-touch-btn ${centerMode === 'themes' ? 'active' : ''}`}
-            onClick={() => onSetCenterMode('themes')}
+            className={`ag-icon-btn kp-touch-btn ${
+              activeView === 'settings' && settingsTab === 'appearance' ? 'active' : ''
+            }`}
+            onClick={() => onNavigateView('settings', 'appearance')}
             aria-label="Themes"
             title={`Theme: ${activeTheme.name}`}
           >
@@ -428,7 +407,7 @@ export function KeplerLeftSidebar({
         />
       )}
 
-      {/* 2. Primary Navigation (max 7 items: Conversations, Inbox, Projects, Agents, Workflows, Knowledge, Settings) */}
+      {/* 2. Primary Navigation: 8 distinct product capabilities */}
       <div className="kp-ag-left-scroll" hidden={centerMode === 'editor' || centerMode === 'workflows'}>
         {showSearch && (
           <div className="kp-ag-filter-wrap">
@@ -444,7 +423,7 @@ export function KeplerLeftSidebar({
         )}
 
         <nav className="kp-nav-primary" aria-label="Primary navigation">
-          {/* 1. Conversations (New conversation on top) */}
+          {/* 1. Chat (New conversation on top) */}
           <button
             type="button"
             className={`kp-nav-item ${isNavActive('mission_control') ? 'active' : ''}`}
@@ -454,18 +433,38 @@ export function KeplerLeftSidebar({
             <span>Start conversation</span>
           </button>
 
-          {/* 2. Inbox */}
+          {/* 2. Inbox (Action Queue, Alerts, Incidents) */}
           <button
             type="button"
-            className={`kp-nav-item ${isNavActive('inbox_center') || isNavActive('inbox') ? 'active' : ''}`}
-            onClick={() => onSetCenterMode('inbox')}
+            className={`kp-nav-item ${isNavActive('inbox') ? 'active' : ''}`}
+            onClick={() => onNavigateView('inbox')}
           >
             <Inbox size={15} aria-hidden="true" />
             <span>Inbox</span>
-            {attentionCount > 0 && <span className="kp-nav-badge warn">{attentionCount}</span>}
+            {attentionCount > 0 && <span className="kp-nav-badge warn cc-num">{attentionCount}</span>}
           </button>
 
-          {/* 3. Projects */}
+          {/* 3. Overview (System Health & Engineering Posture) */}
+          <button
+            type="button"
+            className={`kp-nav-item ${isNavActive('overview') ? 'active' : ''}`}
+            onClick={() => onNavigateView('overview')}
+          >
+            <LayoutDashboard size={15} aria-hidden="true" />
+            <span>Overview</span>
+          </button>
+
+          {/* 4. Brain (Cognitive Strategy & Orchestration) */}
+          <button
+            type="button"
+            className={`kp-nav-item ${isNavActive('brain') ? 'active' : ''}`}
+            onClick={() => onNavigateView('brain')}
+          >
+            <Brain size={15} aria-hidden="true" />
+            <span>Brain</span>
+          </button>
+
+          {/* 5. Projects (Projects, Repositories, Tasks) */}
           <button
             type="button"
             className={`kp-nav-item ${isNavActive('projects') ? 'active' : ''}`}
@@ -473,21 +472,10 @@ export function KeplerLeftSidebar({
           >
             <FolderKanban size={15} aria-hidden="true" />
             <span>Projects</span>
-            {projects.length > 0 && <span className="kp-nav-badge">{projects.length}</span>}
+            {projects.length > 0 && <span className="kp-nav-badge cc-num">{projects.length}</span>}
           </button>
 
-          {/* 4. Agents (toggles specialists list or opens Agents view) */}
-          <button
-            type="button"
-            className={`kp-nav-item ${isNavActive('agents') ? 'active' : ''}`}
-            onClick={() => onNavigateView('agents')}
-          >
-            <Bot size={15} aria-hidden="true" />
-            <span>Agents</span>
-            <span className="kp-nav-badge">{agents.length + filteredVerticals.length}</span>
-          </button>
-
-          {/* 5. Workflows */}
+          {/* 6. Workflows (DAG Pipeline Builder) */}
           <button
             type="button"
             className={`kp-nav-item ${isNavActive('workflows') ? 'active' : ''}`}
@@ -497,14 +485,25 @@ export function KeplerLeftSidebar({
             <span>Workflows</span>
           </button>
 
-          {/* 6. Knowledge (Repo Study, Brain, Memory) */}
+          {/* 7. Knowledge (Codebase Study, Documents, Brain Memory) */}
           <button
             type="button"
-            className={`kp-nav-item ${isNavActive('repo_study') || isNavActive('brain') || isNavActive('documents') ? 'active' : ''}`}
-            onClick={() => onSetCenterMode('repo_study')}
+            className={`kp-nav-item ${isNavActive('knowledge') ? 'active' : ''}`}
+            onClick={() => onNavigateView('knowledge')}
           >
             <BookOpen size={15} aria-hidden="true" />
             <span>Knowledge</span>
+          </button>
+
+          {/* 8. Agents (Fleet, Verticals, Runs, Herdr CLIs, Parallel Grid) */}
+          <button
+            type="button"
+            className={`kp-nav-item ${isNavActive('agents') ? 'active' : ''}`}
+            onClick={() => onNavigateView('agents')}
+          >
+            <Bot size={15} aria-hidden="true" />
+            <span>Agents</span>
+            <span className="kp-nav-badge cc-num">{agents.length + filteredVerticals.length}</span>
           </button>
         </nav>
 
@@ -791,15 +790,6 @@ export function KeplerLeftSidebar({
                 })
               )}
 
-              <button
-                type="button"
-                className={`kp-nav-item ${isNavActive('parallel_grid') ? 'active' : ''}`}
-                onClick={() => onSetCenterMode('parallel_grid')}
-              >
-                <LayoutGrid size={14} aria-hidden="true" />
-                <span>Playground</span>
-                {activeSessions.length > 0 && <span className="kp-nav-badge">{activeSessions.length}</span>}
-              </button>
             </div>
           )}
         </section>
@@ -936,157 +926,17 @@ export function KeplerLeftSidebar({
             </div>
           )}
         </section>
-
-        {/* Expandable Settings & Back Office (all 13 Back Office views + Brain + IDE Store) */}
-        {!collapsedGroups.backoffice && (
-          <section className="kp-settings-drawer" aria-label="Settings and Back Office">
-            <div className="kp-settings-group-title">Workspace &amp; Operations</div>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('overview') ? 'active' : ''}`}
-              onClick={() => onNavigateView('overview')}
-            >
-              <LayoutDashboard size={14} aria-hidden="true" />
-              <span>Overview</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('brain') ? 'active' : ''}`}
-              onClick={() => onNavigateView('brain')}
-            >
-              <Brain size={14} aria-hidden="true" />
-              <span>Brain</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('governor') ? 'active' : ''}`}
-              onClick={() => onNavigateView('governor')}
-            >
-              <Scale size={14} aria-hidden="true" />
-              <span>Governor</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('repositories') ? 'active' : ''}`}
-              onClick={() => onNavigateView('repositories')}
-            >
-              <FolderGit2 size={14} aria-hidden="true" />
-              <span>Repositories</span>
-              <span className="kp-nav-badge">{repositories.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('tasks') ? 'active' : ''}`}
-              onClick={() => onNavigateView('tasks')}
-            >
-              <CheckSquare size={14} aria-hidden="true" />
-              <span>Tasks</span>
-              <span className="kp-nav-badge">{openTasksCount}</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('runs') ? 'active' : ''}`}
-              onClick={() => onNavigateView('runs')}
-            >
-              <Activity size={14} aria-hidden="true" />
-              <span>Runs</span>
-              <span className="kp-nav-badge">{runs.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('approvals') ? 'active' : ''}`}
-              onClick={() => onNavigateView('approvals')}
-            >
-              <ShieldCheck size={14} aria-hidden="true" />
-              <span>Approvals</span>
-              {attentionCount > 0 && <span className="kp-nav-badge warn">{attentionCount}</span>}
-            </button>
-
-            <div className="kp-settings-group-title">Engineering &amp; Tools</div>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('herdr_fleet') ? 'active' : ''}`}
-              onClick={() => onSetCenterMode('herdr_fleet')}
-            >
-              <Wrench size={14} aria-hidden="true" />
-              <span>Herdr CLIs</span>
-              <span className="kp-nav-badge">{herdrCatalog.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('editor') ? 'active' : ''}`}
-              onClick={() => onSetCenterMode('editor')}
-            >
-              <Code2 size={14} aria-hidden="true" />
-              <span>Workspace Files</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('verticals') ? 'active' : ''}`}
-              onClick={() => onNavigateView('verticals')}
-            >
-              <Layers size={14} aria-hidden="true" />
-              <span>Verticals</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('agents') ? 'active' : ''}`}
-              onClick={() => onNavigateView('agents')}
-            >
-              <Bot size={14} aria-hidden="true" />
-              <span>Agent Fleet</span>
-              <span className="kp-nav-badge">{agents.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('documents') ? 'active' : ''}`}
-              onClick={() => onNavigateView('documents')}
-            >
-              <FileText size={14} aria-hidden="true" />
-              <span>Documents</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('governance') ? 'active' : ''}`}
-              onClick={() => onNavigateView('governance')}
-            >
-              <Sliders size={14} aria-hidden="true" />
-              <span>Governance</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('workspace_tools') ? 'active' : ''}`}
-              onClick={() => onSetCenterMode('workspace_tools')}
-            >
-              <Terminal size={14} aria-hidden="true" />
-              <span>Integrations</span>
-            </button>
-            <button
-              type="button"
-              className={`kp-nav-item ${isNavActive('marketplace') ? 'active' : ''}`}
-              onClick={() => onSetCenterMode('marketplace')}
-            >
-              <Store size={14} aria-hidden="true" />
-              <span>IDE Store</span>
-              {skillsCount > 0 && <span className="kp-nav-badge">{skillsCount}</span>}
-            </button>
-          </section>
-        )}
       </div>
 
-      {/* 3. Item 7: Settings pinned at bottom */}
+      {/* 3. Settings pinned directly at footer */}
       <div className="kp-ag-bottom-stack" hidden={centerMode === 'editor' || centerMode === 'workflows'}>
         <button
           type="button"
-          className={`kp-nav-item ${!collapsedGroups.backoffice ? 'active' : ''}`}
-          aria-expanded={!collapsedGroups.backoffice}
-          onClick={() => onToggleGroup('backoffice')}
+          className={`kp-nav-item ${isNavActive('settings') ? 'active' : ''}`}
+          onClick={() => onNavigateView('settings')}
         >
           <Settings size={15} aria-hidden="true" />
           <span>Settings</span>
-          <span style={{ marginLeft: 'auto', display: 'inline-flex' }} aria-hidden="true">
-            {collapsedGroups.backoffice ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-          </span>
         </button>
       </div>
 
@@ -1100,8 +950,10 @@ export function KeplerLeftSidebar({
           <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
             <button
               type="button"
-              className={`ag-icon-btn kp-touch-btn ${centerMode === 'themes' ? 'active' : ''}`}
-              onClick={() => onSetCenterMode('themes')}
+              className={`ag-icon-btn kp-touch-btn ${
+                activeView === 'settings' && settingsTab === 'appearance' ? 'active' : ''
+              }`}
+              onClick={() => onNavigateView('settings', 'appearance')}
               aria-label="Themes"
               title={`Theme: ${activeTheme.name}`}
             >

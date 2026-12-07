@@ -137,14 +137,14 @@ When creating tinted borders, glows, or hover highlights in CSS, **always** deri
 | Navigation Slot | Capability | Contents & Consolidated Tabs |
 | :--- | :--- | :--- |
 | **Chat** (`Start conversation`) | Interactive agent execution & thread history | Chat Hero (`ActiveWorkspaceCanvas`), Streaming Thread (`AntigravityThreadView`), Composer (`AntigravityComposer`), plus collapsible `Workspaces` conversation tree & `Specialists` quick-launch |
-| **Inbox** | Human-in-the-loop decisions & signals | **Action Queue** (awaiting workflows + pending EROS approvals + repository signals), **Alerts** (team notifications), **Incidents** |
+| **Inbox** | Human-in-the-loop decisions & signals | **Action Queue** (awaiting policy gate workflows + pending EROS approvals + repository signals), **Alerts** (team notifications), **Incidents** |
 | **Overview** | Executive system health & readiness | Autonomy readiness gate, org KPIs, portfolio signals, quick actions |
 | **Brain** | Cognitive orchestration & planning | 12-step DAG Planner, Isolated Workspaces & Diffs, Automated Reviews (links to Knowledge for long-term memory) |
-| **Projects** | Engineering delivery & codebase tracking | **Projects & Repos** (project specs + AST Intelligence map) & **Tasks** (task board & assignment) |
+| **Projects** | Engineering delivery & codebase tracking | **Projects**, **Repositories** (AST Project Intelligence map & codebase setup), **Tasks** (task board & assignment) |
 | **Workflows** | Visual automation & n8n relay | DAG visual node editor, execution history, live test runs, n8n draft synthesis |
 | **Knowledge** | Repository understanding & engineering memory | **Codebase Study**, **Documents** (ADRs & Runbooks), **Brain Memory** (unified 10-type memory CRUD) |
 | **Agents** | Multi-agent fleet & execution fabric | **Agents** (CRUD + launch), **Verticals** (specialist domains), **Runs** (history/logs), **Herdr CLIs** (13-CLI router), **Parallel Grid** (multi-pane wall + broadcast) |
-| **Settings** *(Footer)* | Centralized configuration & governance | **Appearance & Updates**, **Models & Bench**, **Integrations & Tools** (Vault, GitHub, Docker, MCP, OpenVSX), **Skills & Policies**, **Governance & Team** (RBAC, Budgets, Audit Log, Governor, SBOM, Traces), **Runtime & Herdr** |
+| **Settings** *(Footer)* | Centralized configuration & governance | **Appearance & Updates**, **Models & Bench** (Model Router + Candidates + Bench), **Integrations & Store** (Vault, Skills, MCP, Plugins, GitHub & Docker, OpenVSX), **Governance & Audit** (Governor, Policies, Audit Log), **Team & Access** (RBAC & Members), **Runtime & Daemon** (Continuity Daemon, Crash Recovery, Storage, Vault Key Mode, MCP Stdio Pool) |
 
 - **Contextual Chrome**: The **Workspace Code Editor** (`Code2` in TopBar / `Cmd+K`), **Runtime Diagnostics** (`Server` in TopBar), **Agent Terminal** (`Cmd+J`), **Browser Preview**, and **Right Artifact Inspector** (`Cmd+.`) remain persistent workspace tools accessible from `KeplerTopBar` and `CommandPalette` without cluttering primary sidebar navigation.
 
@@ -163,8 +163,8 @@ All views compose from shared primitives in `src/renderer/src/command-center/com
 1. **Page Shell (`.kp-view-page` + `.kp-view-header` + `.kp-view-toolbar`)**:
    - Every center view uses `.kp-view-page` (`max-width: 1240px`, `padding: 24px 32px 48px`, flex-column gap `20px`).
    - Header aligns `.kp-view-title` + `.kp-view-subtitle` on the left with primary `.kp-view-actions` on the right.
-2. **Tabs (`.cc-tabs` / `.cc-tab`)**:
-   - Sub-views within a consolidated hub render a clean horizontal segmented tab bar (`role="tablist"`, `aria-selected`) with `min-height: 36px` (or `44px` touch target on compact controls), crisp bottom/surface active indicator, and optional numeric `.kp-nav-badge` count.
+2. **Tabs (`.kp-hub-tabs` / `.kp-hub-tab` & `.cc-tabs` / `.cc-tab`)**:
+   - Sub-views within a consolidated hub render a clean horizontal segmented tab bar (`role="tablist"`, `aria-selected`) with `min-height: 36px` (or `44px` touch target on compact controls), crisp bottom/surface active indicator, and `.cc-num` tabular `.kp-hub-tab-count` badges.
 3. **Buttons (`.cc-btn`, `.cc-btn-primary`, `.cc-btn-danger`, `.cc-btn-ghost`, `.cc-btn-sm`)**:
    - **Minimum hit target**: `min-height: 44px` via `.kp-touch-btn` for primary/touch controls; compact toolbars use `32px–36px` with generous horizontal padding.
    - **5 Explicit Interactive States**:

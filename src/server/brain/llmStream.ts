@@ -24,13 +24,15 @@ import {
   spawnHerdrPane,
   waitHerdrAgentState,
 } from '../integrations/herdr';
-import { callMcpStdioTool } from '../integrations/mcpStdio';
+import { callMcpStdioTool, probeMcpStdioServer } from '../integrations/mcpStdio';
+import { probeMcpServer } from '../integrations/mcp';
 import { materializeMissionContext } from '../integrations/missionContextMaterializer';
 import { createMissionWorktree, getMissionFullDiff } from '../integrations/missionWorktree';
 import { emitOtelSpan } from '../integrations/telemetryAndAlerts';
 import { safeFetchWithRetry } from '../integrations/httpClient';
 import { redactSecrets, validateAndResolveExternalUrl } from '../security';
 import { realtimeBus } from '../realtimeBus';
+import { applyDiffWithCheckpoint } from '../execution/worktreeManager';
 import { collectWorkspaceFiles, resolveConfinedRepoPath, searchWorkspaceCodebase } from '../execution/workspaceFs';
 
 /**
@@ -101,6 +103,7 @@ export interface BrainStreamRequestInput {
   activePluginIds?: string[];
   includeBestPractices?: boolean;
   mode?: 'plan' | 'execute';
+  swarmReview?: boolean;
   attachments?: BrainStreamAttachment[];
 }
 
@@ -364,6 +367,68 @@ const TOOL_SPECS: CanonicalToolSpec[] = [
       required: ['sessionId'],
     },
   },
+  {
+    name: 'create_file',
+    description: 'Create a new file inside the attached repository with an automatic Time-Travel Checkpoint and Diff Artifact.',
+    parameters: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string', description: 'Relative path inside the attached repository for the new file.' },
+        content: { type: 'string', description: 'Full UTF-8 file contents to write.' },
+        summary: { type: 'string', description: 'Short 1-line summary of the created file.' },
+      },
+      required: ['filePath', 'content'],
+    },
+  },
+  {
+    name: 'apply_patch',
+    description: 'Directly apply a concrete code edit onto disk inside the attached repository while saving a Time-Travel Checkpoint for 1-click Rewind.',
+    parameters: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string', description: 'Relative file path inside the attached repository.' },
+        summary: { type: 'string', description: 'Short 1-line summary of the applied patch.' },
+        before: { type: 'string', description: 'Exact existing snippet to replace (or empty to append/create).' },
+        after: { type: 'string', description: 'Replacement code snippet.' },
+      },
+      required: ['filePath', 'summary', 'after'],
+    },
+  },
+  {
+    name: 'run_tests',
+    description: 'Execute project tests safely (optionally scoped to a confined *.test.* / *.spec.* file path).',
+    parameters: {
+      type: 'object',
+      properties: {
+        testPath: { type: 'string', description: 'Optional relative path to a *.test.* or *.spec.* file.' },
+      },
+    },
+  },
+  {
+    name: 'spawn_subagent',
+    description: 'Delegate a focused sub-task to a registered Kepler agent persona or verticalized coding CLI inside an isolated worktree.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Short sub-agent mission title.' },
+        prompt: { type: 'string', description: 'Detailed task objective for the sub-agent.' },
+        agentIdOrName: { type: 'string', description: 'Optional Kepler agent ID or name to delegate to.' },
+        verticalId: { type: 'string', description: 'Optional engineering vertical ID (e.g. v04-security, v07-qa).' },
+        cliId: { type: 'string', description: 'Optional Herdr CLI engine ID.' },
+      },
+      required: ['title', 'prompt'],
+    },
+  },
+  {
+    name: 'discover_mcp_tools',
+    description: 'Discover live tools exposed by enabled IDE Store MCP servers (HTTP JSON-RPC or Stdio) and refresh the tool catalog.',
+    parameters: {
+      type: 'object',
+      properties: {
+        serverName: { type: 'string', description: 'Optional MCP server slug, ID, or name filter.' },
+      },
+    },
+  },
 ];
 
 const WORKSPACE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = TOOL_SPECS.map((t) => ({
@@ -493,12 +558,14 @@ function buildAttachmentBlocks<TImg, TTxt>(
   return blocks;
 }
 
-interface AgentToolContext {
+export interface AgentToolContext {
   localRoot: string | null;
   repoFullName?: string;
   store: CommandCenterStore;
   project?: Project;
   vertical?: EngineeringVertical;
+  sessionId?: string;
+  turnId?: string;
   emitArtifact: (artifact: BrainArtifact) => void;
 }
 
@@ -524,7 +591,7 @@ async function runTrackedToolCall(
   return result;
 }
 
-async function executeAgentTool(
+export async function executeAgentTool(
   toolName: string,
   rawArgs: Record<string, unknown>,
   ctx: AgentToolContext,
@@ -1089,12 +1156,324 @@ async function executeAgentTool(
     }
   }
 
+  if (toolName === 'create_file' || toolName === 'apply_patch') {
+    const filePath = typeof rawArgs.filePath === 'string' ? rawArgs.filePath.trim() : '';
+    const isCreate = toolName === 'create_file';
+    const summary =
+      typeof rawArgs.summary === 'string' && rawArgs.summary.trim()
+        ? rawArgs.summary.trim().slice(0, 160)
+        : isCreate
+          ? `Create ${filePath}`
+          : `Patch ${filePath}`;
+    const before = isCreate ? '' : typeof rawArgs.before === 'string' ? rawArgs.before : '';
+    const after = isCreate
+      ? typeof rawArgs.content === 'string'
+        ? rawArgs.content
+        : ''
+      : typeof rawArgs.after === 'string'
+        ? rawArgs.after
+        : '';
+
+    if (!filePath || filePath.includes('.env') || filePath.includes('.git/')) {
+      return {
+        ok: false,
+        label: `${isCreate ? 'Create' : 'Patch'} ${filePath || 'file'}`,
+        summary: 'Path rejected by security confinement',
+        output: { error: 'Target file path is restricted.' },
+      };
+    }
+    const safePath = resolveConfinedRepoPath(localRoot, filePath);
+    if (!safePath) {
+      return {
+        ok: false,
+        label: `${isCreate ? 'Create' : 'Patch'} ${filePath}`,
+        summary: 'Path escaped repository boundary',
+        output: { error: 'Path must remain inside attached repository.' },
+      };
+    }
+    if (isCreate && existsSync(safePath)) {
+      return {
+        ok: false,
+        label: `Create ${filePath}`,
+        summary: 'File already exists',
+        output: { error: `File "${filePath}" already exists. Use apply_patch or propose_file_edit instead.` },
+      };
+    }
+
+    const applied = applyDiffWithCheckpoint({
+      sqlite: store.sqlite,
+      repoRoot: localRoot,
+      filePath,
+      before,
+      after,
+      sessionId: ctx.sessionId,
+      turnId: ctx.turnId,
+      projectId: project?.id,
+    });
+    if (!applied.ok) {
+      return {
+        ok: false,
+        label: `${isCreate ? 'Create' : 'Patch'} ${filePath}`,
+        summary: applied.error.slice(0, 90),
+        output: { error: applied.error },
+      };
+    }
+
+    const artifact: BrainArtifact = {
+      id: `art-${randomUUID().slice(0, 8)}`,
+      kind: 'diff',
+      title: `${isCreate ? 'Created' : 'Applied patch'} · ${filePath}`,
+      summary: `${summary} (Checkpoint ${applied.checkpointId})`,
+      diffs: [
+        {
+          id: `hunk-${randomUUID().slice(0, 8)}`,
+          filePath,
+          summary,
+          before,
+          after,
+          status: 'accepted',
+          checkpointId: applied.checkpointId,
+        },
+      ],
+    };
+    emitArtifact(artifact);
+    realtimeBus.publish('workspace:updated', filePath);
+    return {
+      ok: true,
+      label: `${isCreate ? 'Created' : 'Patched'} ${filePath}`,
+      summary: `Saved + checkpoint ${applied.checkpointId}`,
+      output: {
+        ok: true,
+        filePath: applied.filePath,
+        checkpointId: applied.checkpointId,
+        artifactId: artifact.id,
+      },
+    };
+  }
+
+  if (toolName === 'run_tests') {
+    const rawTestPath = typeof rawArgs.testPath === 'string' ? rawArgs.testPath.trim() : '';
+    let cmdBin = 'npm';
+    let cmdArgs = ['run', 'test'];
+    let label = 'Run test suite';
+    if (rawTestPath) {
+      if (rawTestPath.includes('.env') || !/\.(test|spec)\.(ts|tsx|js|mjs)$/i.test(rawTestPath)) {
+        return {
+          ok: false,
+          label: `Test ${rawTestPath}`,
+          summary: 'Invalid test file path',
+          output: { error: 'testPath must point to a *.test.* or *.spec.* file inside the workspace.' },
+        };
+      }
+      const safePath = resolveConfinedRepoPath(localRoot, rawTestPath);
+      if (!safePath || !existsSync(safePath)) {
+        return {
+          ok: false,
+          label: `Test ${rawTestPath}`,
+          summary: 'Test file not found',
+          output: { error: `Test file not found: ${rawTestPath}` },
+        };
+      }
+      cmdBin = 'npx';
+      cmdArgs = ['vitest', 'run', rawTestPath];
+      label = `Vitest ${rawTestPath}`;
+    }
+    try {
+      const stdout = execFileSync(cmdBin, cmdArgs, {
+        cwd: localRoot,
+        encoding: 'utf8',
+        timeout: 35_000,
+        maxBuffer: 1024 * 1024,
+      });
+      return {
+        ok: true,
+        label,
+        summary: 'Tests passed (exit 0)',
+        output: { ok: true, stdout: redactSecrets(stdout).slice(0, 8000) },
+      };
+    } catch (err) {
+      const e = err as { stdout?: string; stderr?: string; message?: string };
+      return {
+        ok: false,
+        label,
+        summary: 'Tests failed',
+        output: {
+          ok: false,
+          stdout: redactSecrets(String(e.stdout ?? '')).slice(0, 4000),
+          stderr: redactSecrets(String(e.stderr ?? e.message ?? 'Test execution failed')).slice(0, 4000),
+        },
+      };
+    }
+  }
+
+  if (toolName === 'discover_mcp_tools') {
+    const filter = typeof rawArgs.serverName === 'string' ? rawArgs.serverName.trim().toLowerCase() : '';
+    const servers = (store.getState().installedMcpServers ?? []).filter(
+      (m) =>
+        m.enabled &&
+        (!filter ||
+          m.id.toLowerCase().includes(filter) ||
+          m.slug.toLowerCase().includes(filter) ||
+          m.name.toLowerCase().includes(filter)),
+    );
+    const discovered: Array<{ id: string; name: string; transport: string; ok: boolean; tools: string[]; error?: string }> = [];
+    for (const srv of servers.slice(0, 8)) {
+      const secret = store.getMcpServerSecret(srv.id);
+      if (srv.transport === 'stdio' && srv.command) {
+        const probe = await probeMcpStdioServer(srv.command, {
+          secret,
+          secretEnvVar: srv.secretEnvVar,
+          cwd: localRoot ?? process.cwd(),
+          timeoutMs: 8000,
+        });
+        if (probe.ok) {
+          srv.tools = probe.tools;
+          srv.status = 'connected';
+          srv.lastTestedAt = new Date().toISOString();
+          srv.lastError = undefined;
+        }
+        discovered.push({
+          id: srv.id,
+          name: srv.name,
+          transport: 'stdio',
+          ok: probe.ok,
+          tools: probe.tools,
+          error: probe.error,
+        });
+      } else if (srv.transport === 'http' && srv.endpointUrl) {
+        const probe = await probeMcpServer(srv.endpointUrl, secret);
+        if (probe.ok && probe.tools) {
+          srv.tools = probe.tools;
+          srv.status = 'connected';
+          srv.lastTestedAt = new Date().toISOString();
+          srv.lastError = undefined;
+        }
+        discovered.push({
+          id: srv.id,
+          name: srv.name,
+          transport: 'http',
+          ok: probe.ok,
+          tools: probe.tools ?? [],
+          error: probe.error,
+        });
+      }
+    }
+    if (discovered.some((d) => d.ok)) store.save();
+    const totalTools = discovered.reduce((acc, d) => acc + d.tools.length, 0);
+    return {
+      ok: true,
+      label: `MCP discovery (${discovered.length} servers)`,
+      summary: `${totalTools} tool(s) discovered`,
+      output: { servers: discovered },
+    };
+  }
+
+  if (toolName === 'spawn_subagent') {
+    const state = store.getState();
+    const needle = typeof rawArgs.agentIdOrName === 'string' ? rawArgs.agentIdOrName.trim().toLowerCase() : '';
+    const persona = needle
+      ? state.agents.find((a) => a.id.toLowerCase() === needle || a.name.toLowerCase().includes(needle))
+      : undefined;
+    const resolvedVerticalId =
+      (typeof rawArgs.verticalId === 'string' && rawArgs.verticalId.trim()) ||
+      persona?.assignedVerticalIds[0] ||
+      vertical?.id;
+    const resolvedCliId =
+      (typeof rawArgs.cliId === 'string' && rawArgs.cliId.trim()) ||
+      persona?.preferredCliId ||
+      'claude-code';
+    const rawPrompt = typeof rawArgs.prompt === 'string' ? rawArgs.prompt.trim() : '';
+    const personaPrefix = persona?.systemPrompt ? `[Persona: ${persona.name}] ${persona.systemPrompt.slice(0, 600)}\n\n` : '';
+    return executeAgentTool(
+      'herdr_spawn_vertical_agent',
+      {
+        title: typeof rawArgs.title === 'string' ? rawArgs.title : `${persona?.name ?? 'Sub-Agent'} Task`,
+        prompt: `${personaPrefix}${rawPrompt}`.slice(0, 3000),
+        verticalId: resolvedVerticalId,
+        cliId: resolvedCliId,
+      },
+      ctx,
+    );
+  }
+
   return {
     ok: false,
     label: toolName,
     summary: 'Unknown tool',
     output: { error: `Unknown tool: ${toolName}` },
   };
+}
+
+export function formatRateLimitHint(
+  status: number,
+  headers?: { get?: (name: string) => string | null } | null,
+  bodyText?: string,
+): { isRateLimited: boolean; hint: string } {
+  const isRateLimited =
+    status === 429 ||
+    status === 503 ||
+    (bodyText ? /rate[_ -]?limit|too many requests|quota exceeded/i.test(bodyText) : false);
+  if (!isRateLimited) {
+    return { isRateLimited: false, hint: '' };
+  }
+  const retryAfter = headers?.get?.('retry-after')?.trim();
+  const resetReq = headers?.get?.('x-ratelimit-reset-requests')?.trim() || headers?.get?.('x-ratelimit-reset')?.trim();
+  const waitHint = retryAfter
+    ? `retry after ${retryAfter}s`
+    : resetReq
+      ? `resets ${resetReq}`
+      : 'temporary capacity limit';
+  return {
+    isRateLimited: true,
+    hint: `HTTP ${status || 429} (${waitHint})`,
+  };
+}
+
+interface ParsedSseEvent {
+  event?: string;
+  data: string;
+}
+
+async function consumeSseStream(
+  body: ReadableStream<Uint8Array>,
+  onEvent: (evt: ParsedSseEvent) => void,
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx = buffer.indexOf('\n\n');
+    while (idx !== -1) {
+      const rawBlock = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      const lines = rawBlock.split(/\r?\n/);
+      let eventName: string | undefined;
+      const dataLines: string[] = [];
+      for (const line of lines) {
+        if (line.startsWith('event:')) eventName = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+      }
+      if (dataLines.length > 0) {
+        onEvent({ event: eventName, data: dataLines.join('\n') });
+      }
+      idx = buffer.indexOf('\n\n');
+    }
+  }
+  if (buffer.trim()) {
+    const lines = buffer.split(/\r?\n/);
+    let eventName: string | undefined;
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith('event:')) eventName = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+    }
+    if (dataLines.length > 0) {
+      onEvent({ event: eventName, data: dataLines.join('\n') });
+    }
+  }
 }
 
 function streamChunkedText(res: Response, text: string): void {
@@ -1282,10 +1661,10 @@ export async function runStreamingBrainTurn(
     dynamicContextBlock,
     `Workspace Context:\n${workspaceSummary}`,
     `Tool Usage:`,
-    `- You have real workspace tools: list_workspace_files, read_workspace_file, search_codebase, git_status_and_diff, propose_file_edit, run_workspace_check, query_brain_memory, call_mcp_tool.`,
-    `- You can also orchestrate verticalized coding CLIs on Herdr: herdr_spawn_vertical_agent, herdr_send_prompt, herdr_read_pane, herdr_wait_or_status, herdr_collect_git_evidence.`,
+    `- You have real workspace tools: list_workspace_files, read_workspace_file, search_codebase, git_status_and_diff, propose_file_edit, create_file, apply_patch, run_workspace_check, run_tests, query_brain_memory, discover_mcp_tools, call_mcp_tool.`,
+    `- You can also orchestrate sub-agents & verticalized CLIs: spawn_subagent, herdr_spawn_vertical_agent, herdr_send_prompt, herdr_read_pane, herdr_wait_or_status, herdr_collect_git_evidence.`,
     `- Whenever the user asks about files, bugs, architecture, git changes, or code edits, ALWAYS inspect the codebase first using tools instead of guessing.`,
-    `- To propose concrete edits the user can accept in 1 click (with automatic Time-Travel Checkpoint), call propose_file_edit with exact before/after lines.`,
+    `- Prefer propose_file_edit for user review, or apply_patch / create_file + run_tests when autonomously implementing approved changes.`,
     `Response Guidelines:`,
     `- Answer concisely, concretely, and directly in the same language as the user's request.`,
     `- When proposing a multi-step engineering plan, include ONE optional fenced block tagged \`\`\`kepler-artifact containing valid JSON:`,
@@ -1321,12 +1700,14 @@ export async function runStreamingBrainTurn(
   let handled = false;
   let lastProviderError = '';
 
-  const toolCtx = {
+  const toolCtx: AgentToolContext = {
     localRoot,
     repoFullName: repo?.fullName,
     store,
     project,
     vertical,
+    sessionId: input.sessionId,
+    turnId: assistantTurnId,
     emitArtifact,
   };
 
@@ -1429,7 +1810,7 @@ export async function runStreamingBrainTurn(
       }
     }
 
-    // 2. Fallback / Configured Multi-Provider Model Router (Anthropic + OpenAI-Compatible / OpenRouter / vLLM / Ollama)
+    // 2. Fallback / Configured Multi-Provider Model Router (Anthropic + OpenAI-Compatible / OpenRouter / vLLM / Ollama) with True SSE Delta Streaming
     if (!handled) {
       const allowPrivate = process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true';
       for (const candidate of modelRoutes) {
@@ -1453,12 +1834,11 @@ export async function runStreamingBrainTurn(
         usedModel = route.modelId;
         usedProvider = route.provider;
         sendSse(res, 'thinking', {
-          text: `Routing to ${route.name} (${usedModel}) with full workspace tool parity...`,
+          text: `Streaming via ${route.name} (${usedModel}) with 18-tool parity...`,
         });
 
         try {
           if (isAnthropicRoute) {
-            // Real Anthropic Messages API multi-round tool-calling loop
             const anthropicUserContent: Array<Record<string, unknown>> = [
               ...buildAttachmentBlocks(
                 input.attachments,
@@ -1480,50 +1860,122 @@ export async function runStreamingBrainTurn(
 
             let round = 0;
             while (round < MAX_AGENTIC_TOOL_ROUNDS) {
-              const resp = await safeFetchWithRetry(endpoint, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'x-api-key': apiKey,
-                  'anthropic-version': '2023-06-01',
-                },
-                body: JSON.stringify({
-                  model: usedModel,
-                  max_tokens: 4096,
-                  system: systemInstruction,
-                  tools: ANTHROPIC_TOOLS,
-                  messages,
-                }),
-                timeoutMs: 45_000,
-                maxRetries: 0,
-                allowPrivate,
-              });
-              if (!resp.ok) {
-                const detail = resp.text ? redactSecrets(resp.text).slice(0, 200) : resp.error || 'Request failed';
-                throw new Error(resp.status ? `Anthropic HTTP ${resp.status}: ${detail}` : detail);
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 60_000);
+              let rawResp: globalThis.Response;
+              try {
+                rawResp = await fetch(urlCheck.url.toString(), {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'text/event-stream, application/json',
+                    'x-api-key': apiKey,
+                    'anthropic-version': '2023-06-01',
+                  },
+                  body: JSON.stringify({
+                    model: usedModel,
+                    max_tokens: 4096,
+                    stream: true,
+                    system: systemInstruction,
+                    tools: ANTHROPIC_TOOLS,
+                    messages,
+                  }),
+                  signal: controller.signal,
+                });
+              } finally {
+                clearTimeout(timer);
               }
-              const data = JSON.parse(resp.text || '{}') as {
-                content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }>;
-                usage?: { input_tokens?: number; output_tokens?: number };
-              };
-              if (data.usage) {
-                inputTokens = (inputTokens ?? 0) + (data.usage.input_tokens ?? 0);
-                outputTokens = (outputTokens ?? 0) + (data.usage.output_tokens ?? 0);
-              }
-              const blocks = data.content ?? [];
-              const toolUses = blocks.filter((b) => b.type === 'tool_use');
-              const textParts = blocks
-                .filter((b) => b.type === 'text' && b.text)
-                .map((b) => b.text!)
-                .join('\n');
 
-              if (toolUses.length === 0) {
-                fullResponse = textParts;
-                break;
+              if (!rawResp.ok) {
+                const errText = redactSecrets(await rawResp.text().catch(() => ''));
+                const rl = formatRateLimitHint(rawResp.status, rawResp.headers, errText);
+                if (rl.isRateLimited) {
+                  sendSse(res, 'thinking', {
+                    text: `${route.name} rate-limited (${rl.hint}). Trying next configured provider...`,
+                  });
+                }
+                throw new Error(`Anthropic HTTP ${rawResp.status}: ${errText.slice(0, 200)}`);
               }
+
+              const contentBlocks: Array<{ type: string; text?: string; id?: string; name?: string; inputJson?: string; input?: Record<string, unknown> }> = [];
+              if (rawResp.body && rawResp.headers.get('content-type')?.includes('text/event-stream')) {
+                await consumeSseStream(rawResp.body, (evt) => {
+                  if (!evt.data || evt.data === '[DONE]') return;
+                  try {
+                    const msg = JSON.parse(evt.data) as {
+                      type?: string;
+                      index?: number;
+                      message?: { usage?: { input_tokens?: number } };
+                      usage?: { output_tokens?: number };
+                      content_block?: { type?: string; id?: string; name?: string; text?: string };
+                      delta?: { type?: string; text?: string; partial_json?: string };
+                    };
+                    if (msg.type === 'message_start' && msg.message?.usage?.input_tokens) {
+                      inputTokens = (inputTokens ?? 0) + msg.message.usage.input_tokens;
+                    } else if (msg.type === 'message_delta' && msg.usage?.output_tokens) {
+                      outputTokens = (outputTokens ?? 0) + msg.usage.output_tokens;
+                    } else if (msg.type === 'content_block_start' && typeof msg.index === 'number' && msg.content_block) {
+                      contentBlocks[msg.index] = {
+                        type: msg.content_block.type ?? 'text',
+                        text: msg.content_block.text ?? '',
+                        id: msg.content_block.id,
+                        name: msg.content_block.name,
+                        inputJson: '',
+                      };
+                    } else if (msg.type === 'content_block_delta' && typeof msg.index === 'number' && msg.delta) {
+                      const blk = contentBlocks[msg.index];
+                      if (!blk) return;
+                      if (msg.delta.type === 'text_delta' && msg.delta.text) {
+                        blk.text = (blk.text ?? '') + msg.delta.text;
+                        fullResponse += msg.delta.text;
+                        sendSse(res, 'delta', { text: msg.delta.text });
+                      } else if (msg.delta.type === 'input_json_delta' && msg.delta.partial_json) {
+                        blk.inputJson = (blk.inputJson ?? '') + msg.delta.partial_json;
+                      }
+                    }
+                  } catch {
+                    // Ignore malformed SSE event line
+                  }
+                });
+              } else {
+                const data = (await rawResp.json()) as {
+                  content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }>;
+                  usage?: { input_tokens?: number; output_tokens?: number };
+                };
+                if (data.usage) {
+                  inputTokens = (inputTokens ?? 0) + (data.usage.input_tokens ?? 0);
+                  outputTokens = (outputTokens ?? 0) + (data.usage.output_tokens ?? 0);
+                }
+                for (const b of data.content ?? []) {
+                  contentBlocks.push(b);
+                  if (b.type === 'text' && b.text) {
+                    fullResponse += b.text;
+                    streamChunkedText(res, b.text);
+                  }
+                }
+              }
+
+              const finalizedBlocks = contentBlocks.filter(Boolean).map((b) => {
+                if (b.type === 'tool_use') {
+                  let parsedInput = b.input ?? {};
+                  if (!b.input && b.inputJson) {
+                    try {
+                      parsedInput = JSON.parse(b.inputJson) as Record<string, unknown>;
+                    } catch {
+                      parsedInput = {};
+                    }
+                  }
+                  return { type: 'tool_use' as const, id: b.id, name: b.name, input: parsedInput };
+                }
+                return { type: 'text' as const, text: b.text ?? '' };
+              });
+
+              const toolUses = finalizedBlocks.filter((b) => b.type === 'tool_use');
+              if (toolUses.length === 0) break;
+
               round += 1;
               totalToolRounds += 1;
-              messages.push({ role: 'assistant', content: blocks });
+              messages.push({ role: 'assistant', content: finalizedBlocks });
               const toolResults: Array<Record<string, unknown>> = [];
               for (const use of toolUses) {
                 const result = await runTrackedToolCall(res, toolCalls, toolCtx, use.name || 'unknown', use.input ?? {});
@@ -1535,12 +1987,11 @@ export async function runStreamingBrainTurn(
               }
               messages.push({ role: 'user', content: toolResults });
             }
-            if (fullResponse) streamChunkedText(res, fullResponse);
-            thinkingTrace = `Completed via Anthropic (${route.name} · ${usedModel}, ${totalToolRounds} tool rounds).`;
+            thinkingTrace = `Completed via Anthropic SSE (${route.name} · ${usedModel}, ${totalToolRounds} tool rounds).`;
             handled = true;
             break;
           } else {
-            // Real OpenAI-compatible (OpenAI, OpenRouter, vLLM, Ollama) multi-round tool-calling loop
+            // Real OpenAI-compatible (OpenAI, OpenRouter, vLLM, Ollama) multi-round SSE streaming loop
             const openAiUserParts: Array<Record<string, unknown>> = [
               ...buildAttachmentBlocks(
                 input.attachments,
@@ -1563,54 +2014,131 @@ export async function runStreamingBrainTurn(
 
             let round = 0;
             while (round < MAX_AGENTIC_TOOL_ROUNDS) {
-              const resp = await safeFetchWithRetry(endpoint, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-                },
-                body: JSON.stringify({
-                  model: usedModel,
-                  stream: false,
-                  messages,
-                  tools: OPENAI_TOOLS,
-                  tool_choice: 'auto',
-                }),
-                timeoutMs: 45_000,
-                maxRetries: 0,
-                allowPrivate,
-              });
-              if (!resp.ok) {
-                const detail = resp.text ? redactSecrets(resp.text).slice(0, 200) : resp.error || 'Request failed';
-                throw new Error(resp.status ? `Model Router HTTP ${resp.status}: ${detail}` : detail);
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 60_000);
+              let rawResp: globalThis.Response;
+              try {
+                rawResp = await fetch(urlCheck.url.toString(), {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'text/event-stream, application/json',
+                    ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+                  },
+                  body: JSON.stringify({
+                    model: usedModel,
+                    stream: true,
+                    messages,
+                    tools: OPENAI_TOOLS,
+                    tool_choice: 'auto',
+                  }),
+                  signal: controller.signal,
+                });
+              } finally {
+                clearTimeout(timer);
               }
-              const data = JSON.parse(resp.text || '{}') as {
-                choices?: Array<{
-                  message?: {
-                    content?: string | null;
-                    tool_calls?: Array<{ id: string; function?: { name?: string; arguments?: string } }>;
-                  };
-                }>;
-                usage?: { prompt_tokens?: number; completion_tokens?: number };
-              };
-              if (data.usage) {
-                inputTokens = (inputTokens ?? 0) + (data.usage.prompt_tokens ?? 0);
-                outputTokens = (outputTokens ?? 0) + (data.usage.completion_tokens ?? 0);
+
+              if (!rawResp.ok) {
+                const errText = redactSecrets(await rawResp.text().catch(() => ''));
+                const rl = formatRateLimitHint(rawResp.status, rawResp.headers, errText);
+                if (rl.isRateLimited) {
+                  sendSse(res, 'thinking', {
+                    text: `${route.name} rate-limited (${rl.hint}). Trying next configured provider...`,
+                  });
+                }
+                throw new Error(`Model Router HTTP ${rawResp.status}: ${errText.slice(0, 200)}`);
               }
-              const msg = data.choices?.[0]?.message;
-              const tCalls = msg?.tool_calls ?? [];
-              if (tCalls.length === 0) {
-                fullResponse = (msg?.content ?? '').trim();
-                break;
+
+              let roundContent = '';
+              const streamedToolCalls: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> = [];
+
+              if (rawResp.body && rawResp.headers.get('content-type')?.includes('text/event-stream')) {
+                await consumeSseStream(rawResp.body, (evt) => {
+                  if (!evt.data || evt.data === '[DONE]') return;
+                  try {
+                    const chunk = JSON.parse(evt.data) as {
+                      usage?: { prompt_tokens?: number; completion_tokens?: number };
+                      choices?: Array<{
+                        delta?: {
+                          content?: string | null;
+                          tool_calls?: Array<{
+                            index?: number;
+                            id?: string;
+                            function?: { name?: string; arguments?: string };
+                          }>;
+                        };
+                      }>;
+                    };
+                    if (chunk.usage) {
+                      inputTokens = (inputTokens ?? 0) + (chunk.usage.prompt_tokens ?? 0);
+                      outputTokens = (outputTokens ?? 0) + (chunk.usage.completion_tokens ?? 0);
+                    }
+                    const delta = chunk.choices?.[0]?.delta;
+                    if (delta?.content) {
+                      roundContent += delta.content;
+                      fullResponse += delta.content;
+                      sendSse(res, 'delta', { text: delta.content });
+                    }
+                    if (Array.isArray(delta?.tool_calls)) {
+                      for (const dtc of delta.tool_calls) {
+                        const idx = typeof dtc.index === 'number' ? dtc.index : 0;
+                        if (!streamedToolCalls[idx]) {
+                          streamedToolCalls[idx] = {
+                            id: dtc.id || `tc-${randomUUID().slice(0, 8)}`,
+                            type: 'function',
+                            function: { name: dtc.function?.name || '', arguments: dtc.function?.arguments || '' },
+                          };
+                        } else {
+                          if (dtc.id) streamedToolCalls[idx].id = dtc.id;
+                          if (dtc.function?.name) streamedToolCalls[idx].function.name += dtc.function.name;
+                          if (dtc.function?.arguments) streamedToolCalls[idx].function.arguments += dtc.function.arguments;
+                        }
+                      }
+                    }
+                  } catch {
+                    // Ignore partial SSE chunk
+                  }
+                });
+              } else {
+                const data = (await rawResp.json()) as {
+                  choices?: Array<{
+                    message?: {
+                      content?: string | null;
+                      tool_calls?: Array<{ id: string; function?: { name?: string; arguments?: string } }>;
+                    };
+                  }>;
+                  usage?: { prompt_tokens?: number; completion_tokens?: number };
+                };
+                if (data.usage) {
+                  inputTokens = (inputTokens ?? 0) + (data.usage.prompt_tokens ?? 0);
+                  outputTokens = (outputTokens ?? 0) + (data.usage.completion_tokens ?? 0);
+                }
+                const msg = data.choices?.[0]?.message;
+                if (msg?.content) {
+                  roundContent = msg.content;
+                  fullResponse += msg.content;
+                  streamChunkedText(res, msg.content);
+                }
+                for (const tc of msg?.tool_calls ?? []) {
+                  streamedToolCalls.push({
+                    id: tc.id,
+                    type: 'function',
+                    function: { name: tc.function?.name ?? 'unknown', arguments: tc.function?.arguments ?? '{}' },
+                  });
+                }
               }
+
+              const finalizedCalls = streamedToolCalls.filter(Boolean);
+              if (finalizedCalls.length === 0) break;
+
               round += 1;
               totalToolRounds += 1;
-              messages.push({ role: 'assistant', content: msg?.content ?? null, tool_calls: tCalls });
-              for (const tc of tCalls) {
-                const fnName = tc.function?.name ?? 'unknown';
+              messages.push({ role: 'assistant', content: roundContent || null, tool_calls: finalizedCalls });
+              for (const tc of finalizedCalls) {
+                const fnName = tc.function.name || 'unknown';
                 let fnArgs: Record<string, unknown> = {};
                 try {
-                  fnArgs = tc.function?.arguments ? (JSON.parse(tc.function.arguments) as Record<string, unknown>) : {};
+                  fnArgs = tc.function.arguments ? (JSON.parse(tc.function.arguments) as Record<string, unknown>) : {};
                 } catch {
                   fnArgs = {};
                 }
@@ -1622,8 +2150,7 @@ export async function runStreamingBrainTurn(
                 });
               }
             }
-            if (fullResponse) streamChunkedText(res, fullResponse);
-            thinkingTrace = `Completed via ${route.name} (${usedModel}, ${totalToolRounds} tool rounds).`;
+            thinkingTrace = `Completed via ${route.name} SSE (${usedModel}, ${totalToolRounds} tool rounds).`;
             handled = true;
             break;
           }
@@ -1648,7 +2175,125 @@ export async function runStreamingBrainTurn(
     for (const art of parsedArtifacts) {
       sendSse(res, 'artifact', art);
     }
-    const allArtifacts = [...emittedToolArtifacts, ...parsedArtifacts];
+    const allArtifacts: BrainArtifact[] = [...emittedToolArtifacts, ...parsedArtifacts];
+
+    // 3. Autonomous Swarm + Cross-Agent Critic Debate (emits Verification Walkthrough artifact)
+    if (input.swarmReview) {
+      sendSse(res, 'thinking', {
+        text: 'Swarm Review active: running independent Security/QA cross-agent verification & walkthrough...',
+      });
+      const criticSteps: NonNullable<BrainArtifact['steps']> = [];
+      let gitSummary = 'No local git checkout attached';
+      if (localRoot) {
+        const gitRes = await runTrackedToolCall(res, toolCalls, toolCtx, 'git_status_and_diff', {});
+        gitSummary = gitRes.summary;
+        criticSteps.push({
+          id: 'sw-git',
+          title: `Git working tree check: ${gitSummary}`,
+          verticalCode: 'V09',
+          status: gitRes.ok ? 'done' : 'pending',
+        });
+      }
+      const criticPrompt = [
+        `Perform an independent Security & QA Swarm Review of the proposed response below.`,
+        `Verify concrete risks, missing edge cases, test coverage, and architectural alignment.`,
+        `User Request: ${input.prompt.slice(0, 1200)}`,
+        `Primary Assistant Output (${usedModel}): ${cleanMarkdown.slice(0, 3500)}`,
+        `Proposed/Applied Diffs: ${allArtifacts.flatMap((a) => a.diffs ?? []).map((d) => `${d.filePath}: ${d.summary}`).join(' | ') || 'None'}`,
+        `Working Tree State: ${gitSummary}`,
+        `Respond in 3-5 crisp bullet points starting with an overall verdict (PASS / NEEDS_REVIEW).`,
+      ].join('\n\n');
+
+      let criticSummaryText = '';
+      const alternateRoute = modelRoutes.find((r) => r.route.modelId !== usedModel && r.route.provider !== usedProvider);
+      if (geminiClient && usedProvider !== 'gemini') {
+        try {
+          const resp = await geminiClient.models.generateContent({
+            model: DEFAULT_GEMINI_MODEL,
+            contents: [{ role: 'user', parts: [{ text: criticPrompt }] }],
+          });
+          criticSummaryText = (resp.text ?? '').trim();
+        } catch {
+          // Fallback to primary Gemini or concise deterministic audit
+        }
+      }
+      if (!criticSummaryText && alternateRoute) {
+        try {
+          const allowPrivate = process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true';
+          const isAnthropicAlt =
+            String(alternateRoute.route.provider) === 'anthropic' ||
+            (alternateRoute.route.endpointUrl ?? '').toLowerCase().includes('anthropic.com');
+          const altEndpoint = isAnthropicAlt
+            ? `${alternateRoute.route.endpointUrl!.replace(/\/+$/, '')}${alternateRoute.route.endpointUrl!.endsWith('/messages') ? '' : '/messages'}`
+            : `${alternateRoute.route.endpointUrl!.replace(/\/+$/, '')}${alternateRoute.route.endpointUrl!.endsWith('/chat/completions') ? '' : '/chat/completions'}`;
+          const altCheck = await validateAndResolveExternalUrl(altEndpoint, { allowPrivate });
+          if (altCheck.ok) {
+            const altResp = await safeFetchWithRetry(altEndpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(isAnthropicAlt
+                  ? { 'x-api-key': alternateRoute.apiKey, 'anthropic-version': '2023-06-01' }
+                  : alternateRoute.apiKey
+                    ? { Authorization: `Bearer ${alternateRoute.apiKey}` }
+                    : {}),
+              },
+              body: JSON.stringify(
+                isAnthropicAlt
+                  ? { model: alternateRoute.route.modelId, max_tokens: 1024, messages: [{ role: 'user', content: criticPrompt }] }
+                  : { model: alternateRoute.route.modelId, messages: [{ role: 'user', content: criticPrompt }] },
+              ),
+              timeoutMs: 20_000,
+              maxRetries: 0,
+              allowPrivate,
+            });
+            if (altResp.ok && altResp.text) {
+              const parsedAlt = JSON.parse(altResp.text) as {
+                content?: Array<{ text?: string }>;
+                choices?: Array<{ message?: { content?: string } }>;
+              };
+              criticSummaryText =
+                (isAnthropicAlt ? parsedAlt.content?.[0]?.text : parsedAlt.choices?.[0]?.message?.content)?.trim() ?? '';
+            }
+          }
+        } catch {
+          // Non-fatal critic fallback
+        }
+      }
+      if (!criticSummaryText && geminiClient) {
+        try {
+          const resp = await geminiClient.models.generateContent({
+            model: DEFAULT_GEMINI_MODEL,
+            contents: [{ role: 'user', parts: [{ text: criticPrompt }] }],
+          });
+          criticSummaryText = (resp.text ?? '').trim();
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      if (criticSummaryText) {
+        criticSteps.unshift({
+          id: 'sw-critic',
+          title: `Cross-Agent Critic (${alternateRoute ? alternateRoute.route.modelId : DEFAULT_GEMINI_MODEL}) completed verification pass`,
+          verticalCode: 'V04',
+          status: 'done',
+        });
+      }
+
+      const walkthroughArtifact: BrainArtifact = {
+        id: `art-${randomUUID().slice(0, 8)}`,
+        kind: 'walkthrough',
+        title: 'Swarm Verification Walkthrough',
+        summary:
+          criticSummaryText.slice(0, 1200) ||
+          `Verified ${toolCalls.length} tool call(s) and ${allArtifacts.length} generated artifact(s) (${gitSummary}).`,
+        steps: criticSteps.length > 0 ? criticSteps : undefined,
+      };
+      allArtifacts.push(walkthroughArtifact);
+      sendSse(res, 'artifact', walkthroughArtifact);
+    }
+
     const metrics = {
       durationMs: Math.max(1, Date.now() - turnStartedAt),
       inputTokens,

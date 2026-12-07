@@ -975,7 +975,7 @@ export const api = {
     }),
 
   listStreamTurns: (sessionId: string) =>
-    request<{ turns: ClientRichBrainTurn[]; checkpoints?: ClientBrainCheckpoint[] }>(
+    request<{ turns: ClientRichBrainTurn[]; checkpoints?: ClientBrainCheckpoint[]; telemetry?: ClientSessionTelemetry }>(
       `/brain/stream/sessions/${encodeURIComponent(sessionId)}/turns`,
     ),
 
@@ -1015,11 +1015,26 @@ export const api = {
     repositoryId?: string;
     sessionId?: string;
     turnId?: string;
+    artifactId?: string;
+    hunkId?: string;
   }) =>
     request<{ ok: boolean; filePath: string; checkpointId?: string }>('/workspace/file/apply-diff', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  updateDiffHunkStatus: (body: {
+    sessionId?: string;
+    turnId?: string;
+    artifactId?: string;
+    hunkId: string;
+    status: 'pending' | 'accepted' | 'rejected';
+    checkpointId?: string;
+  }) =>
+    request<{ ok: boolean; updated: boolean; hunkId: string; status: 'pending' | 'accepted' | 'rejected' }>(
+      '/brain/stream/artifacts/hunk-status',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
 
   listSessionCheckpoints: (sessionId: string) =>
     request<{ checkpoints: ClientBrainCheckpoint[] }>(
@@ -1055,6 +1070,20 @@ export const api = {
     request<{ ok: boolean; worktree: ClientGitWorktree }>('/workspace/worktrees', {
       method: 'POST',
       body: JSON.stringify({ branch, projectId }),
+    }),
+
+  getWorkspaceWorktreeDiff: (path: string, projectId?: string) => {
+    const q = new URLSearchParams({ path });
+    if (projectId) q.set('projectId', projectId);
+    return request<{ ok: boolean; branch: string; mainBranch: string; status: string; diff: string; commitCount: number }>(
+      `/workspace/worktrees/diff?${q.toString()}`,
+    );
+  },
+
+  mergeWorkspaceWorktree: (path: string, commitMessage?: string, projectId?: string) =>
+    request<{ ok: boolean; mergedBranch: string; mainBranch: string; output: string }>('/workspace/worktrees/merge', {
+      method: 'POST',
+      body: JSON.stringify({ path, commitMessage, projectId }),
     }),
 
   removeWorkspaceWorktree: (path: string, projectId?: string) =>
@@ -1107,6 +1136,12 @@ export const api = {
     request<{ ok: boolean }>(`/workspace/pty/sessions/${encodeURIComponent(sessionId)}/input`, {
       method: 'POST',
       body: JSON.stringify({ data }),
+    }),
+
+  resizeWebPtySession: (sessionId: string, cols: number, rows: number) =>
+    request<{ ok: boolean }>(`/workspace/pty/sessions/${encodeURIComponent(sessionId)}/resize`, {
+      method: 'POST',
+      body: JSON.stringify({ cols, rows }),
     }),
 
   closeWebPtySession: (sessionId: string) =>
@@ -1267,6 +1302,18 @@ export interface ClientBrainDiffHunk {
   before: string;
   after: string;
   status: 'pending' | 'accepted' | 'rejected';
+  checkpointId?: string;
+}
+
+export interface ClientSessionTelemetry {
+  sessionId: string;
+  turnCount: number;
+  toolCallCount: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalDurationMs: number;
+  providers: string[];
+  estimatedCostUsd: number;
 }
 
 export interface ClientBrainArtifact {
@@ -1401,6 +1448,7 @@ export async function streamBrainTurn(
     activePluginIds?: string[];
     includeBestPractices?: boolean;
     mode?: 'plan' | 'execute';
+    swarmReview?: boolean;
     attachments?: ClientBrainAttachment[];
   },
   handlers: StreamBrainHandlers,
@@ -1551,4 +1599,119 @@ export function connectWebPtyStream(
   })();
 
   return () => controller.abort();
+}
+
+export function connectWebPtySocket(
+  sessionId: string,
+  handlers: {
+    onReady?: (info: { id: string; cwdLabel: string; mode: string; transport: 'ws' | 'sse' }) => void;
+    onData?: (chunk: string) => void;
+    onExit?: (exitCode: number) => void;
+    onError?: (err: string) => void;
+  },
+): { sendInput: (data: string) => void; resize: (cols: number, rows: number) => void; close: () => void } {
+  let closed = false;
+  let readyReceived = false;
+  let ws: WebSocket | null = null;
+  let sseCleanup: (() => void) | null = null;
+
+  const fallbackToSse = () => {
+    if (closed || sseCleanup) return;
+    sseCleanup = connectWebPtyStream(sessionId, {
+      onReady: (info) => handlers.onReady?.({ ...info, transport: 'sse' }),
+      onData: handlers.onData,
+      onExit: handlers.onExit,
+      onError: handlers.onError,
+    });
+  };
+
+  try {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = `${proto}//${window.location.host}/api/v1/workspace/pty/ws?sessionId=${encodeURIComponent(sessionId)}`;
+    ws = new WebSocket(url);
+
+    ws.addEventListener('open', () => {
+      if (closed || !ws) return;
+      if (memoryToken) {
+        ws.send(JSON.stringify({ type: 'auth', token: memoryToken }));
+      }
+    });
+
+    ws.addEventListener('message', (evt) => {
+      if (closed) return;
+      try {
+        const msg = JSON.parse(String(evt.data ?? '{}')) as Record<string, unknown>;
+        if (msg.type === 'ready') {
+          readyReceived = true;
+          handlers.onReady?.({
+            id: String(msg.id ?? sessionId),
+            cwdLabel: String(msg.cwdLabel ?? ''),
+            mode: String(msg.mode ?? 'node-pty'),
+            transport: 'ws',
+          });
+        } else if (msg.type === 'data' && typeof msg.chunk === 'string') {
+          handlers.onData?.(msg.chunk);
+        } else if (msg.type === 'exit') {
+          handlers.onExit?.(Number(msg.exitCode ?? 0));
+        } else if (msg.type === 'error' && typeof msg.error === 'string') {
+          handlers.onError?.(msg.error);
+        }
+      } catch {
+        // Ignore malformed frame
+      }
+    });
+
+    ws.addEventListener('error', () => {
+      if (!readyReceived && !closed) {
+        try {
+          ws?.close();
+        } catch {
+          // Ignore
+        }
+        ws = null;
+        fallbackToSse();
+      }
+    });
+
+    ws.addEventListener('close', () => {
+      if (!readyReceived && !closed) {
+        ws = null;
+        fallbackToSse();
+      }
+    });
+  } catch {
+    fallbackToSse();
+  }
+
+  return {
+    sendInput: (data: string) => {
+      if (closed) return;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'input', data }));
+      } else {
+        void api.writeWebPtyInput(sessionId, data).catch(() => undefined);
+      }
+    },
+    resize: (cols: number, rows: number) => {
+      if (closed) return;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', cols, rows }));
+      } else {
+        void api.resizeWebPtySession(sessionId, cols, rows).catch(() => undefined);
+      }
+    },
+    close: () => {
+      closed = true;
+      sseCleanup?.();
+      sseCleanup = null;
+      if (ws) {
+        try {
+          ws.close();
+        } catch {
+          // Ignore
+        }
+        ws = null;
+      }
+    },
+  };
 }

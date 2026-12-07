@@ -253,6 +253,7 @@ interface WorkspaceEditorProps {
   onWorkspaceAttached?: () => Promise<void>;
   onDirty?: (dirty: boolean) => void;
   directoryHint?: string;
+  openFileHint?: { path: string; line?: number; rev: number };
   explorerHost?: HTMLElement | null;
   taskHost?: HTMLElement | null;
   tasksOpen?: boolean;
@@ -291,6 +292,7 @@ export function WorkspaceEditorView({
   onWorkspaceAttached,
   onDirty,
   directoryHint,
+  openFileHint,
   explorerHost,
   taskHost,
   tasksOpen,
@@ -522,6 +524,36 @@ export function WorkspaceEditorView({
     lastFolderRequest.current = folderRequest;
     void run(openFolder);
   });
+
+  const lastOpenFileRev = useRef(0);
+  useEffect(() => {
+    if (!openFileHint || openFileHint.rev <= lastOpenFileRev.current) return;
+    lastOpenFileRev.current = openFileHint.rev;
+    const targetPath = openFileHint.path.replace(/^\/+/, '');
+    const lineNum = openFileHint.line;
+    void (async () => {
+      try {
+        if (!drafts.some((file) => file.path === targetPath)) {
+          if (bridge) {
+            const file = await bridge.read(targetPath);
+            setDrafts((existing) => [...existing, { ...file, edited: file.text }]);
+          } else {
+            const file = await api.getWorkspaceFile(targetPath, projectId);
+            setDrafts((existing) => [
+              ...existing,
+              { path: file.path, text: file.content, revision: String(Date.now()), edited: file.content },
+            ]);
+          }
+        }
+        setActive(targetPath);
+        if (lineNum && lineNum > 0) {
+          setJump({ path: targetPath, line: lineNum });
+        }
+      } catch (err) {
+        setMessage(err instanceof Error ? err.message : `Could not open ${targetPath}`);
+      }
+    })();
+  }, [openFileHint, bridge, drafts, projectId]);
 
   async function openEntry(entry: WorkspaceEntry) {
     if (entry.directory) {
@@ -925,7 +957,7 @@ export function WorkspaceEditorView({
         title={pendingConfirm?.title ?? ''}
         description={pendingConfirm?.description ?? ''}
         confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
-        tone={pendingConfirm?.tone ?? 'default'}
+        tone={pendingConfirm?.tone ?? 'primary'}
         busy={busy}
         onCancel={() => setPendingConfirm(null)}
         onConfirm={async () => {

@@ -302,7 +302,7 @@ export interface ConfirmDialogProps {
   details?: string;
   confirmLabel?: string;
   cancelLabel?: string;
-  tone?: 'primary' | 'danger';
+  tone?: 'primary' | 'danger' | 'default';
   busy?: boolean;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;

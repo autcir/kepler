@@ -83,7 +83,7 @@ export function KnowledgeHubView({
         >
           <BookOpen size={14} aria-hidden="true" />
           <span>Codebase Study</span>
-          <span className="kp-hub-tab-count">{runtime.repoStudyReports.length}</span>
+          <span className="kp-hub-tab-count cc-num">{runtime.repoStudyReports.length}</span>
         </button>
         <button
           type="button"
@@ -94,7 +94,7 @@ export function KnowledgeHubView({
         >
           <FileText size={14} aria-hidden="true" />
           <span>Documents</span>
-          <span className="kp-hub-tab-count">{documents.length}</span>
+          <span className="kp-hub-tab-count cc-num">{documents.length}</span>
         </button>
         <button
           type="button"
@@ -105,7 +105,7 @@ export function KnowledgeHubView({
         >
           <Brain size={14} aria-hidden="true" />
           <span>Brain Memory</span>
-          <span className="kp-hub-tab-count">{activeMemoryCount}</span>
+          <span className="kp-hub-tab-count cc-num">{activeMemoryCount}</span>
         </button>
       </div>
 

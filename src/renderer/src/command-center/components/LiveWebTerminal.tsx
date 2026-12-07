@@ -1,55 +1,78 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { Play, RotateCw, Square, Terminal, Trash2, X } from 'lucide-react';
-import { api, connectWebPtyStream } from '../apiClient';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { FitAddon } from '@xterm/addon-fit';
+import { Terminal as XTerm } from '@xterm/xterm';
+import '@xterm/xterm/css/xterm.css';
+import { RotateCw, Square, Terminal, Trash2, X } from 'lucide-react';
+import { api, connectWebPtySocket } from '../apiClient';
 
 export interface LiveWebTerminalProps {
   projectId?: string;
   onClose: () => void;
 }
 
-// Strip ANSI CSI escape codes cleanly for crisp browser rendering without raw HTML
-function stripAnsi(raw: string): string {
-  // eslint-disable-next-line no-control-regex
-  return raw.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
-}
-
 export function LiveWebTerminal({ projectId, onClose }: LiveWebTerminalProps): ReactElement {
-  const [sessionId, setSessionId] = useState<string | null>(null);
   const [cwdLabel, setCwdLabel] = useState('workspace');
   const [mode, setMode] = useState('connecting');
-  const [output, setOutput] = useState('');
-  const [command, setCommand] = useState('');
+  const [transport, setTransport] = useState<'ws' | 'sse'>('ws');
   const [status, setStatus] = useState<'starting' | 'live' | 'closed' | 'error'>('starting');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const preRef = useRef<HTMLPreElement | null>(null);
-  const cleanupRef = useRef<(() => void) | null>(null);
+
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<XTerm | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const connRef = useRef<{ sendInput: (d: string) => void; resize: (c: number, r: number) => void; close: () => void } | null>(null);
+  const sessionRef = useRef<string | null>(null);
+
+  function closeActiveConnection(): void {
+    connRef.current?.close();
+    connRef.current = null;
+    if (sessionRef.current) {
+      const sid = sessionRef.current;
+      sessionRef.current = null;
+      void api.closeWebPtySession(sid).catch(() => undefined);
+    }
+  }
 
   async function startSession(): Promise<void> {
-    cleanupRef.current?.();
-    cleanupRef.current = null;
+    closeActiveConnection();
     setStatus('starting');
     setErrorMsg(null);
+    const term = termRef.current;
+    if (term) {
+      term.clear();
+      term.writeln('\x1b[90mConnecting Kepler WebSocket PTY session…\x1b[0m');
+    }
+
     try {
-      const created = await api.createWebPtySession({ projectId, cols: 100, rows: 22 });
+      const cols = term?.cols ?? 100;
+      const rows = term?.rows ?? 22;
+      const created = await api.createWebPtySession({ projectId, cols, rows });
       const sid = created.session.id;
-      setSessionId(sid);
+      sessionRef.current = sid;
       setCwdLabel(created.session.cwdLabel);
       setMode(created.session.mode);
-      setOutput('');
-      const unsub = connectWebPtyStream(sid, {
+
+      const conn = connectWebPtySocket(sid, {
         onReady: (info) => {
           setCwdLabel(info.cwdLabel || created.session.cwdLabel);
           setMode(info.mode);
+          setTransport(info.transport);
           setStatus('live');
+          termRef.current?.focus();
+          try {
+            fitRef.current?.fit();
+            if (termRef.current) {
+              conn.resize(termRef.current.cols, termRef.current.rows);
+            }
+          } catch {
+            // Ignore initial fit error
+          }
         },
         onData: (chunk) => {
-          setOutput((prev) => {
-            const next = prev + stripAnsi(chunk);
-            return next.length > 36_000 ? next.slice(-36_000) : next;
-          });
+          termRef.current?.write(chunk);
         },
         onExit: (code) => {
-          setOutput((prev) => `${prev}\n[process exited with code ${code}]\n`);
+          termRef.current?.writeln(`\r\n\x1b[33m[process exited with code ${code}]\x1b[0m`);
           setStatus('closed');
         },
         onError: (err) => {
@@ -57,10 +80,7 @@ export function LiveWebTerminal({ projectId, onClose }: LiveWebTerminalProps): R
           setStatus('error');
         },
       });
-      cleanupRef.current = () => {
-        unsub();
-        void api.closeWebPtySession(sid).catch(() => undefined);
-      };
+      connRef.current = conn;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to start live terminal session');
       setStatus('error');
@@ -68,43 +88,78 @@ export function LiveWebTerminal({ projectId, onClose }: LiveWebTerminalProps): R
   }
 
   useEffect(() => {
+    const container = hostRef.current;
+    if (!container) return;
+
+    const styles = getComputedStyle(document.documentElement);
+    const bg = styles.getPropertyValue('--cc-term-bg').trim() || '#14171c';
+    const fg = styles.getPropertyValue('--cc-term-text').trim() || '#e4e8ef';
+    const cursor = styles.getPropertyValue('--cc-accent').trim() || '#7c93f5';
+
+    const term = new XTerm({
+      scrollback: 2000,
+      fontSize: 12.5,
+      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+      cursorBlink: true,
+      convertEol: false,
+      theme: {
+        background: bg,
+        foreground: fg,
+        cursor,
+      },
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(container);
+    try {
+      fit.fit();
+    } catch {
+      // Ignore initial mount fit race
+    }
+    termRef.current = term;
+    fitRef.current = fit;
+
+    const dataDisp = term.onData((data) => {
+      connRef.current?.sendInput(data);
+    });
+    const resizeDisp = term.onResize(({ cols, rows }) => {
+      connRef.current?.resize(cols, rows);
+    });
+    const observer = new ResizeObserver(() => {
+      if (container.clientWidth > 0 && container.clientHeight > 0) {
+        try {
+          fit.fit();
+        } catch {
+          // Ignore transient layout resize
+        }
+      }
+    });
+    observer.observe(container);
+
     void startSession();
+
     return () => {
-      cleanupRef.current?.();
-      cleanupRef.current = null;
+      observer.disconnect();
+      dataDisp.dispose();
+      resizeDisp.dispose();
+      closeActiveConnection();
+      term.dispose();
+      termRef.current = null;
+      fitRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
-  useEffect(() => {
-    if (preRef.current) {
-      preRef.current.scrollTop = preRef.current.scrollHeight;
-    }
-  }, [output]);
-
-  async function sendLine(line: string): Promise<void> {
-    if (!sessionId || status !== 'live') return;
-    try {
-      await api.writeWebPtyInput(sessionId, `${line}\n`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to send input');
-    }
+  function sendPreset(cmd: string): void {
+    if (status !== 'live') return;
+    connRef.current?.sendInput(`${cmd}\r`);
+    termRef.current?.focus();
   }
 
-  async function handleSubmit(e: FormEvent): Promise<void> {
-    e.preventDefault();
-    const cmd = command;
-    setCommand('');
-    await sendLine(cmd);
-  }
-
-  async function handleCtrlC(): Promise<void> {
-    if (!sessionId || status !== 'live') return;
-    try {
-      await api.writeWebPtyInput(sessionId, '\x03');
-    } catch {
-      // Ignore
-    }
+  function handleCtrlC(): void {
+    if (status !== 'live') return;
+    connRef.current?.sendInput('\x03');
+    termRef.current?.focus();
   }
 
   return (
@@ -117,7 +172,7 @@ export function LiveWebTerminal({ projectId, onClose }: LiveWebTerminalProps): R
           </span>
           <span className={`kp-status-dot ${status === 'live' ? 'ok' : status === 'error' ? 'danger' : 'warn'}`} />
           <span className="cc-mono" style={{ fontSize: 10.5, color: 'var(--cc-text-3)' }}>
-            {status === 'live' ? mode : status}
+            {status === 'live' ? `${mode} · ${transport.toUpperCase()}` : status}
           </span>
         </div>
         <div className="kp-ag-row-left" style={{ gap: 4 }}>
@@ -127,7 +182,7 @@ export function LiveWebTerminal({ projectId, onClose }: LiveWebTerminalProps): R
               type="button"
               className="kp-ag-cli-chip cc-mono"
               disabled={status !== 'live'}
-              onClick={() => void sendLine(preset)}
+              onClick={() => sendPreset(preset)}
             >
               {preset}
             </button>
@@ -137,15 +192,18 @@ export function LiveWebTerminal({ projectId, onClose }: LiveWebTerminalProps): R
             className="kp-ag-mini-btn"
             title="Send Ctrl+C"
             disabled={status !== 'live'}
-            onClick={() => void handleCtrlC()}
+            onClick={handleCtrlC}
           >
             <Square size={10} />
           </button>
           <button
             type="button"
             className="kp-ag-mini-btn"
-            title="Clear buffer"
-            onClick={() => setOutput('')}
+            title="Clear terminal"
+            onClick={() => {
+              termRef.current?.clear();
+              termRef.current?.focus();
+            }}
           >
             <Trash2 size={10} />
           </button>
@@ -163,24 +221,13 @@ export function LiveWebTerminal({ projectId, onClose }: LiveWebTerminalProps): R
         </div>
       </div>
 
-      <pre ref={preRef} className="kp-web-pty-out cc-mono">
-        {errorMsg ? `[error] ${errorMsg}` : output || (status === 'starting' ? 'Starting workspace shell…' : '')}
-      </pre>
+      {errorMsg && (
+        <div className="kp-ag-banner error" style={{ margin: '6px 10px' }}>
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
-      <form className="kp-web-pty-input-row" onSubmit={(e) => void handleSubmit(e)}>
-        <span className="cc-mono kp-web-pty-prompt">$</span>
-        <input
-          aria-label="Terminal command input"
-          className="kp-web-pty-input cc-mono"
-          placeholder={status === 'live' ? 'Type a command and press Enter…' : 'Session inactive — click Restart'}
-          disabled={status !== 'live'}
-          value={command}
-          onChange={(e) => setCommand(e.target.value)}
-        />
-        <button type="submit" className="kp-ag-mini-btn accent" disabled={status !== 'live'} title="Run command">
-          <Play size={10} />
-        </button>
-      </form>
+      <div ref={hostRef} className="kp-web-pty-xterm" />
     </div>
   );
 }

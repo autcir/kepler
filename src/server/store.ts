@@ -616,6 +616,15 @@ export class CommandCenterStore {
       }
       this.diskSnapshot = snapshot;
       this.sqlite.writeStateSnapshot(snapshot);
+      if (this.sqlite.active) {
+        this.sqlite.syncNormalizedEntities({
+          projects: leanNext.projects,
+          repositories: leanNext.repositories,
+          tasks: leanNext.tasks,
+          agents: leanNext.agents,
+          brainSessions: leanNext.brainSessions,
+        });
+      }
     } finally {
       closeSync(lock);
       rmSync(tmp, { force: true });

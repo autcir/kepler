@@ -203,6 +203,15 @@ export function KeplerRightSidebar({
   const [worktrees, setWorktrees] = useState<ClientGitWorktree[]>([]);
   const [worktreeBranch, setWorktreeBranch] = useState('');
   const [worktreeBusy, setWorktreeBusy] = useState(false);
+  const [inspectingWtPath, setInspectingWtPath] = useState<string | null>(null);
+  const [inspectedWorktreeDiff, setInspectedWorktreeDiff] = useState<{
+    path: string;
+    branch: string;
+    mainBranch: string;
+    status: string;
+    diff: string;
+    commitCount: number;
+  } | null>(null);
 
   const currentProjectId = context.currentProject?.id;
   useEffect(() => {
@@ -239,10 +248,50 @@ export function KeplerRightSidebar({
     }
   }
 
+  async function handleInspectWorktreeDiff(wtPath: string, branch: string): Promise<void> {
+    if (inspectedWorktreeDiff?.path === wtPath) {
+      setInspectedWorktreeDiff(null);
+      return;
+    }
+    setInspectingWtPath(wtPath);
+    try {
+      const res = await api.getWorkspaceWorktreeDiff(wtPath, currentProjectId);
+      setInspectedWorktreeDiff({
+        path: wtPath,
+        branch: res.branch || branch,
+        mainBranch: res.mainBranch || 'main',
+        status: res.status || '',
+        diff: res.diff || '',
+        commitCount: res.commitCount ?? 0,
+      });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to inspect worktree diff');
+    } finally {
+      setInspectingWtPath(null);
+    }
+  }
+
+  async function handleMergeWorktree(wtPath: string, branch: string): Promise<void> {
+    setWorktreeBusy(true);
+    try {
+      const res = await api.mergeWorkspaceWorktree(wtPath, undefined, currentProjectId);
+      if (inspectedWorktreeDiff?.path === wtPath) setInspectedWorktreeDiff(null);
+      const listed = await api.listWorkspaceWorktrees(currentProjectId);
+      setWorktrees(listed.worktrees ?? []);
+      await onRefreshAll();
+      onToast(`Merged "${res.mergedBranch || branch}" into "${res.mainBranch}"`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to merge worktree branch');
+    } finally {
+      setWorktreeBusy(false);
+    }
+  }
+
   async function handleRemoveWorktree(wtPath: string, branch: string): Promise<void> {
     setWorktreeBusy(true);
     try {
       await api.removeWorkspaceWorktree(wtPath, currentProjectId);
+      if (inspectedWorktreeDiff?.path === wtPath) setInspectedWorktreeDiff(null);
       const listed = await api.listWorkspaceWorktrees(currentProjectId);
       setWorktrees(listed.worktrees ?? []);
       onToast(`Removed worktree "${branch}"`);
@@ -1150,20 +1199,81 @@ export function KeplerRightSidebar({
                             {wt.head.slice(0, 7)}
                           </div>
                         </div>
-                        {canManage && !wt.isMain && (
-                          <button
-                            type="button"
-                            className="kp-ag-mini-btn"
-                            title={`Remove worktree ${wt.branch}`}
-                            aria-label={`Remove worktree ${wt.branch}`}
-                            disabled={worktreeBusy}
-                            onClick={() => void handleRemoveWorktree(wt.path, wt.branch)}
-                          >
-                            <Trash2 size={10} />
-                          </button>
+                        {!wt.isMain && (
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <button
+                              type="button"
+                              className="kp-ag-mini-btn"
+                              title={`Inspect diff for ${wt.branch}`}
+                              disabled={worktreeBusy || inspectingWtPath === wt.path}
+                              onClick={() => void handleInspectWorktreeDiff(wt.path, wt.branch)}
+                            >
+                              {inspectingWtPath === wt.path ? '…' : inspectedWorktreeDiff?.path === wt.path ? 'Hide' : 'Diff'}
+                            </button>
+                            {canManage && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="kp-ag-mini-btn"
+                                  title={`Merge ${wt.branch} into main branch`}
+                                  disabled={worktreeBusy}
+                                  onClick={() => void handleMergeWorktree(wt.path, wt.branch)}
+                                >
+                                  Merge
+                                </button>
+                                <button
+                                  type="button"
+                                  className="kp-ag-mini-btn"
+                                  title={`Remove worktree ${wt.branch}`}
+                                  aria-label={`Remove worktree ${wt.branch}`}
+                                  disabled={worktreeBusy}
+                                  onClick={() => void handleRemoveWorktree(wt.path, wt.branch)}
+                                >
+                                  <Trash2 size={10} />
+                                </button>
+                              </>
+                            )}
+                          </div>
                         )}
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {inspectedWorktreeDiff && (
+                  <div className="kp-wt-diff-box">
+                    <div className="kp-ag-kv-row">
+                      <strong className="cc-mono kp-ag-truncate" style={{ fontSize: 11 }}>
+                        {inspectedWorktreeDiff.branch} → {inspectedWorktreeDiff.mainBranch}
+                      </strong>
+                      <span className="cc-mono" style={{ fontSize: 10.5, color: 'var(--cc-text-3)' }}>
+                        {inspectedWorktreeDiff.commitCount} commit{inspectedWorktreeDiff.commitCount === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <pre className="kp-terminal-snippet kp-wt-diff-pre">
+                      {inspectedWorktreeDiff.diff || inspectedWorktreeDiff.status || 'Working tree clean.'}
+                    </pre>
+                    <div className="kp-inline-actions" style={{ justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        className="kp-ag-mini-btn"
+                        onClick={() => setInspectedWorktreeDiff(null)}
+                      >
+                        Close
+                      </button>
+                      {canManage && (
+                        <button
+                          type="button"
+                          className="cc-btn cc-btn-primary cc-btn-sm"
+                          disabled={worktreeBusy}
+                          onClick={() =>
+                            void handleMergeWorktree(inspectedWorktreeDiff.path, inspectedWorktreeDiff.branch)
+                          }
+                        >
+                          Merge into {inspectedWorktreeDiff.mainBranch}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

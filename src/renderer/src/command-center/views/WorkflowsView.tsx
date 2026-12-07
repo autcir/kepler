@@ -843,7 +843,7 @@ ${description}`,
         title={pendingConfirm?.title ?? ''}
         description={pendingConfirm?.description ?? ''}
         confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
-        tone={pendingConfirm?.tone ?? 'default'}
+        tone={pendingConfirm?.tone ?? 'primary'}
         busy={busy}
         onCancel={() => setPendingConfirm(null)}
         onConfirm={async () => {

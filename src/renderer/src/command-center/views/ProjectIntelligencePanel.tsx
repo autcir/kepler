@@ -292,7 +292,7 @@ export function ProjectIntelligencePanel({
           <input
             className="cc-input"
             style={{ flex: 1, minWidth: 220 }}
-            placeholder="Ask Project Intelligence... (e.g., 'Dove si trova autenticazione e RBAC?', 'Quali API espone?', 'Quale database utilizza?')"
+            placeholder="Ask Project Intelligence... (e.g., 'Where is auth and RBAC implemented?', 'Which API endpoints exist?', 'What database engine is used?')"
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
             disabled={querying || indexes.length === 0}

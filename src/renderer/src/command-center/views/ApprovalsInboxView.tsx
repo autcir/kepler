@@ -24,6 +24,8 @@ interface ApprovalsInboxViewProps {
   currentUser: UserPublic;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
+  hideHeader?: boolean;
+  section?: 'all' | 'approvals' | 'incidents';
 }
 
 const CAN_DECIDE_ROLES = new Set(['owner', 'admin', 'tech_lead', 'devops', 'reviewer']);
@@ -38,6 +40,8 @@ export function ApprovalsInboxView({
   currentUser,
   onRefresh,
   onToast,
+  hideHeader = false,
+  section = 'all',
 }: ApprovalsInboxViewProps): ReactElement {
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [showReqForm, setShowReqForm] = useState(false);
@@ -178,55 +182,83 @@ export function ApprovalsInboxView({
     const pendingCount = approvals.filter((a) => a.status === 'pending').length;
     const approvedCount = approvals.filter((a) => a.status === 'approved').length;
     const rejectedCount = approvals.filter((a) => a.status === 'rejected').length;
+    const showApprovals = section !== 'incidents';
+    const showIncidents = section !== 'approvals';
 
     return (
-      <div className="kp-view-page">
-        <header className="kp-view-header">
-          <div>
-            <h1 className="kp-view-title">Approvals &amp; Active Incidents</h1>
-            <p className="kp-view-subtitle">
-              Backend-authorized human decisions (role: <span className="cc-mono">{currentUser.role}</span> · {canDecide ? 'authorized to decide' : 'request-only'}).
-            </p>
+      <div className={hideHeader ? 'cc-stack-md' : 'kp-view-page'}>
+        {!hideHeader ? (
+          <header className="kp-view-header">
+            <div>
+              <h1 className="kp-view-title">Approvals &amp; Active Incidents</h1>
+              <p className="kp-view-subtitle">
+                Backend-authorized human decisions (role: <span className="cc-mono">{currentUser.role}</span> · {canDecide ? 'authorized to decide' : 'request-only'}).
+              </p>
+            </div>
+            <div className="kp-view-actions">
+              {showIncidents && (
+                <button type="button" className="cc-btn" onClick={() => setShowIncForm(true)}>
+                  <AlertTriangle size={13} aria-hidden="true" /> Declare Incident
+                </button>
+              )}
+              {showApprovals && (
+                <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowReqForm(true)}>
+                  <Plus size={14} aria-hidden="true" /> Request Approval
+                </button>
+              )}
+            </div>
+          </header>
+        ) : (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span className="cc-row-meta">
+              Role: <span className="cc-mono">{currentUser.role}</span> · {canDecide ? 'authorized to decide' : 'request-only'}
+            </span>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {showIncidents && (
+                <button type="button" className="cc-btn cc-btn-sm" onClick={() => setShowIncForm(true)}>
+                  <AlertTriangle size={13} aria-hidden="true" /> Declare Incident
+                </button>
+              )}
+              {showApprovals && (
+                <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={() => setShowReqForm(true)}>
+                  <Plus size={14} aria-hidden="true" /> Request Approval
+                </button>
+              )}
+            </div>
           </div>
-          <div className="kp-view-actions">
-            <button type="button" className="cc-btn" onClick={() => setShowIncForm(true)}>
-              <AlertTriangle size={13} aria-hidden="true" /> Declare Incident
-            </button>
-            <button type="button" className="cc-btn cc-btn-primary" onClick={() => setShowReqForm(true)}>
-              <Plus size={14} aria-hidden="true" /> Request Approval
-            </button>
-          </div>
-        </header>
+        )}
 
-        <div className="kp-view-toolbar">
-          <label className="kp-search-field">
-            <Search size={14} aria-hidden="true" />
-            <input
-              type="search"
-              placeholder="Search approvals by title, resource, or requester..."
-              value={aprQuery}
-              onChange={(e) => {
-                setAprQuery(e.target.value);
+        {showApprovals && (
+          <div className="kp-view-toolbar">
+            <label className="kp-search-field">
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                placeholder="Search approvals by title, resource, or requester..."
+                value={aprQuery}
+                onChange={(e) => {
+                  setAprQuery(e.target.value);
+                  setAprLimit(DEFAULT_PAGE_SIZE);
+                }}
+                aria-label="Search approvals"
+              />
+            </label>
+            <FilterChipBar
+              label="Filter approvals"
+              activeId={aprFilter}
+              onChange={(id) => {
+                setAprFilter(id);
                 setAprLimit(DEFAULT_PAGE_SIZE);
               }}
-              aria-label="Search approvals"
+              chips={[
+                { id: 'all', label: 'All', count: approvals.length },
+                { id: 'pending', label: 'Pending', count: pendingCount },
+                { id: 'approved', label: 'Approved', count: approvedCount },
+                { id: 'rejected', label: 'Rejected', count: rejectedCount },
+              ]}
             />
-          </label>
-          <FilterChipBar
-            label="Filter approvals"
-            activeId={aprFilter}
-            onChange={(id) => {
-              setAprFilter(id);
-              setAprLimit(DEFAULT_PAGE_SIZE);
-            }}
-            chips={[
-              { id: 'all', label: 'All', count: approvals.length },
-              { id: 'pending', label: 'Pending', count: pendingCount },
-              { id: 'approved', label: 'Approved', count: approvedCount },
-              { id: 'rejected', label: 'Rejected', count: rejectedCount },
-            ]}
-          />
-        </div>
+          </div>
+        )}
 
         <SideSheet
           open={showReqForm}
@@ -315,9 +347,10 @@ export function ApprovalsInboxView({
           </form>
         </SideSheet>
 
+        {showApprovals && (
         <div className="cc-panel">
           <div className="cc-panel-head">
-            <h2 className="cc-panel-title">Human Approvals ({filteredApprovals.length})</h2>
+            <h2 className="cc-panel-title">Human Approvals (<span className="cc-num">{filteredApprovals.length}</span>)</h2>
           </div>
           {filteredApprovals.length === 0 ? (
             <EmptyStateCard
@@ -396,10 +429,12 @@ export function ApprovalsInboxView({
             </>
           )}
         </div>
+        )}
 
+        {showIncidents && (
         <div className="cc-panel">
           <div className="cc-panel-head">
-            <h2 className="cc-panel-title">Incidents ({incidents.length})</h2>
+            <h2 className="cc-panel-title">Incidents (<span className="cc-num">{incidents.length}</span>)</h2>
           </div>
           {incidents.length === 0 ? (
             <EmptyStateCard
@@ -438,6 +473,7 @@ export function ApprovalsInboxView({
             </div>
           )}
         </div>
+        )}
       </div>
     );
   }
@@ -461,15 +497,38 @@ export function ApprovalsInboxView({
   const archivedCount = projectScopedNotifs.filter((n) => n.archived).length;
 
   return (
-    <div className="kp-view-page">
-      <header className="kp-view-header">
-        <div>
-          <h1 className="kp-view-title">Team Inbox &amp; Operational Alerts</h1>
-          <p className="kp-view-subtitle">
-            Events from GitHub, CI/CD failures, agent runs, approvals, and incidents.
-          </p>
-        </div>
-        <div className="kp-view-actions">
+    <div className={hideHeader ? 'cc-stack-md' : 'kp-view-page'}>
+      {!hideHeader ? (
+        <header className="kp-view-header">
+          <div>
+            <h1 className="kp-view-title">Team Inbox &amp; Operational Alerts</h1>
+            <p className="kp-view-subtitle">
+              Events from GitHub, CI/CD failures, agent runs, approvals, and incidents.
+            </p>
+          </div>
+          <div className="kp-view-actions">
+            <select
+              className="cc-select"
+              style={{ width: 175 }}
+              value={inboxProject}
+              onChange={(e) => {
+                setInboxProject(e.target.value);
+                setInboxLimit(DEFAULT_PAGE_SIZE);
+              }}
+              aria-label="Filter inbox by project"
+            >
+              <option value="all">All Projects</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>{p.key}: {p.name}</option>
+              ))}
+            </select>
+            <button type="button" className="cc-btn" onClick={() => void markAllRead()}>
+              <CheckCheck size={13} aria-hidden="true" /> Mark All Read
+            </button>
+          </div>
+        </header>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
           <select
             className="cc-select"
             style={{ width: 175 }}
@@ -485,11 +544,11 @@ export function ApprovalsInboxView({
               <option key={p.id} value={p.id}>{p.key}: {p.name}</option>
             ))}
           </select>
-          <button type="button" className="cc-btn" onClick={() => void markAllRead()}>
+          <button type="button" className="cc-btn cc-btn-sm" onClick={() => void markAllRead()}>
             <CheckCheck size={13} aria-hidden="true" /> Mark All Read
           </button>
         </div>
-      </header>
+      )}
 
       <div className="kp-view-toolbar">
         <label className="kp-search-field">

@@ -24,6 +24,7 @@ interface ManagedTerminalSession {
   lastActivityAt: number;
   buffer: string[];
   clients: Set<Response>;
+  wsClients: Set<(event: 'ready' | 'data' | 'exit', payload: Record<string, unknown>) => void>;
   closed: boolean;
   exitCode?: number;
   write: (input: string) => void;
@@ -113,6 +114,9 @@ class WebPtyManager {
       for (const client of session.clients) {
         writeSseEvent(client, 'data', { chunk: clean });
       }
+      for (const wsClient of session.wsClients) {
+        wsClient('data', { chunk: clean });
+      }
     };
 
     const markClosed = (code: number) => {
@@ -122,7 +126,11 @@ class WebPtyManager {
         writeSseEvent(client, 'exit', { exitCode: code });
         if (!client.writableEnded) client.end();
       }
+      for (const wsClient of session.wsClients) {
+        wsClient('exit', { exitCode: code });
+      }
       session.clients.clear();
+      session.wsClients.clear();
     };
 
     if (ptyInst) {
@@ -136,6 +144,7 @@ class WebPtyManager {
         lastActivityAt: Date.now(),
         buffer: [],
         clients: new Set(),
+        wsClients: new Set(),
         closed: false,
         write: (input: string) => {
           session.lastActivityAt = Date.now();
@@ -175,6 +184,7 @@ class WebPtyManager {
         lastActivityAt: Date.now(),
         buffer: [`Connected to live shell in ${basename(cwd)}\r\n$ `],
         clients: new Set(),
+        wsClients: new Set(),
         closed: false,
         write: (input: string) => {
           session.lastActivityAt = Date.now();
@@ -261,6 +271,34 @@ class WebPtyManager {
     return true;
   }
 
+  subscribeWs(
+    sessionId: string,
+    ownerUserId: string,
+    send: (event: 'ready' | 'data' | 'exit', payload: Record<string, unknown>) => void,
+  ): (() => void) | null {
+    const s = this.ownedBy(sessionId, ownerUserId);
+    if (!s) return null;
+
+    send('ready', {
+      id: s.id,
+      cwdLabel: s.cwdLabel,
+      mode: s.mode,
+      closed: s.closed,
+    });
+    if (s.buffer.length > 0) {
+      send('data', { chunk: s.buffer.join('') });
+    }
+    if (s.closed) {
+      send('exit', { exitCode: s.exitCode ?? 0 });
+      return () => undefined;
+    }
+
+    s.wsClients.add(send);
+    return () => {
+      s.wsClients.delete(send);
+    };
+  }
+
   closeSession(sessionId: string, ownerUserId: string): boolean {
     if (!this.ownedBy(sessionId, ownerUserId)) return false;
     return this.terminate(sessionId);
@@ -274,7 +312,11 @@ class WebPtyManager {
     for (const client of s.clients) {
       if (!client.writableEnded) client.end();
     }
+    for (const wsClient of s.wsClients) {
+      wsClient('exit', { exitCode: s.exitCode ?? 0 });
+    }
     s.clients.clear();
+    s.wsClients.clear();
     this.sessions.delete(sessionId);
     return true;
   }

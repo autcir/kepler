@@ -19,6 +19,7 @@ export interface BrainDiffHunk {
   before: string;
   after: string;
   status: 'pending' | 'accepted' | 'rejected';
+  checkpointId?: string;
 }
 
 export interface BrainArtifact {
@@ -85,6 +86,17 @@ export interface BrainSessionSummary {
   title?: string;
   pinned: boolean;
   projectId?: string;
+}
+
+export interface SessionTelemetrySummary {
+  sessionId: string;
+  turnCount: number;
+  toolCallCount: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalDurationMs: number;
+  providers: string[];
+  estimatedCostUsd: number;
 }
 
 interface SqliteStatementLike {
@@ -232,6 +244,65 @@ export class KeplerSqliteAdapter {
         json TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      -- Normalized relational tables for multi-entity concurrency & fast indexed queries
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        owner_id TEXT,
+        monthly_budget_usd REAL NOT NULL DEFAULT 0,
+        spent_usd REAL NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS repositories (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        default_branch TEXT NOT NULL,
+        local_path TEXT,
+        sync_status TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_repositories_project ON repositories(project_id);
+
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        key TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL,
+        priority TEXT NOT NULL,
+        assigned_agent_id TEXT,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_tasks_project_status ON tasks(project_id, status);
+
+      CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        status TEXT NOT NULL,
+        total_runs INTEGER NOT NULL DEFAULT 0,
+        total_cost_usd REAL NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS brain_sessions (
+        id TEXT PRIMARY KEY,
+        project_id TEXT,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
     // Safe migration for pre-existing databases created before metrics_json existed
     try {
@@ -256,6 +327,168 @@ export class KeplerSqliteAdapter {
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       )
       .run('state_v1', snapshotJson, new Date().toISOString());
+  }
+
+  syncNormalizedEntities(input: {
+    projects?: Array<{ id: string; key: string; name: string; status: string; ownerId?: string; monthlyBudgetUsd?: number; spentUsd?: number; updatedAt: string }>;
+    repositories?: Array<{ id: string; projectId: string; provider: string; fullName: string; defaultBranch: string; localPath?: string; syncStatus: string; updatedAt: string }>;
+    tasks?: Array<{ id: string; key: string; projectId: string; title: string; status: string; priority: string; assignedAgentId?: string; updatedAt: string }>;
+    agents?: Array<{ id: string; name: string; type: string; provider: string; model: string; status: string; totalRuns?: number; totalCostUsd?: number; updatedAt: string }>;
+    brainSessions?: Array<{ id: string; projectId?: string; title?: string; status?: string; mode?: string; updatedAt?: string; createdAt?: string }>;
+  }): void {
+    if (!this.db) return;
+    const syncList = <T extends { id: string }>(
+      table: 'projects' | 'repositories' | 'tasks' | 'agents' | 'brain_sessions',
+      items: T[] | undefined,
+      upsertSql: string,
+      mapRow: (item: T) => unknown[],
+    ) => {
+      if (!Array.isArray(items)) return;
+      const upsert = this.db!.prepare(upsertSql);
+      const keepIds = new Set<string>();
+      for (const item of items) {
+        if (!item?.id) continue;
+        keepIds.add(item.id);
+        upsert.run(...mapRow(item));
+      }
+      const existing = this.db!.prepare(`SELECT id FROM ${table}`).all();
+      const del = this.db!.prepare(`DELETE FROM ${table} WHERE id = ?`);
+      for (const row of existing) {
+        const id = String(row.id ?? '');
+        if (id && !keepIds.has(id)) {
+          del.run(id);
+        }
+      }
+    };
+
+    try {
+      const nowIso = new Date().toISOString();
+      this.db.exec('BEGIN IMMEDIATE');
+      syncList(
+        'projects',
+        input.projects,
+        `INSERT INTO projects (id, key, name, status, owner_id, monthly_budget_usd, spent_usd, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET key = excluded.key, name = excluded.name, status = excluded.status, owner_id = excluded.owner_id, monthly_budget_usd = excluded.monthly_budget_usd, spent_usd = excluded.spent_usd, updated_at = excluded.updated_at`,
+        (p) => [
+          String(p.id),
+          String(p.key ?? p.id),
+          String(p.name ?? p.key ?? 'Project'),
+          String(p.status ?? 'active'),
+          p.ownerId ?? null,
+          Number(p.monthlyBudgetUsd ?? 0),
+          Number(p.spentUsd ?? 0),
+          String(p.updatedAt ?? nowIso),
+        ],
+      );
+      syncList(
+        'repositories',
+        input.repositories,
+        `INSERT INTO repositories (id, project_id, provider, full_name, default_branch, local_path, sync_status, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, provider = excluded.provider, full_name = excluded.full_name, default_branch = excluded.default_branch, local_path = excluded.local_path, sync_status = excluded.sync_status, updated_at = excluded.updated_at`,
+        (r) => [
+          String(r.id),
+          String(r.projectId ?? ''),
+          String(r.provider ?? 'github'),
+          String(r.fullName ?? r.id),
+          String(r.defaultBranch ?? 'main'),
+          r.localPath ?? null,
+          String(r.syncStatus ?? 'idle'),
+          String(r.updatedAt ?? nowIso),
+        ],
+      );
+      syncList(
+        'tasks',
+        input.tasks,
+        `INSERT INTO tasks (id, key, project_id, title, status, priority, assigned_agent_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET key = excluded.key, project_id = excluded.project_id, title = excluded.title, status = excluded.status, priority = excluded.priority, assigned_agent_id = excluded.assigned_agent_id, updated_at = excluded.updated_at`,
+        (t) => [
+          String(t.id),
+          String(t.key ?? t.id),
+          String(t.projectId ?? ''),
+          String(t.title ?? 'Untitled task'),
+          String(t.status ?? 'todo'),
+          String(t.priority ?? 'medium'),
+          t.assignedAgentId ?? null,
+          String(t.updatedAt ?? nowIso),
+        ],
+      );
+      syncList(
+        'agents',
+        input.agents,
+        `INSERT INTO agents (id, name, type, provider, model, status, total_runs, total_cost_usd, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, type = excluded.type, provider = excluded.provider, model = excluded.model, status = excluded.status, total_runs = excluded.total_runs, total_cost_usd = excluded.total_cost_usd, updated_at = excluded.updated_at`,
+        (a) => [
+          String(a.id),
+          String(a.name ?? a.id),
+          String(a.type ?? 'coder'),
+          String(a.provider ?? 'gemini'),
+          String(a.model ?? 'default'),
+          String(a.status ?? 'idle'),
+          Number(a.totalRuns ?? 0),
+          Number(a.totalCostUsd ?? 0),
+          String(a.updatedAt ?? nowIso),
+        ],
+      );
+      syncList(
+        'brain_sessions',
+        input.brainSessions,
+        `INSERT INTO brain_sessions (id, project_id, title, status, mode, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, title = excluded.title, status = excluded.status, mode = excluded.mode, updated_at = excluded.updated_at`,
+        (b) => [
+          String(b.id),
+          b.projectId ?? null,
+          String(b.title ?? 'Session'),
+          String(b.status ?? 'active'),
+          String(b.mode ?? 'plan'),
+          String(b.updatedAt ?? b.createdAt ?? nowIso),
+        ],
+      );
+      this.db.exec('COMMIT');
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    }
+  }
+
+  listProjectsSql(): Array<{ id: string; key: string; name: string; status: string; ownerId: string | null; monthlyBudgetUsd: number; spentUsd: number; updatedAt: string }> {
+    if (!this.db) return [];
+    const rows = this.db.prepare('SELECT id, key, name, status, owner_id, monthly_budget_usd, spent_usd, updated_at FROM projects ORDER BY updated_at DESC').all();
+    return rows.map((r) => ({
+      id: String(r.id),
+      key: String(r.key),
+      name: String(r.name),
+      status: String(r.status),
+      ownerId: typeof r.owner_id === 'string' ? r.owner_id : null,
+      monthlyBudgetUsd: Number(r.monthly_budget_usd ?? 0),
+      spentUsd: Number(r.spent_usd ?? 0),
+      updatedAt: String(r.updated_at ?? ''),
+    }));
+  }
+
+  listTasksSql(projectId?: string): Array<{ id: string; key: string; projectId: string; title: string; status: string; priority: string; assignedAgentId: string | null; updatedAt: string }> {
+    if (!this.db) return [];
+    const rows = projectId
+      ? this.db.prepare('SELECT id, key, project_id, title, status, priority, assigned_agent_id, updated_at FROM tasks WHERE project_id = ? ORDER BY updated_at DESC').all(projectId)
+      : this.db.prepare('SELECT id, key, project_id, title, status, priority, assigned_agent_id, updated_at FROM tasks ORDER BY updated_at DESC').all();
+    return rows.map((r) => ({
+      id: String(r.id),
+      key: String(r.key),
+      projectId: String(r.project_id),
+      title: String(r.title),
+      status: String(r.status),
+      priority: String(r.priority),
+      assignedAgentId: typeof r.assigned_agent_id === 'string' ? r.assigned_agent_id : null,
+      updatedAt: String(r.updated_at ?? ''),
+    }));
   }
 
   appendAuditEvent(entry: {
@@ -363,6 +596,84 @@ export class KeplerSqliteAdapter {
       .prepare('SELECT COUNT(*) as c FROM brain_stream_turns WHERE session_id = ?')
       .get(sessionId);
     return Math.max(0, Number(beforeRows?.c ?? 0) - Number(afterRows?.c ?? 0));
+  }
+
+  /**
+   * Persists Accept / Reject / Pending state & checkpoint ID on a diff hunk stored in brain_stream_turns.
+   */
+  updateArtifactHunkStatus(params: {
+    sessionId?: string;
+    turnId?: string;
+    artifactId?: string;
+    hunkId: string;
+    status: 'pending' | 'accepted' | 'rejected';
+    checkpointId?: string;
+  }): boolean {
+    if (!this.db || !params.hunkId) return false;
+    const rows = params.turnId
+      ? this.db.prepare('SELECT id, artifacts_json FROM brain_stream_turns WHERE id = ?').all(params.turnId)
+      : params.sessionId
+        ? this.db
+            .prepare('SELECT id, artifacts_json FROM brain_stream_turns WHERE session_id = ? ORDER BY created_at DESC LIMIT 60')
+            .all(params.sessionId)
+        : [];
+    const updateStmt = this.db.prepare('UPDATE brain_stream_turns SET artifacts_json = ? WHERE id = ?');
+    for (const row of rows) {
+      const turnId = String(row.id ?? '');
+      const artifacts = safeJsonParse<BrainArtifact[]>(row.artifacts_json, []);
+      let matched = false;
+      const nextArtifacts = artifacts.map((art) => {
+        if (params.artifactId && art.id !== params.artifactId) return art;
+        if (!Array.isArray(art.diffs)) return art;
+        const nextDiffs = art.diffs.map((h) => {
+          if (h.id !== params.hunkId) return h;
+          matched = true;
+          return {
+            ...h,
+            status: params.status,
+            ...(params.checkpointId !== undefined ? { checkpointId: params.checkpointId } : {}),
+          };
+        });
+        return { ...art, diffs: nextDiffs };
+      });
+      if (matched) {
+        updateStmt.run(JSON.stringify(nextArtifacts), turnId);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  getSessionTelemetry(sessionId: string): SessionTelemetrySummary {
+    const turns = this.listBrainTurns(sessionId);
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    let totalDurationMs = 0;
+    let toolCallCount = 0;
+    const providers = new Set<string>();
+    for (const turn of turns) {
+      if (Array.isArray(turn.toolCalls)) toolCallCount += turn.toolCalls.length;
+      if (turn.metrics) {
+        totalInputTokens += Number(turn.metrics.inputTokens ?? 0);
+        totalOutputTokens += Number(turn.metrics.outputTokens ?? 0);
+        totalDurationMs += Number(turn.metrics.durationMs ?? 0);
+        if (turn.metrics.provider) providers.add(turn.metrics.provider);
+      }
+    }
+    // Conservative blended open-market token estimate for quiet Review telemetry
+    const estimatedCostUsd = Number(
+      ((totalInputTokens / 1_000_000) * 1.25 + (totalOutputTokens / 1_000_000) * 5.0).toFixed(4),
+    );
+    return {
+      sessionId,
+      turnCount: turns.length,
+      toolCallCount,
+      totalInputTokens,
+      totalOutputTokens,
+      totalDurationMs,
+      providers: Array.from(providers),
+      estimatedCostUsd,
+    };
   }
 
   // Time-Travel Checkpoints

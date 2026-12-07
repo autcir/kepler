@@ -17,7 +17,9 @@ import {
   cloneRepositoryIntoWorkspace,
   createIsolatedWorktree,
   getDefaultClonesRoot,
+  getIsolatedWorktreeDiff,
   listGitWorktrees,
+  mergeIsolatedWorktree,
   removeIsolatedWorktree,
   restoreCheckpointToDisk,
 } from './worktreeManager';
@@ -276,6 +278,7 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
         activePluginIds: Array.isArray(req.body?.activePluginIds) ? strArray(req.body.activePluginIds, 20, 80) : undefined,
         includeBestPractices: req.body?.includeBestPractices !== false,
         mode: req.body?.mode === 'execute' ? 'execute' : 'plan',
+        swarmReview: Boolean(req.body?.swarmReview),
         attachments,
       },
       user.email,
@@ -301,8 +304,31 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
     res.json({
       turns: store.sqlite.listBrainTurns(sessionId),
       checkpoints: store.sqlite.listCheckpoints(sessionId),
+      telemetry: store.sqlite.getSessionTelemetry(sessionId),
     });
   });
+
+  router.post(
+    '/brain/stream/artifacts/hunk-status',
+    requirePerm('runs:manage', 'workspace_file'),
+    (req: AuthedReq, res: Response) => {
+      const hunkId = str(req.body?.hunkId, 80);
+      const rawStatus = str(req.body?.status, 20);
+      if (!hunkId || (rawStatus !== 'pending' && rawStatus !== 'accepted' && rawStatus !== 'rejected')) {
+        res.status(400).json({ error: 'Valid hunkId and status (pending | accepted | rejected) are required.' });
+        return;
+      }
+      const updated = store.sqlite.updateArtifactHunkStatus({
+        sessionId: str(req.body?.sessionId, 80) || undefined,
+        turnId: str(req.body?.turnId, 80) || undefined,
+        artifactId: str(req.body?.artifactId, 80) || undefined,
+        hunkId,
+        status: rawStatus,
+        checkpointId: str(req.body?.checkpointId, 80) || undefined,
+      });
+      res.json({ ok: true, updated, hunkId, status: rawStatus });
+    },
+  );
 
   router.patch('/brain/stream/sessions/:sessionId', requireRead, (req: AuthedReq, res: Response) => {
     const sessionId = str(req.params.sessionId, 80);
@@ -671,6 +697,20 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
         res.status(result.status).json({ error: result.error });
         return;
       }
+      const hunkId = str(req.body?.hunkId, 80);
+      const sessionId = str(req.body?.sessionId, 80) || undefined;
+      const turnId = str(req.body?.turnId, 80) || undefined;
+      const artifactId = str(req.body?.artifactId, 80) || undefined;
+      if (hunkId) {
+        store.sqlite.updateArtifactHunkStatus({
+          sessionId,
+          turnId,
+          artifactId,
+          hunkId,
+          status: 'accepted',
+          checkpointId: result.checkpointId,
+        });
+      }
       store.appendAudit({
         actorUserId: user.id,
         actorEmail: user.email,
@@ -756,6 +796,61 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
       }
       realtimeBus.publish('workspace:updated', found.repo.id);
       res.json({ ok: true });
+    },
+  );
+
+  router.get('/workspace/worktrees/diff', requireRead, (req: AuthedReq, res: Response) => {
+    if (!allowHostWorkspace) {
+      res.status(403).json({ error: 'Host workspace access disabled.' });
+      return;
+    }
+    const worktreePath = str(req.query.path, 400);
+    const found = getProjectRepoRoot(str(req.query.projectId, 80) || undefined);
+    if (!found || !worktreePath) {
+      res.status(400).json({ error: 'Valid project checkout and worktree path are required.' });
+      return;
+    }
+    const diffRes = getIsolatedWorktreeDiff(found.root, worktreePath);
+    if (!diffRes.ok) {
+      res.status(400).json({ error: diffRes.error });
+      return;
+    }
+    res.json(diffRes);
+  });
+
+  router.post(
+    '/workspace/worktrees/merge',
+    requirePerm('runs:manage', 'workspace_file'),
+    (req: AuthedReq, res: Response) => {
+      if (!allowHostWorkspace) {
+        res.status(403).json({ error: 'Host workspace edits disabled.' });
+        return;
+      }
+      const user = req.autcirUser!;
+      const worktreePath = str(req.body?.path, 400);
+      const commitMessage = str(req.body?.commitMessage, 120) || undefined;
+      const found = getProjectRepoRoot(str(req.body?.projectId, 80) || undefined);
+      if (!found || !worktreePath) {
+        res.status(400).json({ error: 'Valid project checkout and worktree path are required.' });
+        return;
+      }
+      const merged = mergeIsolatedWorktree(found.root, worktreePath, commitMessage);
+      if (!merged.ok) {
+        res.status(409).json({ error: merged.error });
+        return;
+      }
+      store.appendAudit({
+        actorUserId: user.id,
+        actorEmail: user.email,
+        actorRole: user.role,
+        action: 'workspace:worktree_merge',
+        resourceType: 'repository',
+        resourceId: found.repo.id,
+        outcome: 'success',
+        details: `Merged isolated worktree branch ${merged.mergedBranch} into ${merged.mainBranch}`,
+      });
+      realtimeBus.publish('workspace:updated', found.repo.id);
+      res.json(merged);
     },
   );
 

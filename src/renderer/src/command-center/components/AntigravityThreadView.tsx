@@ -21,6 +21,7 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  ShieldCheck,
   Sparkles,
   Terminal,
   Wrench,
@@ -61,6 +62,7 @@ export interface AntigravityThreadViewProps {
   onSteerWithComment?: (steerPrompt: string) => void;
   onRewindCheckpoint?: (checkpointId: string, truncateThread: boolean) => Promise<void>;
   onCheckpointCreated?: () => void;
+  onOpenFile?: (filePath: string, line?: number) => void;
   onDismissError?: () => void;
   onToast: (msg: string) => void;
 }
@@ -71,16 +73,33 @@ const CODE_KEYWORDS = new Set([
   'finally', 'throw', 'new', 'class', 'interface', 'type', 'extends', 'implements', 'public',
   'private', 'readonly', 'true', 'false', 'null', 'undefined', 'void', 'typeof', 'keyof',
   'def', 'elif', 'pass', 'with', 'as', 'in', 'not', 'and', 'or', 'None', 'True', 'False',
+  'select', 'from', 'where', 'insert', 'into', 'update', 'delete', 'create', 'table', 'order', 'by',
+  'join', 'left', 'right', 'inner', 'on', 'group', 'having', 'limit', 'primary', 'key', 'not', 'null',
   'SELECT', 'FROM', 'WHERE', 'INSERT', 'INTO', 'UPDATE', 'DELETE', 'CREATE', 'TABLE', 'ORDER', 'BY',
+  'JOIN', 'LEFT', 'RIGHT', 'INNER', 'ON', 'GROUP', 'HAVING', 'LIMIT', 'PRIMARY', 'KEY', 'INDEX',
   'fn', 'pub', 'struct', 'impl', 'match', 'mut', 'package', 'func', 'go', 'defer',
+  'echo', 'fi', 'then', 'done', 'export', 'local', 'set',
 ]);
 
 /**
- * Pure-React syntax highlighter (zero raw HTML injection) for clean Antigravity code blocks.
+ * Pure-React language-aware syntax highlighter (zero raw HTML injection) for clean code blocks.
  */
-function highlightCodeLine(line: string, lineKey: string): ReactNode[] {
+function highlightCodeLine(line: string, lineKey: string, lang?: string): ReactNode[] {
+  const normalizedLang = (lang ?? '').toLowerCase();
+  if (normalizedLang === 'diff' || normalizedLang === 'patch') {
+    if (line.startsWith('+') && !line.startsWith('+++')) {
+      return [<span key={`${lineKey}-add`} className="kp-tok-add">{line}</span>];
+    }
+    if (line.startsWith('-') && !line.startsWith('---')) {
+      return [<span key={`${lineKey}-del`} className="kp-tok-del">{line}</span>];
+    }
+    if (line.startsWith('@@')) {
+      return [<span key={`${lineKey}-hunk`} className="kp-tok-kw">{line}</span>];
+    }
+  }
+
   const tokens: ReactNode[] = [];
-  const regex = /(\/\/.*$|#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/gm;
+  const regex = /(\/\/.*$|--.*$|#.*$|"(?:\\.|[^"\\])*"(?:\s*:)?|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/gm;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let tokIdx = 0;
@@ -91,13 +110,15 @@ function highlightCodeLine(line: string, lineKey: string): ReactNode[] {
     }
     const raw = match[0];
     let cls = '';
-    if (raw.startsWith('//') || (raw.startsWith('#') && !raw.startsWith('#!'))) {
+    if (raw.startsWith('//') || raw.startsWith('--') || (raw.startsWith('#') && !raw.startsWith('#!'))) {
       cls = 'kp-tok-com';
+    } else if ((normalizedLang === 'json' || normalizedLang === 'jsonc') && raw.startsWith('"') && raw.endsWith(':')) {
+      cls = 'kp-tok-kw';
     } else if (raw.startsWith('"') || raw.startsWith("'") || raw.startsWith('`')) {
       cls = 'kp-tok-str';
     } else if (/^\d/.test(raw)) {
       cls = 'kp-tok-num';
-    } else if (CODE_KEYWORDS.has(raw)) {
+    } else if (CODE_KEYWORDS.has(raw) || (normalizedLang === 'sql' && CODE_KEYWORDS.has(raw.toLowerCase()))) {
       cls = 'kp-tok-kw';
     } else if (/^[A-Z][A-Za-z0-9_]*$/.test(raw)) {
       cls = 'kp-tok-type';
@@ -122,11 +143,15 @@ function highlightCodeLine(line: string, lineKey: string): ReactNode[] {
 }
 
 /**
- * Safe inline markdown formatter (bold, inline code, safe https links — zero raw HTML).
+ * Safe inline markdown formatter (bold, italic, strikethrough, inline code, safe https links, workspace file refs).
  */
-function renderInlineMarkdown(text: string): ReactNode[] {
+function renderInlineMarkdown(
+  text: string,
+  onOpenFile?: (filePath: string, line?: number) => void,
+): ReactNode[] {
   const parts: ReactNode[] = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
+  const pattern =
+    /(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*\n]+\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|(?<![/\w.-])(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|css|html|json|md|yml|yaml|sql)(?::\d+)?)/g;
   let last = 0;
   let match: RegExpExecArray | null;
   let idx = 0;
@@ -135,13 +160,39 @@ function renderInlineMarkdown(text: string): ReactNode[] {
     if (match.index > last) parts.push(text.slice(last, match.index));
     const token = match[0];
     if (token.startsWith('`') && token.endsWith('`')) {
-      parts.push(
-        <code key={`ic-${idx++}`} className="kp-ag-inline-code cc-mono">
-          {token.slice(1, -1)}
-        </code>,
-      );
+      const inner = token.slice(1, -1);
+      const refMatch = onOpenFile
+        ? /^((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|css|html|json|md|yml|yaml|sql))(?::(\d+))?$/.exec(
+            inner,
+          )
+        : null;
+      if (refMatch && onOpenFile) {
+        const lineNum = refMatch[2] ? Number(refMatch[2]) : undefined;
+        parts.push(
+          <button
+            key={`fbtn-${idx++}`}
+            type="button"
+            className="kp-ag-md-filelink"
+            title={`Open ${refMatch[1]}${lineNum ? ` at line ${lineNum}` : ''} in Editor`}
+            onClick={() => onOpenFile(refMatch[1], lineNum)}
+          >
+            <FileCode2 size={11} aria-hidden="true" />
+            <span>{inner}</span>
+          </button>,
+        );
+      } else {
+        parts.push(
+          <code key={`ic-${idx++}`} className="kp-ag-inline-code cc-mono">
+            {inner}
+          </code>,
+        );
+      }
     } else if (token.startsWith('**') && token.endsWith('**')) {
       parts.push(<strong key={`b-${idx++}`}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith('~~') && token.endsWith('~~')) {
+      parts.push(<del key={`s-${idx++}`}>{token.slice(2, -2)}</del>);
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      parts.push(<em key={`i-${idx++}`}>{token.slice(1, -1)}</em>);
     } else if (token.startsWith('[')) {
       const linkMatch = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(token);
       if (linkMatch) {
@@ -159,6 +210,30 @@ function renderInlineMarkdown(text: string): ReactNode[] {
       } else {
         parts.push(token);
       }
+    } else {
+      const colonIdx = token.lastIndexOf(':');
+      const filePath = colonIdx > 0 ? token.slice(0, colonIdx) : token;
+      const lineNum = colonIdx > 0 ? Number(token.slice(colonIdx + 1)) : undefined;
+      if (onOpenFile) {
+        parts.push(
+          <button
+            key={`ref-${idx++}`}
+            type="button"
+            className="kp-ag-md-filelink"
+            title={`Open ${filePath}${lineNum ? ` at line ${lineNum}` : ''} in Editor`}
+            onClick={() => onOpenFile(filePath, lineNum)}
+          >
+            <FileCode2 size={11} aria-hidden="true" />
+            <span>{token}</span>
+          </button>,
+        );
+      } else {
+        parts.push(
+          <code key={`icf-${idx++}`} className="kp-ag-inline-code cc-mono">
+            {token}
+          </code>,
+        );
+      }
     }
     last = match.index + token.length;
   }
@@ -168,9 +243,15 @@ function renderInlineMarkdown(text: string): ReactNode[] {
 
 /**
  * Safe structured Markdown renderer using pure React nodes (zero raw HTML injection).
- * Supports syntax-highlighted code blocks, tables, inline code/bold/links, headings, and lists.
+ * Supports language-aware code blocks, tables, blockquotes, hr, inline formatting, file links, headings, and lists.
  */
-function SafeMarkdownBlocks({ text }: { text: string }): ReactElement {
+function SafeMarkdownBlocks({
+  text,
+  onOpenFile,
+}: {
+  text: string;
+  onOpenFile?: (filePath: string, line?: number) => void;
+}): ReactElement {
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const segments = text.split(/(```[\s\S]*?```)/g);
 
@@ -204,7 +285,7 @@ function SafeMarkdownBlocks({ text }: { text: string }): ReactElement {
                 {codeLines.map((cl, li) => (
                   <div key={`cl-${idx}-${li}`} className="kp-ag-code-line">
                     <span className="kp-ag-code-ln">{li + 1}</span>
-                    <span className="kp-ag-code-src">{highlightCodeLine(cl, `${idx}-${li}`)}</span>
+                    <span className="kp-ag-code-src">{highlightCodeLine(cl, `${idx}-${li}`, lang)}</span>
                   </div>
                 ))}
               </pre>
@@ -219,6 +300,26 @@ function SafeMarkdownBlocks({ text }: { text: string }): ReactElement {
           const trimmed = lines[i].trim();
           if (!trimmed) {
             i += 1;
+            continue;
+          }
+
+          if (/^(?:---|\*\*\*|___)$/.test(trimmed)) {
+            nodes.push(<hr key={`hr-${i}`} className="kp-ag-md-hr" />);
+            i += 1;
+            continue;
+          }
+
+          if (trimmed.startsWith('> ')) {
+            const quoteLines: string[] = [];
+            while (i < lines.length && lines[i].trim().startsWith('> ')) {
+              quoteLines.push(lines[i].trim().slice(2));
+              i += 1;
+            }
+            nodes.push(
+              <blockquote key={`q-${i}`} className="kp-ag-md-quote">
+                {renderInlineMarkdown(quoteLines.join(' '), onOpenFile)}
+              </blockquote>,
+            );
             continue;
           }
 
@@ -246,7 +347,7 @@ function SafeMarkdownBlocks({ text }: { text: string }): ReactElement {
                   <thead>
                     <tr>
                       {headers.map((h, hi) => (
-                        <th key={hi}>{renderInlineMarkdown(h)}</th>
+                        <th key={hi}>{renderInlineMarkdown(h, onOpenFile)}</th>
                       ))}
                     </tr>
                   </thead>
@@ -254,7 +355,7 @@ function SafeMarkdownBlocks({ text }: { text: string }): ReactElement {
                     {rows.map((r, ri) => (
                       <tr key={ri}>
                         {r.map((cell, ci) => (
-                          <td key={ci}>{renderInlineMarkdown(cell)}</td>
+                          <td key={ci}>{renderInlineMarkdown(cell, onOpenFile)}</td>
                         ))}
                       </tr>
                     ))}
@@ -266,16 +367,16 @@ function SafeMarkdownBlocks({ text }: { text: string }): ReactElement {
           }
 
           if (trimmed.startsWith('### ')) {
-            nodes.push(<h4 key={i} className="kp-ag-md-h4">{renderInlineMarkdown(trimmed.slice(4))}</h4>);
+            nodes.push(<h4 key={i} className="kp-ag-md-h4">{renderInlineMarkdown(trimmed.slice(4), onOpenFile)}</h4>);
           } else if (trimmed.startsWith('## ')) {
-            nodes.push(<h3 key={i} className="kp-ag-md-h3">{renderInlineMarkdown(trimmed.slice(3))}</h3>);
+            nodes.push(<h3 key={i} className="kp-ag-md-h3">{renderInlineMarkdown(trimmed.slice(3), onOpenFile)}</h3>);
           } else if (trimmed.startsWith('# ')) {
-            nodes.push(<h2 key={i} className="kp-ag-md-h2">{renderInlineMarkdown(trimmed.slice(2))}</h2>);
+            nodes.push(<h2 key={i} className="kp-ag-md-h2">{renderInlineMarkdown(trimmed.slice(2), onOpenFile)}</h2>);
           } else if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
             nodes.push(
               <div key={i} className="kp-ag-md-li">
                 <span className="kp-ag-md-bullet" aria-hidden="true">•</span>
-                <span>{renderInlineMarkdown(trimmed.slice(2))}</span>
+                <span>{renderInlineMarkdown(trimmed.slice(2), onOpenFile)}</span>
               </div>,
             );
           } else if (/^\d+\.\s+/.test(trimmed)) {
@@ -283,11 +384,11 @@ function SafeMarkdownBlocks({ text }: { text: string }): ReactElement {
             nodes.push(
               <div key={i} className="kp-ag-md-li">
                 <span className="kp-ag-md-bullet cc-mono">{numMatch?.[1]}</span>
-                <span>{renderInlineMarkdown(numMatch?.[2] ?? trimmed)}</span>
+                <span>{renderInlineMarkdown(numMatch?.[2] ?? trimmed, onOpenFile)}</span>
               </div>,
             );
           } else {
-            nodes.push(<p key={i} className="kp-ag-md-p">{renderInlineMarkdown(lines[i])}</p>);
+            nodes.push(<p key={i} className="kp-ag-md-p">{renderInlineMarkdown(lines[i], onOpenFile)}</p>);
           }
           i += 1;
         }
@@ -375,6 +476,7 @@ function ArtifactCard({
   onSteerWithComment,
   onRewindCheckpoint,
   onCheckpointCreated,
+  onOpenFile,
   onToast,
 }: {
   artifact: ClientBrainArtifact;
@@ -385,6 +487,7 @@ function ArtifactCard({
   onSteerWithComment?: (steerPrompt: string) => void;
   onRewindCheckpoint?: (checkpointId: string, truncateThread: boolean) => Promise<void>;
   onCheckpointCreated?: () => void;
+  onOpenFile?: (filePath: string, line?: number) => void;
   onToast: (msg: string) => void;
 }): ReactElement {
   const [stepComments, setStepComments] = useState<Record<string, string>>({});
@@ -396,6 +499,14 @@ function ArtifactCard({
   const [rewindingId, setRewindingId] = useState<string | null>(null);
   const [learningHunk, setLearningHunk] = useState<{ id: string; filePath: string; ruleDraft: string } | null>(null);
   const [savingRule, setSavingRule] = useState(false);
+  const [diffLineCommentTarget, setDiffLineCommentTarget] = useState<{
+    hunkId: string;
+    filePath: string;
+    side: 'before' | 'after';
+    lineNum: number;
+    lineText: string;
+  } | null>(null);
+  const [diffLineDraft, setDiffLineDraft] = useState('');
 
   async function handleAcceptHunk(hunk: ClientBrainDiffHunk): Promise<void> {
     setApplyingHunkId(hunk.id);
@@ -407,6 +518,8 @@ function ArtifactCard({
         projectId,
         sessionId,
         turnId,
+        artifactId: artifact.id,
+        hunkId: hunk.id,
       });
       setHunkStates((prev) => ({ ...prev, [hunk.id]: 'accepted' }));
       if (res.checkpointId) {
@@ -448,6 +561,8 @@ function ArtifactCard({
         <div className="kp-ag-artifact-title-row">
           {artifact.kind === 'diff' ? (
             <FileDiff size={14} style={{ color: 'var(--cc-accent)' }} aria-hidden="true" />
+          ) : artifact.kind === 'walkthrough' ? (
+            <ShieldCheck size={14} style={{ color: 'var(--cc-ok)' }} aria-hidden="true" />
           ) : (
             <Layers size={14} style={{ color: 'var(--cc-accent)' }} aria-hidden="true" />
           )}
@@ -530,13 +645,25 @@ function ArtifactCard({
         <div className="kp-ag-diff-list">
           {artifact.diffs.map((hunk) => {
             const state = hunkStates[hunk.id] ?? hunk.status;
-            const cpId = hunkCheckpoints[hunk.id];
+            const cpId = hunkCheckpoints[hunk.id] ?? hunk.checkpointId;
+            const beforeLines = (hunk.before || '(new block)').split('\n');
+            const afterLines = (hunk.after || '').split('\n');
             return (
               <div key={hunk.id} className="kp-ag-diff-hunk">
                 <div className="kp-ag-diff-head">
                   <div className="kp-ag-row-left">
                     <FileCode2 size={13} style={{ color: 'var(--cc-accent)' }} aria-hidden="true" />
-                    <span className="cc-mono" style={{ fontSize: 11.5 }}>{hunk.filePath}</span>
+                    {onOpenFile ? (
+                      <button
+                        type="button"
+                        className="kp-ag-md-filelink"
+                        onClick={() => onOpenFile(hunk.filePath)}
+                      >
+                        {hunk.filePath}
+                      </button>
+                    ) : (
+                      <span className="cc-mono" style={{ fontSize: 11.5 }}>{hunk.filePath}</span>
+                    )}
                     <span className="kp-ag-tile-sub">· {hunk.summary}</span>
                   </div>
                   <div className="kp-ag-tile-actions">
@@ -555,6 +682,17 @@ function ArtifactCard({
                           className="kp-ag-policy-toggle off"
                           onClick={() => {
                             setHunkStates((prev) => ({ ...prev, [hunk.id]: 'rejected' }));
+                            if (sessionId && turnId) {
+                              void api
+                                .updateDiffHunkStatus({
+                                  sessionId,
+                                  turnId,
+                                  artifactId: artifact.id,
+                                  hunkId: hunk.id,
+                                  status: 'rejected',
+                                })
+                                .catch(() => undefined);
+                            }
                             setLearningHunk({
                               id: hunk.id,
                               filePath: hunk.filePath,
@@ -581,6 +719,17 @@ function ArtifactCard({
                               try {
                                 await onRewindCheckpoint(cpId, false);
                                 setHunkStates((prev) => ({ ...prev, [hunk.id]: 'pending' }));
+                                if (sessionId && turnId) {
+                                  void api
+                                    .updateDiffHunkStatus({
+                                      sessionId,
+                                      turnId,
+                                      artifactId: artifact.id,
+                                      hunkId: hunk.id,
+                                      status: 'pending',
+                                    })
+                                    .catch(() => undefined);
+                                }
                               } finally {
                                 setRewindingId(null);
                               }
@@ -594,9 +743,105 @@ function ArtifactCard({
                   </div>
                 </div>
                 <div className="kp-ag-diff-grid">
-                  <pre className="kp-ag-diff-del cc-mono">{hunk.before || '(new block)'}</pre>
-                  <pre className="kp-ag-diff-add cc-mono">{hunk.after}</pre>
+                  <div className="kp-ag-diff-pane del cc-mono" role="group" aria-label={`Removed lines in ${hunk.filePath}`}>
+                    {beforeLines.map((lnText, idx) => {
+                      const active =
+                        diffLineCommentTarget?.hunkId === hunk.id &&
+                        diffLineCommentTarget.side === 'before' &&
+                        diffLineCommentTarget.lineNum === idx + 1;
+                      return (
+                        <button
+                          key={`b-${idx}`}
+                          type="button"
+                          className={`kp-ag-diff-line ${active ? 'active' : ''}`}
+                          title="Click line to comment and steer agent"
+                          onClick={() => {
+                            setDiffLineCommentTarget({
+                              hunkId: hunk.id,
+                              filePath: hunk.filePath,
+                              side: 'before',
+                              lineNum: idx + 1,
+                              lineText: lnText,
+                            });
+                            setDiffLineDraft('');
+                          }}
+                        >
+                          <span className="kp-ag-diff-ln">-{idx + 1}</span>
+                          <span>{lnText || ' '}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="kp-ag-diff-pane add cc-mono" role="group" aria-label={`Added lines in ${hunk.filePath}`}>
+                    {afterLines.map((lnText, idx) => {
+                      const active =
+                        diffLineCommentTarget?.hunkId === hunk.id &&
+                        diffLineCommentTarget.side === 'after' &&
+                        diffLineCommentTarget.lineNum === idx + 1;
+                      return (
+                        <button
+                          key={`a-${idx}`}
+                          type="button"
+                          className={`kp-ag-diff-line ${active ? 'active' : ''}`}
+                          title="Click line to comment and steer agent"
+                          onClick={() => {
+                            setDiffLineCommentTarget({
+                              hunkId: hunk.id,
+                              filePath: hunk.filePath,
+                              side: 'after',
+                              lineNum: idx + 1,
+                              lineText: lnText,
+                            });
+                            setDiffLineDraft('');
+                          }}
+                        >
+                          <span className="kp-ag-diff-ln">+{idx + 1}</span>
+                          <span>{lnText || ' '}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
+
+                {/* Inline Line Comment to Steer Agent on Diff */}
+                {diffLineCommentTarget?.hunkId === hunk.id && (
+                  <form
+                    className="kp-ag-diff-comment-box"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const note = diffLineDraft.trim();
+                      if (!note) return;
+                      const ref = `${hunk.filePath}:L${diffLineCommentTarget.lineNum}`;
+                      onSteerWithComment?.(
+                        `Revise proposed diff in ${ref} (line "${diffLineCommentTarget.lineText.trim().slice(0, 80)}"): ${note}`,
+                      );
+                      setDiffLineCommentTarget(null);
+                      setDiffLineDraft('');
+                    }}
+                  >
+                    <MessageSquarePlus size={12} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />
+                    <input
+                      className="cc-input"
+                      style={{ fontSize: 12, flex: 1 }}
+                      placeholder={`Comment on ${hunk.filePath}:${diffLineCommentTarget.lineNum} to steer the agent…`}
+                      value={diffLineDraft}
+                      onChange={(e) => setDiffLineDraft(e.target.value)}
+                      autoFocus
+                    />
+                    <button type="submit" className="kp-ag-install-btn" disabled={!diffLineDraft.trim()}>
+                      <Send size={10} />
+                      <span>Steer</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="kp-ag-head-icon"
+                      aria-label="Cancel line comment"
+                      onClick={() => setDiffLineCommentTarget(null)}
+                    >
+                      <X size={12} />
+                    </button>
+                  </form>
+                )}
 
                 {/* Central Brain Auto-Learning prompt after rejecting a diff */}
                 {learningHunk?.id === hunk.id && (
@@ -894,6 +1139,7 @@ export function AntigravityThreadView({
   onSteerWithComment,
   onRewindCheckpoint,
   onCheckpointCreated,
+  onOpenFile,
   onDismissError,
   onToast,
 }: AntigravityThreadViewProps): ReactElement {
@@ -993,7 +1239,7 @@ export function AntigravityThreadView({
                 </div>
 
                 <ThinkingAndToolsAccordion thinking={turn.thinking} tools={turn.toolCalls} />
-                <SafeMarkdownBlocks text={turn.content} />
+                <SafeMarkdownBlocks text={turn.content} onOpenFile={onOpenFile} />
 
                 {turn.artifacts.map((art) => (
                   <ArtifactCard
@@ -1006,6 +1252,7 @@ export function AntigravityThreadView({
                     onSteerWithComment={onSteerWithComment}
                     onRewindCheckpoint={onRewindCheckpoint}
                     onCheckpointCreated={onCheckpointCreated}
+                    onOpenFile={onOpenFile}
                     onToast={onToast}
                   />
                 ))}
@@ -1045,7 +1292,7 @@ export function AntigravityThreadView({
             </div>
 
             <ThinkingAndToolsAccordion thinking={liveThinking} tools={liveTools} running />
-            {liveDelta && <SafeMarkdownBlocks text={liveDelta} />}
+            {liveDelta && <SafeMarkdownBlocks text={liveDelta} onOpenFile={onOpenFile} />}
             {liveArtifacts.map((art) => (
               <ArtifactCard
                 key={art.id}
@@ -1056,6 +1303,7 @@ export function AntigravityThreadView({
                 onSteerWithComment={onSteerWithComment}
                 onRewindCheckpoint={onRewindCheckpoint}
                 onCheckpointCreated={onCheckpointCreated}
+                onOpenFile={onOpenFile}
                 onToast={onToast}
               />
             ))}

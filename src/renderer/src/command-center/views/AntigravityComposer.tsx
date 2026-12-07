@@ -21,10 +21,13 @@ import {
   GitBranch,
   Layers,
   LayoutGrid,
+  Mic,
+  MicOff,
   Paperclip,
   Plug,
   Plus,
   Puzzle,
+  ShieldCheck,
   Slash,
   Sparkles,
   Square,
@@ -93,6 +96,8 @@ interface Props {
   includeBestPractices?: boolean;
   onToggleBestPractices?: () => void;
   bestPracticesCount?: number;
+  swarmReview?: boolean;
+  onToggleSwarmReview?: () => void;
   attachments?: ClientBrainAttachment[];
   onChangeAttachments?: (next: ClientBrainAttachment[]) => void;
   onSelectRepoId: (repoId: string) => void;
@@ -141,6 +146,8 @@ export function AntigravityComposer({
   includeBestPractices = true,
   onToggleBestPractices,
   bestPracticesCount = 0,
+  swarmReview = false,
+  onToggleSwarmReview,
   attachments = [],
   onChangeAttachments,
   onSelectRepoId,
@@ -157,9 +164,91 @@ export function AntigravityComposer({
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [dismissedTrigger, setDismissedTrigger] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [listening, setListening] = useState(false);
   const cardRef = useRef<HTMLFormElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const promptRef = useRef(dockPrompt);
+  promptRef.current = dockPrompt;
+
+  type SpeechRecognitionCtor = new () => {
+    lang: string;
+    continuous: boolean;
+    interimResults: boolean;
+    onresult: ((ev: { results: ArrayLike<{ 0?: { transcript?: string }; isFinal?: boolean }> }) => void) | null;
+    onerror: (() => void) | null;
+    onend: (() => void) | null;
+    start: () => void;
+    stop: () => void;
+  };
+  const speechCtor = useMemo(() => {
+    if (typeof window === 'undefined') return undefined;
+    const w = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    return w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore cleanup stop errors
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
+
+  const toggleVoiceDictation = () => {
+    if (listening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      recognitionRef.current = null;
+      setListening(false);
+      return;
+    }
+    if (!speechCtor) return;
+    const rec = new speechCtor();
+    rec.lang = typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-US';
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.onresult = (ev) => {
+      const parts: string[] = [];
+      for (let i = 0; i < ev.results.length; i += 1) {
+        const res = ev.results[i];
+        if (res?.isFinal && res[0]?.transcript) {
+          parts.push(res[0].transcript.trim());
+        }
+      }
+      const spoken = parts.join(' ').trim();
+      if (spoken) {
+        const base = promptRef.current.trim();
+        onChangePrompt(base ? `${base} ${spoken}` : spoken);
+      }
+    };
+    rec.onerror = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+    rec.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+    recognitionRef.current = rec;
+    setListening(true);
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+      recognitionRef.current = null;
+    }
+  };
 
   const readFilesToAttachments = (fileList: FileList | File[]) => {
     if (!onChangeAttachments) return;
@@ -1096,10 +1185,23 @@ export function AntigravityComposer({
               <span className="ag-picker-truncate">Stack ({totalDynamicStackCount})</span>
               <ChevronDown size={12} aria-hidden="true" />
             </button>
+
+            {composerMode === 'planning' && onToggleSwarmReview && (
+              <button
+                type="button"
+                className={`ag-picker-btn kp-touch-btn ${swarmReview ? 'active' : ''}`}
+                aria-pressed={swarmReview}
+                title="Swarm Review: run an independent second-model critic pass and emit a Verification Walkthrough"
+                onClick={onToggleSwarmReview}
+              >
+                <ShieldCheck size={12} aria-hidden="true" />
+                <span>{swarmReview ? 'Swarm On' : 'Swarm'}</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Row 2: Attachments on left, Stop / Send on right */}
+        {/* Row 2: Attachments & Voice on left, Stop / Send on right */}
         <div className="ag-composer-row">
           <div className="ag-composer-row-group">
             {onChangeAttachments && (
@@ -1112,6 +1214,23 @@ export function AntigravityComposer({
               >
                 <Paperclip size={14} aria-hidden="true" />
                 <span>{attachments.length > 0 ? `Attach (${attachments.length})` : 'Attach'}</span>
+              </button>
+            )}
+            {speechCtor && (
+              <button
+                type="button"
+                className={`ag-picker-btn kp-touch-btn ${listening ? 'active' : ''}`}
+                aria-pressed={listening}
+                aria-label={listening ? 'Stop voice dictation' : 'Voice dictation'}
+                title={listening ? 'Stop voice dictation' : 'Dictate prompt by voice'}
+                onClick={toggleVoiceDictation}
+              >
+                {listening ? (
+                  <MicOff size={14} style={{ color: 'var(--cc-danger)' }} aria-hidden="true" />
+                ) : (
+                  <Mic size={14} aria-hidden="true" />
+                )}
+                <span>{listening ? 'Listening…' : 'Voice'}</span>
               </button>
             )}
             <span className="kp-topbar-label-hide-sm" style={{ fontSize: 12, color: 'var(--cc-text-3)', paddingLeft: 4 }}>

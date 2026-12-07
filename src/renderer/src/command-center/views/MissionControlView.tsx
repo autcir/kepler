@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react';
-import keplerSymbol from '../../assets/kepler/symbol-small.svg';
 import { WorkspaceEditorView } from './WorkspaceEditorView';
 import { WorkflowsView } from './WorkflowsView';
-import { WorkspaceToolsView } from './WorkspaceToolsView';
 import { WorkspaceBrowser } from './WorkspaceBrowser';
 import {
   useCallback,
@@ -15,48 +13,22 @@ import {
   type ReactElement,
 } from 'react';
 import {
-  Activity,
-  Bot,
-  Brain,
-  CheckSquare,
   ChevronDown,
   ChevronRight,
   FileCode2,
-  FileText,
-  FolderGit2,
-  FolderKanban,
-  GitBranch,
-  Globe2,
-  Inbox,
-  Layers,
-  LayoutDashboard,
-  LayoutGrid,
   ListChecks,
-  LogOut,
-  Palette,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
   Play,
-  Plus,
-  Radio,
-  RefreshCw,
   RotateCcw,
-  Scale,
-  Search,
   Send,
   ShieldAlert,
   ShieldCheck,
-  Sliders,
-  Square,
-  Terminal,
 } from 'lucide-react';
 import type {
   Agent,
   AgentRun,
   AgentSkill,
   Approval,
+  AuditEvent,
   AutonomousMandate,
   BrainSession,
   BudgetLimit,
@@ -65,6 +37,7 @@ import type {
   ClosedLoopWorkflow,
   DaemonRuntimeState,
   EngineeringVertical,
+  GovernancePolicy,
   HerdrCliProfile,
   HerdrControlKey,
   HerdrDiffSummary,
@@ -72,6 +45,7 @@ import type {
   HerdrRoutingRecommendation,
   HerdrRuntimeStatus,
   HerdrSession,
+  Incident,
   IntegrationPublic,
   KnowledgeDocument,
   MemoryEntry,
@@ -85,6 +59,7 @@ import type {
   Project,
   Repository,
   Task,
+  TeamNotification,
   UserPublic,
 } from '../../../../shared/commandCenter';
 import {
@@ -97,10 +72,10 @@ import {
   type ClientBrainSessionSummary,
   type ClientBrainToolTrace,
   type ClientRichBrainTurn,
+  type ClientSessionTelemetry,
 } from '../apiClient';
 import {
   computeInboxSummary,
-  formatRelativeTime,
   groupMissionsByWorkspace,
   groupPlanStepsByLane,
   humanStatus,
@@ -134,6 +109,7 @@ import type {
   InstalledPlugin,
   RepoStudyReportRecord,
 } from '../../../../shared/storeCatalog';
+import type { MissionRuntimeBridge } from '../missionRuntimeTypes';
 import { ActiveWorkspaceCanvas } from '../components/ActiveWorkspaceCanvas';
 import { AgentVerticalizerModal, type AgentStudioMode } from '../components/AgentVerticalizerModal';
 import { AntigravityThreadView } from '../components/AntigravityThreadView';
@@ -143,12 +119,15 @@ import { KeplerLeftSidebar } from '../components/KeplerLeftSidebar';
 import { KeplerRightSidebar } from '../components/KeplerRightSidebar';
 import { KeplerTopBar } from '../components/KeplerTopBar';
 import { LiveWebTerminal } from '../components/LiveWebTerminal';
-import { RepoStudyKnowledgeHub } from '../components/RepoStudyKnowledgeHub';
-import { SkillsMarketplaceView } from '../components/SkillsMarketplaceView';
 import { ConfirmDialog, StepStateBadge, ViewSkeleton } from '../components/UiStates';
 import { WorkspaceOnboardingModal } from '../components/WorkspaceOnboardingModal';
 import { AgentManagerInspector, type InspectorTab } from './AgentManagerInspector';
+import { AgentsHubView, type AgentsHubTab } from './AgentsHubView';
 import { AntigravityComposer, type ComposerMode } from './AntigravityComposer';
+import { InboxHubView, type InboxHubTab } from './InboxHubView';
+import { KnowledgeHubView, type KnowledgeHubTab } from './KnowledgeHubView';
+import type { ProjectsHubTab } from './ProjectsHubView';
+import { SettingsHubView, type SettingsHubTab } from './SettingsHubView';
 
 interface Props {
   activeView: string;
@@ -160,6 +139,8 @@ interface Props {
   verticals: EngineeringVertical[];
   plans: OrchestrationPlan[];
   approvals: Approval[];
+  incidents: Incident[];
+  notifications: TeamNotification[];
   brainSessions: BrainSession[];
   agents: Agent[];
   tasks: Task[];
@@ -168,6 +149,21 @@ interface Props {
   memoryEntries: MemoryEntry[];
   budgets: BudgetLimit[];
   integrations: IntegrationPublic[];
+  members: UserPublic[];
+  policies: GovernancePolicy[];
+  auditLogs: AuditEvent[];
+  appModelRoutes: ModelRoute[];
+  hubTabs: {
+    inbox: InboxHubTab;
+    projects: ProjectsHubTab;
+    knowledge: KnowledgeHubTab;
+    agents: AgentsHubTab;
+    settings: SettingsHubTab;
+  };
+  onChangeHubTab: (
+    hub: 'inbox' | 'projects' | 'knowledge' | 'agents' | 'settings',
+    tab: string,
+  ) => void;
   currentUser: UserPublic;
   organizationName: string;
   erosConfigured: boolean;
@@ -193,8 +189,16 @@ interface Props {
     projectId?: string;
     repositoryId?: string;
   } | null;
-  onNavigate: (view: string) => void;
-  requestedView: 'mission_control' | 'editor' | 'workspace_tools' | 'workflows' | 'module';
+  onNavigate: (view: string, tab?: string) => void;
+  requestedView:
+    | 'mission_control'
+    | 'inbox'
+    | 'workflows'
+    | 'knowledge'
+    | 'agents'
+    | 'settings'
+    | 'editor'
+    | 'module';
   workspaceTitle: string;
   navigationRevision: number;
   workspaceContent: ReactNode;
@@ -207,7 +211,15 @@ interface Props {
   onToast: (msg: string) => void;
 }
 
-type CenterMode = 'workflows' | 'module' | 'editor' | 'workspace_tools' | 'agent_thread' | 'inbox' | 'parallel_grid' | 'herdr_fleet' | 'themes' | 'marketplace' | 'repo_study';
+type CenterMode =
+  | 'workflows'
+  | 'module'
+  | 'editor'
+  | 'agent_thread'
+  | 'inbox'
+  | 'knowledge'
+  | 'agents'
+  | 'settings';
 
 export function MissionControlView({
   activeView,
@@ -219,6 +231,8 @@ export function MissionControlView({
   verticals,
   plans,
   approvals,
+  incidents,
+  notifications,
   brainSessions,
   agents,
   tasks,
@@ -227,9 +241,15 @@ export function MissionControlView({
   memoryEntries,
   budgets,
   integrations,
+  members,
+  policies,
+  auditLogs,
+  appModelRoutes,
+  hubTabs,
+  onChangeHubTab,
   currentUser,
   organizationName,
-  erosConfigured,
+  erosConfigured: _erosConfigured,
   themeId,
   onSelectTheme,
   onOpenPalette,
@@ -304,7 +324,9 @@ export function MissionControlView({
   const [activeStreamSessionId, setActiveStreamSessionId] = useState<string | null>(null);
   const [streamTurns, setStreamTurns] = useState<ClientRichBrainTurn[]>([]);
   const [streamCheckpoints, setStreamCheckpoints] = useState<ClientBrainCheckpoint[]>([]);
+  const [streamTelemetry, setStreamTelemetry] = useState<ClientSessionTelemetry | null>(null);
   const [streamSessionMeta, setStreamSessionMeta] = useState<ClientBrainSessionSummary[]>([]);
+  const [swarmReview, setSwarmReview] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [liveThinking, setLiveThinking] = useState('');
   const [liveTools, setLiveTools] = useState<ClientBrainToolTrace[]>([]);
@@ -425,6 +447,7 @@ export function MissionControlView({
   const [workflowsOpened, setWorkflowsOpened] = useState(requestedView === 'workflows');
   const [editorOpened, setEditorOpened] = useState(requestedView === 'editor');
   const [editorHint, setEditorHint] = useState<string>();
+  const [editorOpenFileHint, setEditorOpenFileHint] = useState<{ path: string; line?: number; rev: number }>();
   const [taskHost, setTaskHost] = useState<HTMLDivElement | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [explorerHost, setExplorerHost] = useState<HTMLDivElement | null>(null);
@@ -444,6 +467,7 @@ export function MissionControlView({
     if (directory) setEditorHint(directory);
     setEditorOpened(true);
     setCenterMode('editor');
+    onNavigate('editor');
   }
   const missionSelectionKey = `kepler:mission:${currentUser.id}`;
   const [initialSelection] = useState<{ workflow?: string; plan?: string; session?: string }>(() => {
@@ -643,6 +667,7 @@ export function MissionControlView({
                   .then((r) => {
                     setStreamTurns(r.turns);
                     if (r.checkpoints) setStreamCheckpoints(r.checkpoints);
+                    if (r.telemetry) setStreamTelemetry(r.telemetry);
                   })
                   .catch(() => undefined)
               : Promise.resolve(),
@@ -682,7 +707,7 @@ export function MissionControlView({
         setTerminalOpen((v) => !v);
       } else if (action === 'toggleThemes') {
         e.preventDefault();
-        setCenterMode('themes');
+        onNavigate('settings', 'appearance');
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         streamAbortRef.current?.abort();
@@ -696,7 +721,7 @@ export function MissionControlView({
         setStreamError(null);
         setSelectedWorkflowId(null);
         setSelectedPlanId(null);
-        setCenterMode('agent_thread');
+        onNavigate('mission_control');
       } else if (e.key === 'Escape') {
         if (window.matchMedia('(max-width: 819px)').matches && sidebarOpen) {
           setSidebarOpen(false);
@@ -708,7 +733,7 @@ export function MissionControlView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setSidebarOpen, setRightOpen, setTerminalOpen, sidebarOpen, rightOpen]);
+  }, [setSidebarOpen, setRightOpen, setTerminalOpen, sidebarOpen, rightOpen, onNavigate]);
 
   // Split Pane Drag Handlers
   const startLeftResize = (e: ReactMouseEvent) => {
@@ -909,6 +934,7 @@ export function MissionControlView({
     setStreaming(false);
     setActiveStreamSessionId(null);
     setStreamTurns([]);
+    setStreamTelemetry(null);
     setLiveThinking('');
     setLiveTools([]);
     setLiveDelta('');
@@ -954,6 +980,7 @@ export function MissionControlView({
         setSelectedWorkflowId(null);
         setDockPrompt('');
         setComposerAttachments([]);
+        onNavigate('mission_control');
         setCenterMode('agent_thread');
         setStreamError(null);
         setLiveThinking('');
@@ -1000,6 +1027,7 @@ export function MissionControlView({
             activeMcpIds: activeMcpIds ?? undefined,
             activePluginIds: activePluginIds ?? undefined,
             includeBestPractices,
+            swarmReview: composerMode === 'planning' && swarmReview,
             attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
           },
           {
@@ -1026,7 +1054,17 @@ export function MissionControlView({
               setLiveDelta('');
               setLiveArtifacts([]);
               setStreaming(false);
-              void Promise.all([loadData(), onRefresh()]);
+              void Promise.all([
+                loadData(),
+                onRefresh(),
+                api
+                  .listStreamTurns(session.id)
+                  .then((r) => {
+                    if (r.telemetry) setStreamTelemetry(r.telemetry);
+                    if (r.checkpoints) setStreamCheckpoints(r.checkpoints);
+                  })
+                  .catch(() => undefined),
+              ]);
             },
             onError: (errMsg) => {
               setStreamError(errMsg);
@@ -1175,7 +1213,7 @@ export function MissionControlView({
         spawned.push(res.session);
       }
       if (spawned[0]) setSelectedSessionId(spawned[0].id);
-      setCenterMode('parallel_grid');
+      onNavigate('agents', 'grid');
       onToast(`Spawned ${spawned.length} parallel Vertical Agents across Herdr CLIs`);
       await loadData();
     } catch (err) {
@@ -1659,7 +1697,7 @@ export function MissionControlView({
       if (res.workflows.length > 0) {
         setSelectedWorkflowId(res.workflows[0].id);
         setSelectedPlanId(null);
-        setCenterMode('agent_thread');
+        onNavigate('mission_control');
         setInspectorOpen(true);
       }
       onToast(res.summary);
@@ -1742,6 +1780,7 @@ export function MissionControlView({
       setActiveStreamSessionId(sessionId);
       setStreamTurns(turnsRes.turns);
       setStreamCheckpoints(cpRes.checkpoints ?? []);
+      setStreamTelemetry(turnsRes.telemetry ?? null);
       setStreamError(null);
       setLiveThinking('');
       setLiveTools([]);
@@ -1805,14 +1844,14 @@ export function MissionControlView({
         setActiveStreamSessionId(res.sessionId);
         setSelectedWorkflowId(null);
         setSelectedPlanId(null);
-        setCenterMode('agent_thread');
+        onNavigate('mission_control');
         await loadPersistedThreadTurns(res.sessionId);
         onToast(`Forked "${res.title}" (${res.copiedTurns} turns).`);
       } catch (err) {
         onToast(err instanceof Error ? err.message : 'Failed to fork conversation');
       }
     },
-    [loadData, onRefresh, loadPersistedThreadTurns, onToast],
+    [loadData, onRefresh, loadPersistedThreadTurns, onNavigate, onToast],
   );
 
   const handleDeleteConversation = useCallback(
@@ -1840,7 +1879,7 @@ export function MissionControlView({
         setDockProjectId(session.projectId);
       }
       setActiveStreamSessionId(id);
-      setCenterMode('agent_thread');
+      onNavigate('mission_control');
       void loadPersistedThreadTurns(id);
       return;
     }
@@ -1867,7 +1906,7 @@ export function MissionControlView({
         setStreamTurns([]);
       }
     }
-    setCenterMode('agent_thread');
+    onNavigate('mission_control');
     setInspectorTab('artifacts');
     setInspectorOpen(true);
   };
@@ -1883,7 +1922,7 @@ export function MissionControlView({
         resetStreamConversation();
         setSelectedWorkflowId(null);
         setSelectedPlanId(null);
-        setCenterMode('agent_thread');
+        onNavigate('mission_control');
         break;
       case 'open_conversation':
         if (paletteCommand.sessionId) openMissionItem('chat', paletteCommand.sessionId);
@@ -1905,16 +1944,16 @@ export function MissionControlView({
         setOnboardingOpen(true);
         break;
       case 'open_marketplace':
-        setCenterMode('marketplace');
+        onNavigate('settings', 'integrations');
         break;
       case 'open_repo_study':
-        setCenterMode('repo_study');
+        onNavigate('knowledge', 'study');
         break;
       case 'open_playground':
-        setCenterMode('parallel_grid');
+        onNavigate('agents', 'grid');
         break;
       case 'open_herdr_fleet':
-        setCenterMode('herdr_fleet');
+        onNavigate('agents', 'herdr');
         break;
       default:
         break;
@@ -1935,22 +1974,15 @@ export function MissionControlView({
     centerMode === 'module' ? workspaceTitle
       : centerMode === 'workflows' ? 'Workflows'
       : centerMode === 'editor' ? 'Editor'
-      : centerMode === 'workspace_tools' ? 'GitHub & Docker'
-      : centerMode === 'marketplace' ? 'IDE Store'
-      : centerMode === 'repo_study' ? 'Repo Study & Lessons'
-      : centerMode === 'inbox'
-      ? 'Inbox'
-      : centerMode === 'parallel_grid'
-        ? 'Parallel Grid'
-        : centerMode === 'herdr_fleet'
-          ? 'Herdr CLIs'
-          : centerMode === 'themes'
-            ? 'IDE Store · Themes'
-            : activeWorkflow
-              ? activeWorkflow.title
-              : activePlan
-                ? activePlan.objective
-                : 'New conversation';
+      : centerMode === 'inbox' ? 'Inbox & Approvals'
+      : centerMode === 'knowledge' ? 'Knowledge & Brain Memory'
+      : centerMode === 'agents' ? 'Agents & Execution Fabric'
+      : centerMode === 'settings' ? 'Settings'
+      : activeWorkflow
+        ? activeWorkflow.title
+        : activePlan
+          ? activePlan.objective
+          : 'New conversation';
 
   async function askAboutFolder(localPath: string) {
     setBusy(true);
@@ -1967,7 +1999,7 @@ export function MissionControlView({
       setSelectedPlanId(null);
       setSelectedWorkflowId(null);
       setComposerMode('fast');
-      setCenterMode('agent_thread');
+      onNavigate('mission_control');
     } catch (error) {
       onToast(error instanceof Error ? error.message : 'Could not attach the project');
     } finally {
@@ -2084,6 +2116,8 @@ export function MissionControlView({
       includeBestPractices={includeBestPractices}
       onToggleBestPractices={() => setIncludeBestPractices((v) => !v)}
       bestPracticesCount={bestPracticesCount}
+      swarmReview={swarmReview}
+      onToggleSwarmReview={() => setSwarmReview((v) => !v)}
       repositories={repositories}
       verticalCliBindings={verticalCliBindings}
       attachments={composerAttachments}
@@ -2099,14 +2133,127 @@ export function MissionControlView({
       onSpawnSquad={handleSpawnParallelSquad}
       onProbeCapabilities={handleProbeCapabilities}
       onOpenAgentStudio={openAgentStudio}
-      onOpenMarket={() => setCenterMode('marketplace')}
-      onOpenRepoStudy={() => setCenterMode('repo_study')}
+      onOpenMarket={() => onNavigate('settings', 'integrations')}
+      onOpenRepoStudy={() => onNavigate('knowledge', 'study')}
       onOpenMandateForm={() => {
         setInspectorTab('mandates');
         setShowMandateForm(true);
         setInspectorOpen(true);
       }}
     />
+  );
+
+  const runtimeBridge: MissionRuntimeBridge = useMemo(
+    () => ({
+      busy,
+      canManage,
+      canGovern,
+      canApprove,
+      herdrCatalog,
+      herdrRuntime,
+      herdrMachines,
+      herdrSessions,
+      herdrAgents,
+      activePtyCount,
+      verticalCliBindings,
+      governorSkills,
+      governorCapabilities,
+      storeMcpServers,
+      storePlugins,
+      repoStudyReports,
+      realtimeConnected,
+      storageStats,
+      daemonState,
+      mandates,
+      readiness,
+      signals,
+      workflows,
+      selectedPlanIdForRoute,
+      setSelectedPlanIdForRoute,
+      planRoutingPreview,
+      gridVerticalId,
+      setGridVerticalId,
+      gridCliId,
+      setGridCliId,
+      gridPrompt,
+      setGridPrompt,
+      broadcastText,
+      setBroadcastText,
+      tileInputs,
+      setTileInputs,
+      onSpawnParallelSquad: handleSpawnParallelSquad,
+      onSpawnCustomGridPane: handleSpawnCustomGridPane,
+      onBroadcastAllPanes: handleBroadcastAllPanes,
+      onStopAllPanes: handleStopAllPanes,
+      onSendTilePrompt: handleSendTilePrompt,
+      onStopSession: handleStopSession,
+      onCollectEvidence: handleCollectEvidence,
+      onRoutePlanToHerdr: handleRoutePlanToHerdr,
+      onRegisterHerdrCli: handleRegisterHerdrCli,
+      onFocusHerdrSession: (session) => {
+        setSelectedSessionId(session.id);
+        setRightTab('herdr');
+        setTerminalTab('herdr');
+        setTerminalOpen(true);
+      },
+      onFocusGridSession: (session) => {
+        if (session.workflowId) openMissionItem('workflow', session.workflowId);
+        else if (session.planId) openMissionItem('plan', session.planId);
+        else {
+          setSelectedWorkflowId(null);
+          setSelectedPlanId(null);
+          onNavigate('mission_control');
+        }
+        setSelectedSessionId(session.id);
+        if (session.verticalId) setSelectedVerticalId(session.verticalId);
+        setTerminalTab('herdr');
+        setTerminalOpen(true);
+      },
+      onAuthorizeWorkflow: handleAuthorizeWorkflow,
+      onOpenMissionItem: openMissionItem,
+      onOpenMandates: () => {
+        setInspectorTab('mandates');
+        setShowMandateForm(true);
+        setInspectorOpen(true);
+      },
+      onDaemonControl: handleDaemonControl,
+      onCrashRecovery: handleCrashRecovery,
+      onRefreshMission: loadData,
+      onRefreshStore: refreshStoreData,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      busy,
+      canManage,
+      canGovern,
+      canApprove,
+      herdrCatalog,
+      herdrRuntime,
+      herdrMachines,
+      herdrSessions,
+      herdrAgents,
+      activePtyCount,
+      verticalCliBindings,
+      governorSkills,
+      governorCapabilities,
+      storeMcpServers,
+      storePlugins,
+      repoStudyReports,
+      realtimeConnected,
+      storageStats,
+      daemonState,
+      mandates,
+      readiness,
+      signals,
+      workflows,
+      selectedPlanIdForRoute,
+      planRoutingPreview,
+      gridVerticalId,
+      gridCliId,
+      gridPrompt,
+      broadcastText,
+      tileInputs,
+    ],
   );
 
   const effectiveFocusedProjectId = focusedProjectId ?? layoutPrefs.focusedProjectId ?? null;
@@ -2166,7 +2313,7 @@ export function MissionControlView({
                 setMissionMcpEndpoint(tools.length ? mcp?.endpointUrl ?? '' : '');
                 setMcpNeedsToken(Boolean(mcp?.hasSecret));
                 setMcpBearerEnv('');
-                setMcpCheckMessage(tools.length ? '' : 'Verify an HTTPS MCP connection in GitHub & Docker.');
+                setMcpCheckMessage(tools.length ? '' : 'Verify an HTTPS MCP connection in Settings → Integrations.');
               })
               .catch((error: unknown) => setMcpCheckMessage(String(error)));
           }}
@@ -2232,6 +2379,7 @@ export function MissionControlView({
         width={leftWidth}
         activeView={activeView}
         centerMode={centerMode}
+        settingsTab={hubTabs.settings}
         organizationName={organizationName}
         currentUser={currentUser}
         userInitials={userInitials}
@@ -2269,8 +2417,8 @@ export function MissionControlView({
         onSelectProject={handleSelectProjectContext}
         onToggleGroup={handleToggleNavGroup}
         onSidebarFilterChange={setSidebarFilter}
-        onNavigateView={(view) => {
-          onNavigate(view);
+        onNavigateView={(view, tab) => {
+          onNavigate(view, tab);
           if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
         }}
         onSetCenterMode={(mode) => {
@@ -2278,10 +2426,10 @@ export function MissionControlView({
             openEditor(adaptiveContext.primaryRepo?.localPath);
           } else if (mode === 'workflows') {
             setWorkflowsOpened(true);
-            setCenterMode('workflows');
             setRightTab('inspector');
+            onNavigate('workflows');
           } else {
-            setCenterMode(mode);
+            onNavigate('mission_control');
           }
           if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
         }}
@@ -2291,7 +2439,7 @@ export function MissionControlView({
           resetStreamConversation();
           setSelectedWorkflowId(null);
           setSelectedPlanId(null);
-          setCenterMode('agent_thread');
+          onNavigate('mission_control');
           if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
         }}
         onOpenMission={(kind, id) => {
@@ -2309,7 +2457,7 @@ export function MissionControlView({
         }}
         onSelectVertical={(verticalId) => {
           setSelectedVerticalId(verticalId);
-          setCenterMode('agent_thread');
+          onNavigate('mission_control');
           if (window.matchMedia('(max-width: 819px)').matches) setSidebarOpen(false);
         }}
         onBindVerticalCli={(verticalId, cliId) => void handleBindVerticalCli(verticalId, cliId)}
@@ -2412,15 +2560,13 @@ export function MissionControlView({
               openEditor(adaptiveContext.primaryRepo?.localPath);
             } else if (mode === 'workflows') {
               setWorkflowsOpened(true);
-              setCenterMode('workflows');
               setRightTab('inspector');
-            } else if (mode === 'marketplace') {
-              setCenterMode('marketplace');
+              onNavigate('workflows');
             } else {
-              setCenterMode('agent_thread');
+              onNavigate('mission_control');
             }
           }}
-          onNavigateView={(view) => onNavigate(view)}
+          onNavigateView={(view, tab) => onNavigate(view, tab)}
           onOpenAgentStudio={() => openAgentStudio('agent')}
         />
 
@@ -2442,34 +2588,91 @@ export function MissionControlView({
               </div>
             )}
             {centerMode === 'module' && <div className="vdo-center-view">{workspaceContent}</div>}
-            {(centerMode === 'marketplace' || centerMode === 'themes') && (
+            {centerMode === 'inbox' && (
               <div className="vdo-center-view">
-                <SkillsMarketplaceView
-                  skills={governorSkills}
-                  capabilities={governorCapabilities}
-                  mcpServers={storeMcpServers}
-                  plugins={storePlugins}
-                  activeThemeId={themeId}
-                  initialTab={centerMode === 'themes' ? 'themes' : 'skills'}
-                  canGovern={canGovern}
-                  onSelectTheme={onSelectTheme}
-                  onRefreshGovernor={loadData}
-                  onRefreshStore={refreshStoreData}
+                <InboxHubView
+                  activeTab={hubTabs.inbox}
+                  onTabChange={(tab) => onChangeHubTab('inbox', tab)}
+                  approvals={approvals}
+                  incidents={incidents}
+                  notifications={notifications}
+                  projects={projects}
+                  currentUser={currentUser}
+                  runtime={runtimeBridge}
+                  onRefresh={onRefresh}
                   onToast={onToast}
                 />
               </div>
             )}
-            {centerMode === 'repo_study' && (
+            {centerMode === 'knowledge' && (
               <div className="vdo-center-view">
-                <RepoStudyKnowledgeHub
+                <KnowledgeHubView
+                  activeTab={hubTabs.knowledge}
+                  onTabChange={(tab) => onChangeHubTab('knowledge', tab)}
                   projects={projects}
                   repositories={repositories}
                   focusedProjectId={effectiveFocusedProjectId ?? undefined}
+                  documents={documents}
                   memoryEntries={memoryEntries}
-                  reports={repoStudyReports}
-                  canWrite={canManage}
-                  onRefreshAll={onRefresh}
-                  onRefreshReports={refreshStoreData}
+                  verticals={verticals}
+                  modelRoutes={appModelRoutes.length > 0 ? appModelRoutes : modelRoutes}
+                  members={members}
+                  integrations={integrations}
+                  policies={policies}
+                  budgets={budgets}
+                  auditLogs={auditLogs}
+                  currentUser={currentUser}
+                  runtime={runtimeBridge}
+                  onRefresh={onRefresh}
+                  onToast={onToast}
+                />
+              </div>
+            )}
+            {centerMode === 'agents' && (
+              <div className="vdo-center-view">
+                <AgentsHubView
+                  activeTab={hubTabs.agents}
+                  onTabChange={(tab) => onChangeHubTab('agents', tab)}
+                  agents={agents}
+                  runs={runs}
+                  verticals={verticals}
+                  plans={plans}
+                  memoryEntries={memoryEntries}
+                  projects={projects}
+                  repositories={repositories}
+                  tasks={tasks}
+                  modelRoutes={appModelRoutes.length > 0 ? appModelRoutes : modelRoutes}
+                  runtime={runtimeBridge}
+                  onRefresh={onRefresh}
+                  onToast={onToast}
+                />
+              </div>
+            )}
+            {centerMode === 'settings' && (
+              <div className="vdo-center-view">
+                <SettingsHubView
+                  activeTab={hubTabs.settings}
+                  onTabChange={(tab) => onChangeHubTab('settings', tab)}
+                  desktop={desktop}
+                  organizationName={organizationName}
+                  currentUser={currentUser}
+                  themeId={themeId}
+                  onSelectTheme={onSelectTheme}
+                  projects={projects}
+                  repositories={repositories}
+                  verticals={verticals}
+                  documents={documents}
+                  memoryEntries={memoryEntries}
+                  modelRoutes={appModelRoutes.length > 0 ? appModelRoutes : modelRoutes}
+                  members={members}
+                  integrations={integrations}
+                  policies={policies}
+                  budgets={budgets}
+                  auditLogs={auditLogs}
+                  runtime={runtimeBridge}
+                  onOpenHerdrClis={() => onNavigate('agents', 'herdr')}
+                  onLogout={onLogout}
+                  onRefresh={onRefresh}
                   onToast={onToast}
                 />
               </div>
@@ -2483,6 +2686,7 @@ export function MissionControlView({
                     await Promise.all([loadData(), onRefresh()]);
                   }}
                   directoryHint={editorHint}
+                  openFileHint={editorOpenFileHint}
                   explorerHost={explorerHost}
                   folderRequest={folderRequest}
                   onOpenPreview={(url, root) => {
@@ -2499,11 +2703,6 @@ export function MissionControlView({
                   }}
                   active={centerMode === 'editor'}
                 />
-              </div>
-            )}
-            {centerMode === 'workspace_tools' && (
-              <div className="vdo-center-view">
-                <WorkspaceToolsView desktop={desktop} />
               </div>
             )}
 
@@ -2571,9 +2770,9 @@ export function MissionControlView({
                 }}
                 onSpawnSquad={() => void handleSpawnParallelSquad()}
                 onOpenAgentStudio={openAgentStudio}
-                onOpenMarket={() => setCenterMode('marketplace')}
-                onOpenRepoStudy={() => setCenterMode('repo_study')}
-                onOpenParallelGrid={() => setCenterMode('parallel_grid')}
+                onOpenMarket={() => onNavigate('settings', 'integrations')}
+                onOpenRepoStudy={() => onNavigate('knowledge', 'study')}
+                onOpenParallelGrid={() => onNavigate('agents', 'grid')}
                 onProjectCreated={(project) => handleSelectProjectContext(project.id)}
                 onRefreshAll={onRefresh}
                 onToast={onToast}
@@ -2602,6 +2801,15 @@ export function MissionControlView({
                         verticals={verticals}
                         modelRoutes={modelRoutes}
                         onRepromptTurn={handleRepromptTurn}
+                        onOpenFile={(filePath, line) => {
+                          setEditorOpenFileHint((prev) => ({
+                            path: filePath,
+                            line,
+                            rev: (prev?.rev ?? 0) + 1,
+                          }));
+                          setEditorOpened(true);
+                          onNavigate('editor');
+                        }}
                         onDismissError={() => setStreamError(null)}
                         onSteerWithComment={(steerPrompt) => {
                           setComposerMode('planning');
@@ -3002,497 +3210,6 @@ export function MissionControlView({
               </>
             )}
 
-            {/* MODE 2: ANTIGRAVITY TASK-FIRST INBOX */}
-            {centerMode === 'inbox' && (
-              <div className="ag-inbox-wrap">
-                <div className="ag-inbox-inner">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                    <div>
-                      <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>Inbox</h1>
-                      <div className="cc-row-meta">
-                        {inbox.attentionCount > 0
-                          ? `${inbox.attentionCount} item(s) waiting for human review or policy authorization`
-                          : 'All caught up — no blocked missions or pending approvals'}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="ag-ghost-btn"
-                      disabled={busy}
-                      onClick={() => void loadData()}
-                    >
-                      <RefreshCw size={13} />
-                      Refresh
-                    </button>
-                  </div>
-
-                  {inbox.awaitingWorkflows.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div className="ag-recent-head">Awaiting Policy Authorization</div>
-                      {inbox.awaitingWorkflows.map((wf) => (
-                        <div key={wf.id} className="ag-inbox-card">
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 13.5, fontWeight: 600 }}>{wf.title}</div>
-                            <div className="ag-mission-sub" style={{ marginTop: 2 }}>
-                              {wf.repositoryFullName} · Gate {wf.approvalId} · {wf.stageHistory.length} steps
-                            </div>
-                          </div>
-                          <div style={{ display: 'flex', gap: 6 }}>
-                            <button
-                              type="button"
-                              className="cc-btn cc-btn-sm"
-                              onClick={() => openMissionItem('workflow', wf.id)}
-                            >
-                              Open
-                            </button>
-                            {canApprove && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="cc-btn cc-btn-primary cc-btn-sm"
-                                  disabled={busy}
-                                  onClick={() => void handleAuthorizeWorkflow(wf.id, 'approve')}
-                                >
-                                  Proceed
-                                </button>
-                                <button
-                                  type="button"
-                                  className="cc-btn cc-btn-sm"
-                                  disabled={busy}
-                                  onClick={() => void handleAuthorizeWorkflow(wf.id, 'reject')}
-                                >
-                                  Reject
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {inbox.pendingApprovals.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div className="ag-recent-head">Pending EROS Approvals ({inbox.pendingApprovals.length})</div>
-                      {inbox.pendingApprovals.map((apr) => (
-                        <div key={apr.id} className="ag-inbox-card">
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 13, fontWeight: 600 }}>{apr.title}</div>
-                            <div className="ag-mission-sub" style={{ marginTop: 2 }}>
-                              {apr.rationale || apr.context} · Risk: {apr.riskLevel}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="cc-btn cc-btn-sm"
-                            onClick={() => onNavigate('approvals')}
-                          >
-                            Review in Approvals
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div className="ag-recent-head">Recent Repository Signals ({inbox.recentSignals.length})</div>
-                    {inbox.recentSignals.length === 0 ? (
-                      <div className="ag-inbox-card">
-                        <div>
-                          <div style={{ fontSize: 13, fontWeight: 500 }}>No repository signals yet</div>
-                          <div className="ag-mission-sub">
-                            Assign a permanent mandate in the Review panel to monitor CI failures, CVEs, and drift automatically.
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="cc-btn cc-btn-sm"
-                          onClick={() => {
-                            setInspectorTab('mandates');
-                            setShowMandateForm(true);
-                            setInspectorOpen(true);
-                          }}
-                        >
-                          Configure Mandates
-                        </button>
-                      </div>
-                    ) : (
-                      inbox.recentSignals.map((sig) => (
-                        <div key={sig.id} className="ag-inbox-card">
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 13, fontWeight: 500 }}>{sig.title}</div>
-                            <div className="ag-mission-sub">
-                              {sig.source} · {sig.status} · {formatRelativeTime(sig.detectedAt)}
-                            </div>
-                          </div>
-                          <span
-                            className={`ag-status ${
-                              sig.severity === 'critical' || sig.severity === 'high' ? 'danger' : 'warn'
-                            }`}
-                          >
-                            {sig.severity}
-                          </span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* MODE 3: UPGRADED PARALLEL MULTI-AGENT COMMAND WALL */}
-            {centerMode === 'parallel_grid' && (
-              <div className="ag-grid-wrap">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-                  <div>
-                    <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>
-                      Parallel Multi-Agent Grid
-                    </h1>
-                    <div className="cc-row-meta">
-                      Concurrent Specialist Vertical Agents executing across persistent Herdr CLI terminals
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="cc-btn cc-btn-primary cc-btn-sm"
-                      disabled={busy || !canManage}
-                      onClick={() => void handleSpawnParallelSquad()}
-                    >
-                      <Play size={12} />
-                      Spawn 3-Agent Squad
-                    </button>
-                    {activePtyCount > 0 && canManage && (
-                      <button
-                        type="button"
-                        className="cc-btn cc-btn-sm"
-                        disabled={busy}
-                        onClick={() => void handleStopAllPanes()}
-                      >
-                        <Square size={11} />
-                        Stop All ({activePtyCount})
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Launch Custom Agent Pane + Broadcast Prompt Bar */}
-                {canManage && (
-                  <div className="ag-grid-toolbar">
-                    <form className="ag-grid-form" onSubmit={(e) => void handleSpawnCustomGridPane(e)}>
-                      <select
-                        aria-label="Vertical for new parallel pane"
-                        className="ag-inline-select"
-                        value={gridVerticalId}
-                        onChange={(e) => {
-                          setGridVerticalId(e.target.value);
-                          const bound = verticalCliBindings[e.target.value];
-                          if (bound) setGridCliId(bound);
-                        }}
-                      >
-                        {verticals.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.code} · {v.name}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        aria-label="Herdr CLI for new parallel pane"
-                        className="ag-inline-select cc-mono"
-                        value={gridCliId}
-                        onChange={(e) => setGridCliId(e.target.value)}
-                      >
-                        {herdrCatalog.map((cli) => (
-                          <option key={cli.id} value={cli.id}>
-                            {cli.name}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        aria-label="Initial prompt for new agent pane"
-                        className="cc-input"
-                        style={{ flex: 1, minWidth: 180, fontSize: 12 }}
-                        placeholder="Optional initial prompt for this specialist pane..."
-                        value={gridPrompt}
-                        onChange={(e) => setGridPrompt(e.target.value)}
-                      />
-                      <button type="submit" className="cc-btn cc-btn-sm" disabled={busy}>
-                        <Plus size={12} />
-                        Launch Pane
-                      </button>
-                    </form>
-
-                    {activePtyCount > 0 && (
-                      <form className="ag-grid-form" onSubmit={(e) => void handleBroadcastAllPanes(e)}>
-                        <span className="ag-mission-sub" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-                          <Radio size={12} style={{ color: 'var(--cc-accent)' }} />
-                          Broadcast ({activePtyCount})
-                        </span>
-                        <input
-                          aria-label="Broadcast prompt to all active Herdr panes"
-                          className="cc-input"
-                          style={{ flex: 1, fontSize: 12 }}
-                          placeholder="Send a coordinated instruction to all active agent panes..."
-                          value={broadcastText}
-                          onChange={(e) => setBroadcastText(e.target.value)}
-                        />
-                        <button
-                          type="submit"
-                          className="cc-btn cc-btn-primary cc-btn-sm"
-                          disabled={busy || !broadcastText.trim()}
-                        >
-                          <Send size={11} />
-                          Broadcast
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                )}
-
-                {herdrSessions.length === 0 ? (
-                  <div className="ag-inbox-card">
-                    <div>
-                      <div style={{ fontSize: 13.5, fontWeight: 600 }}>No parallel CLI agents running yet</div>
-                      <div className="ag-mission-sub" style={{ marginTop: 2 }}>
-                        Spawn the 3-Agent Squad or launch a custom specialist pane above to run multiple Herdr CLIs side-by-side.
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="ag-parallel-grid">
-                    {herdrSessions.map((sess) => {
-                      const v = verticals.find((item) => item.id === sess.verticalId);
-                      const tail = sess.terminalBuffer.slice(-5);
-                      return (
-                        <div key={sess.id} className="ag-agent-tile">
-                          <div className="ag-agent-tile-head">
-                            <div style={{ minWidth: 0 }}>
-                              <div className="ag-mission-title">
-                                {v ? `${v.code} · ${v.name}` : sess.verticalId || 'Vertical Agent'}
-                              </div>
-                              <div className="ag-mission-sub">
-                                {sess.cliName} · {sess.paneId}
-                              </div>
-                            </div>
-                            <span className={`ag-status ${toneForStatus(sess.state)}`}>
-                              {humanStatus(sess.state)}
-                            </span>
-                          </div>
-
-                          <div className="ag-agent-tile-term">
-                            {tail.map((line, idx) => (
-                              <div key={idx} className={`cc-herdr-line-${line.stream}`}>
-                                {line.text}
-                              </div>
-                            ))}
-                          </div>
-
-                          {canManage && sess.state !== 'stopped' && (
-                            <form
-                              className="ag-tile-input-row"
-                              onSubmit={(e) => void handleSendTilePrompt(e, sess)}
-                            >
-                              <input
-                                aria-label={`Send command to ${sess.paneId}`}
-                                className="ag-tile-input"
-                                placeholder={`Steer ${sess.cliName}...`}
-                                value={tileInputs[sess.id] || ''}
-                                onChange={(e) =>
-                                  setTileInputs((prev) => ({ ...prev, [sess.id]: e.target.value }))
-                                }
-                              />
-                              <button
-                                type="submit"
-                                className="cc-btn cc-btn-sm"
-                                disabled={busy || !(tileInputs[sess.id] || '').trim()}
-                                aria-label={`Dispatch to ${sess.paneId}`}
-                              >
-                                <Send size={10} />
-                              </button>
-                            </form>
-                          )}
-
-                          <div className="ag-agent-tile-foot">
-                            <div style={{ display: 'flex', gap: 6 }}>
-                              <button
-                                type="button"
-                                className="cc-btn cc-btn-sm"
-                                onClick={() => {
-                                  if (sess.workflowId) openMissionItem('workflow', sess.workflowId);
-                                  else if (sess.planId) openMissionItem('plan', sess.planId);
-                                  else {
-                                    setSelectedWorkflowId(null);
-                                    setSelectedPlanId(null);
-                                  }
-                                  setSelectedSessionId(sess.id);
-                                  if (sess.verticalId) setSelectedVerticalId(sess.verticalId);
-                                  setTerminalOpen(true);
-                                  setCenterMode('agent_thread');
-                                }}
-                              >
-                                Focus
-                              </button>
-                              <button
-                                type="button"
-                                className="cc-btn cc-btn-sm"
-                                disabled={busy}
-                                onClick={() => void handleCollectEvidence(sess)}
-                              >
-                                Evidence
-                              </button>
-                            </div>
-                            <button
-                              type="button"
-                              className="cc-btn cc-btn-sm"
-                              disabled={busy || sess.state === 'stopped'}
-                              onClick={() => void handleStopSession(sess.id)}
-                            >
-                              <Square size={10} />
-                              Stop
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* MODE 4: HERDR 13-CLI EXECUTION FABRIC */}
-            {centerMode === 'herdr_fleet' && (
-              <div className="ag-grid-wrap">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-                  <div>
-                    <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>
-                      Herdr Multi-CLI Execution Fabric
-                    </h1>
-                    <div className="cc-row-meta">
-                      13 coding CLI runtimes cleanly decoupled from Central Brain/Governor and EROS Policy Engine
-                    </div>
-                  </div>
-                  <span className={`ag-status ${toneForStatus(herdrRuntime?.transportMode || 'not_installed')}`}>
-                    {herdrRuntime?.installed
-                      ? `Installed (${herdrRuntime.version || 'socket'})`
-                      : 'Herdr binary not installed on host'}
-                  </span>
-                </div>
-
-                {herdrRuntime && (
-                  <div className="ag-inspector-block">
-                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>Runtime & Persistence Semantics</div>
-                    <div style={{ fontSize: 12, color: 'var(--cc-text-2)' }}>{herdrRuntime.detail}</div>
-                    <div style={{ fontSize: 12, color: 'var(--cc-text-2)' }}>{herdrRuntime.persistenceSemantics}</div>
-                    {herdrRuntime.remediationHint && (
-                      <div className="cc-row-meta">Setup: {herdrRuntime.remediationHint}</div>
-                    )}
-                  </div>
-                )}
-
-                <div className="ag-inspector-block">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    <div>
-                      <div style={{ fontSize: 12.5, fontWeight: 600 }}>Brain Plan to Multi-CLI Router</div>
-                      <div className="cc-row-meta">
-                        Routes each vertical step to its assigned Herdr CLI engine in parallel
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <select
-                        aria-label="Select Brain plan to route to Herdr CLIs"
-                        className="ag-inline-select"
-                        style={{ maxWidth: 230 }}
-                        value={selectedPlanIdForRoute}
-                        onChange={(e) => setSelectedPlanIdForRoute(e.target.value)}
-                      >
-                        {plans.length === 0 ? (
-                          <option value="">No Brain plans yet</option>
-                        ) : (
-                          plans.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.id} · {p.objective.slice(0, 36)}
-                            </option>
-                          ))
-                        )}
-                      </select>
-                      <button
-                        type="button"
-                        className="cc-btn cc-btn-sm"
-                        disabled={busy || !selectedPlanIdForRoute}
-                        onClick={() => void handleRoutePlanToHerdr(selectedPlanIdForRoute, false)}
-                      >
-                        Preview Routing
-                      </button>
-                      <button
-                        type="button"
-                        className="cc-btn cc-btn-primary cc-btn-sm"
-                        disabled={busy || !selectedPlanIdForRoute || !canManage}
-                        onClick={() => void handleRoutePlanToHerdr(selectedPlanIdForRoute, true)}
-                      >
-                        <Play size={12} />
-                        Spawn Parallel Panes
-                      </button>
-                    </div>
-                  </div>
-
-                  {planRoutingPreview.length > 0 && (
-                    <div className="ag-kv-list" style={{ marginTop: 4 }}>
-                      {planRoutingPreview.map((r) => (
-                        <div key={r.stepId} className="ag-kv-row">
-                          <div>
-                            <strong style={{ fontSize: 12 }}>{r.verticalId}</strong> →{' '}
-                            <code className="cc-mono">{r.recommendedCliName}</code>
-                            <div className="cc-row-meta">
-                              {r.stepTitle} — {r.rationale}
-                            </div>
-                          </div>
-                          <span className={`ag-status ${toneForStatus(r.supportTier)}`}>
-                            {r.supportTier === 'full_session_resume' ? 'Session Resume' : 'Terminal State Only'}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="ag-parallel-grid">
-                  {herdrCatalog.map((cli) => {
-                    const isRegistered = herdrAgents.some((a) => a.model === cli.id);
-                    return (
-                      <div key={cli.id} className="ag-inspector-block">
-                        <div className="ag-inspector-row">
-                          <strong style={{ fontSize: 12.5 }}>{cli.name}</strong>
-                          <span className={`ag-status ${toneForStatus(cli.supportTier)}`}>
-                            {cli.supportsSessionResume ? 'Session Resume' : 'Terminal State'}
-                          </span>
-                        </div>
-                        <div className="cc-row-meta" style={{ marginTop: 0 }}>
-                          Binary <code className="cc-mono">{cli.binary}</code> ·{' '}
-                          {cli.binaryInstalledLocally ? `Detected (${cli.localVersion || 'ok'})` : 'Not in PATH'}
-                        </div>
-                        <div style={{ fontSize: 11.5, color: 'var(--cc-text-2)' }}>{cli.notes}</div>
-                        <div className="ag-inspector-row" style={{ marginTop: 4 }}>
-                          <span className="cc-row-meta" style={{ marginTop: 0 }}>
-                            {cli.recommendedVerticalIds.slice(0, 2).join(', ')}
-                          </span>
-                          <button
-                            type="button"
-                            className="cc-btn cc-btn-sm"
-                            disabled={busy || !canManage}
-                            onClick={() => void handleRegisterHerdrCli(cli.id)}
-                          >
-                            {isRegistered ? 'Registered' : 'Register Agent'}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Unified IDE Store Themes is rendered inside SkillsMarketplaceView above when centerMode === 'themes' */}
-
             {centerMode === 'editor' && tasksOpen && !terminalOpen && (
               <div
                 className="ag-resizer-h"
@@ -3885,9 +3602,9 @@ export function MissionControlView({
             onCollectEvidence={(session) => void handleCollectEvidence(session)}
             onOpenTerminal={() => setTerminalOpen(true)}
             onNavigateView={(view) => onNavigate(view)}
-            onOpenMarket={() => setCenterMode('marketplace')}
+            onOpenMarket={() => onNavigate('settings', 'integrations')}
             onOpenAgentStudio={openAgentStudio}
-            onOpenParallelGrid={() => setCenterMode('parallel_grid')}
+            onOpenParallelGrid={() => onNavigate('agents', 'grid')}
             onSpawnSquad={() => void handleSpawnParallelSquad()}
             onQuickLaunchAgent={(agent) => void handleQuickLaunchAgent(agent)}
             onOpenEditor={(dirHint) => openEditor(dirHint)}
@@ -3924,7 +3641,7 @@ export function MissionControlView({
                   } else {
                     const fixPrompt = `Visual fix requested for ${context.url}: ${context.text}`;
                     setDockPrompt((prev) => (prev.trim() ? `${prev.trim()}\n\n${fixPrompt}` : fixPrompt));
-                    setCenterMode('agent_thread');
+                    onNavigate('mission_control');
                     onToast('Visual fix context attached to Composer — press Send.');
                   }
                 }}
@@ -3958,6 +3675,7 @@ export function MissionControlView({
                 comments={activePlan?.reviewComments ?? []}
                 reviewDestination={reviewDestination}
                 browserEvidenceRevision={browserEvidenceRevision}
+                streamTelemetry={streamTelemetry}
                 onAddComment={handleAddArtifactComment}
                 onSendCommentToAgent={handleSendCommentToAgent}
                 onRunStepOnHerdr={handleRunStepOnHerdr}

@@ -35,6 +35,7 @@ function sanitizePreviewUrl(raw: string): string | null {
 export function WorkspaceBrowser({ width, obscured, sessionLabel, sessionId, baseCommitSha, initialUrl, onEvidenceSaved, onClose, onUseAgent, onUseSelection }: Props) {
   const browser = window.yoji?.workspaceBrowser;
   const viewport = useRef<HTMLDivElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const inputId = useId();
   const [address, setAddress] = useState(initialUrl ?? '');
   const [webUrl, setWebUrl] = useState(() => (initialUrl ? sanitizePreviewUrl(initialUrl) ?? '' : ''));
@@ -139,6 +140,46 @@ export function WorkspaceBrowser({ width, obscured, sessionLabel, sessionId, bas
       report(reason);
     } finally {
       setOpening(false);
+    }
+  }
+
+  function inspectSameOriginDom() {
+    setError('');
+    const frame = iframeRef.current;
+    if (!frame) return;
+    try {
+      const doc = frame.contentDocument;
+      if (!doc) {
+        setError('Cross-origin preview blocks direct DOM read — describe the target area manually below.');
+        return;
+      }
+      const activeEl =
+        (doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : null) ||
+        doc.querySelector('main h1, main button, h1, button, form, [role="main"]') ||
+        doc.body;
+      if (!activeEl) {
+        setError('No inspectable DOM element detected in the preview frame.');
+        return;
+      }
+      const tag = activeEl.tagName.toLowerCase();
+      const idPart = activeEl.id ? `#${activeEl.id}` : '';
+      const clsList = typeof activeEl.className === 'string'
+        ? activeEl.className.trim().split(/\s+/).filter(Boolean).slice(0, 3).map((c) => `.${c}`).join('')
+        : '';
+      const win = frame.contentWindow;
+      const styles = win ? win.getComputedStyle(activeEl) : null;
+      const rect = activeEl.getBoundingClientRect();
+      const cssSummary = styles
+        ? `${Math.round(rect.width)}x${Math.round(rect.height)}px · font=${styles.fontSize} · color=${styles.color} · bg=${styles.backgroundColor}`
+        : `${Math.round(rect.width)}x${Math.round(rect.height)}px`;
+      const snippet = (activeEl.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+      setFixTargetHint(
+        `<${tag}${idPart}${clsList}>${snippet ? ` "${snippet}"` : ''} (${cssSummary})`,
+      );
+      setClickToFixOpen(true);
+      setError(`Inspected ${tag}${idPart}${clsList} (${win?.innerWidth ?? 0}x${win?.innerHeight ?? 0} viewport).`);
+    } catch {
+      setError('Cross-origin preview blocks direct DOM inspection — describe the element manually below.');
     }
   }
 
@@ -264,6 +305,7 @@ export function WorkspaceBrowser({ width, obscured, sessionLabel, sessionId, bas
           <div className="vdo-browser-viewport kp-web-preview-viewport">
             {webUrl ? (
               <iframe
+                ref={iframeRef}
                 key={`${webUrl}-${webFrameKey}`}
                 src={webUrl}
                 title="Kepler Web Live Preview"
@@ -294,15 +336,26 @@ export function WorkspaceBrowser({ width, obscured, sessionLabel, sessionId, bas
           <footer className="vdo-browser-agent">
             <div className="vdo-browser-agent-heading">
               <strong>Visual Sub-Agent · Click-to-Fix</strong>
-              <button
-                type="button"
-                className="ag-ghost-btn"
-                disabled={!webUrl}
-                onClick={() => setClickToFixOpen((v) => !v)}
-              >
-                <Crosshair size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                {clickToFixOpen ? 'Close' : 'Annotate Fix'}
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className="ag-ghost-btn"
+                  disabled={!webUrl}
+                  title="Read active element tag, classes, and computed CSS on same-origin previews"
+                  onClick={inspectSameOriginDom}
+                >
+                  Inspect DOM
+                </button>
+                <button
+                  type="button"
+                  className="ag-ghost-btn"
+                  disabled={!webUrl}
+                  onClick={() => setClickToFixOpen((v) => !v)}
+                >
+                  <Crosshair size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                  {clickToFixOpen ? 'Close' : 'Annotate Fix'}
+                </button>
+              </div>
             </div>
             {clickToFixOpen && webUrl && (
               <form

@@ -24,6 +24,22 @@ export interface WorkspaceOnboardingModalProps {
   onToast: (msg: string) => void;
 }
 
+const HERDR_INSTALL_COMMANDS: Record<string, string> = {
+  claude: 'npm i -g @anthropic-ai/claude-code',
+  codex: 'npm i -g @openai/codex',
+  opencode: 'npm i -g opencode-ai',
+  gemini: 'npm i -g @google/gemini-cli',
+  'cursor-agent': 'curl https://cursor.com/install -fsS | bash',
+  amp: 'npm i -g @sourcegraph/amp',
+  gh: 'gh extension install github/gh-copilot',
+  kimi: 'uv tool install --python 3.13 kimi-cli',
+  qwen: 'npm i -g @qwen-code/qwen-code',
+  hermes: 'pipx install hermes-agent',
+  grok: 'npm i -g @vibe-kit/grok-cli',
+  droid: 'curl -fsSL https://app.factory.ai/cli | sh',
+  kilocode: 'npm i -g @kilocode/cli',
+};
+
 export function WorkspaceOnboardingModal({
   open,
   projects,
@@ -326,22 +342,23 @@ export function WorkspaceOnboardingModal({
             </p>
             <div className="kp-onboard-cli-grid">
               {herdrCatalog.map((cli) => {
-                const installHint = cli.binary === 'claude'
-                  ? 'npm i -g @anthropic-ai/claude-code'
-                  : cli.binary === 'codex'
-                    ? 'npm i -g @openai/codex'
-                    : cli.binary === 'gemini'
-                      ? 'npm i -g @google/gemini-cli'
-                      : `npm i -g ${cli.binary}`;
+                const installHint =
+                  HERDR_INSTALL_COMMANDS[cli.binary] ||
+                  `npm i -g ${cli.binary}`;
                 return (
                   <div key={cli.id} className="kp-onboard-cli-row">
-                    <div className="kp-ag-row-left" style={{ minWidth: 0 }}>
-                      <span className={`kp-status-dot ${cli.binaryInstalledLocally ? 'ok' : 'info'}`} />
-                      <strong className="kp-ag-truncate" style={{ fontSize: 12.5 }}>{cli.name}</strong>
-                      <span className="cc-mono" style={{ fontSize: 11, color: 'var(--cc-text-3)' }}>{cli.binary}</span>
+                    <div className="kp-ag-row-left" style={{ minWidth: 0, flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <span className={`kp-status-dot ${cli.binaryInstalledLocally ? 'ok' : 'info'}`} />
+                        <strong className="kp-ag-truncate" style={{ fontSize: 12.5 }}>{cli.name}</strong>
+                        <span className="cc-mono" style={{ fontSize: 11, color: 'var(--cc-text-3)' }}>{cli.binary}</span>
+                      </div>
+                      {!cli.binaryInstalledLocally && (
+                        <code className="kp-onboard-cli-cmd cc-mono">{installHint}</code>
+                      )}
                     </div>
                     {cli.binaryInstalledLocally ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--cc-ok)' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--cc-ok)', flexShrink: 0 }}>
                         <CheckCircle2 size={12} /> Ready
                       </span>
                     ) : (
@@ -349,6 +366,7 @@ export function WorkspaceOnboardingModal({
                         type="button"
                         className="kp-ag-mini-btn"
                         title={`Copy install command: ${installHint}`}
+                        aria-label={`Copy install command for ${cli.name}`}
                         onClick={() => {
                           void navigator.clipboard?.writeText(installHint);
                           setCopiedCli(cli.id);

@@ -121,6 +121,9 @@ export function SkillsMarketplaceView({
   plugins,
   activeThemeId,
   initialTab = 'themes',
+  allowedTabs,
+  hideHeader = false,
+  hideInstalledSkillsGrid = false,
   canGovern,
   onSelectTheme,
   onRefreshGovernor,
@@ -533,7 +536,7 @@ export function SkillsMarketplaceView({
   const resolvedTab = visibleTabs.includes(tab) ? tab : visibleTabs[0];
 
   return (
-    <div className="kp-market-wrap">
+    <div className={hideHeader ? 'cc-stack-md' : 'kp-market-wrap'}>
       {!hideHeader ? (
         <div className="kp-market-header">
           <div>

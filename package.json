@@ -11,6 +11,9 @@
     "url": "https://github.com/autcir/kepler.git"
   },
   "desktopName": "kepler.desktop",
+  "bin": {
+    "kepler": "./scripts/cli.mjs"
+  },
   "main": "./out/main/index.js",
   "engines": {
     "node": ">=24"

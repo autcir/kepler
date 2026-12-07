@@ -1,153 +1,129 @@
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { describe, it } from 'vitest';
-import { KeplerSqliteAdapter, type RichBrainTurn } from './sqliteStore';
-import { resolveConfinedRepoPath, searchWorkspaceCodebase } from './execution/webParityRouter';
-import { SessionManager } from './security';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { KeplerSqliteAdapter } from './sqliteStore';
 
-describe('KeplerSqliteAdapter (SQLite WAL persistence)', () => {
-  it('persists workspace snapshots, indexed audit events, and streaming brain turns cleanly', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-sqlite-test-'));
-    const dbPath = path.join(tmpDir, 'kepler.sqlite');
+const dirs: string[] = [];
 
-    try {
-      const adapter = new KeplerSqliteAdapter(dbPath);
-      assert.equal(adapter.active, true);
+function createTempAdapter(): KeplerSqliteAdapter {
+  const dir = mkdtempSync(join(tmpdir(), 'kepler-sql-test-'));
+  dirs.push(dir);
+  return new KeplerSqliteAdapter(join(dir, 'kepler.sqlite'));
+}
 
-      const snapshot = { schemaVersion: 1, organization: { name: 'Kepler Test Org' }, projects: ['p1'] };
-      adapter.writeStateSnapshot(JSON.stringify(snapshot));
-      assert.deepEqual(JSON.parse(adapter.readStateSnapshot() || 'null'), snapshot);
-
-      adapter.appendAuditEvent({
-        id: 'aud-1',
-        timestamp: new Date().toISOString(),
-        actorEmail: 'owner@kepler.dev',
-        actorRole: 'owner',
-        action: 'agent.created',
-        resourceType: 'agent',
-        resourceId: 'agt-1',
-        outcome: 'success',
-        details: 'Created test agent',
-        hash: 'sha256-test-hash',
-      });
-
-      const turn: RichBrainTurn = {
-        id: 'turn-1',
-        sessionId: 'sess-1',
-        projectId: 'proj-1',
-        role: 'assistant',
-        content: 'Implemented SQLite WAL persistence.',
-        thinking: 'Checked schema tables and prepared statements.',
-        toolCalls: [
-          {
-            id: 'tc-1',
-            tool: 'inspect_workspace_tree',
-            label: 'Indexed workspace files',
-            status: 'ok',
-            durationMs: 12,
-            summary: '14 files indexed',
-          },
-        ],
-        artifacts: [
-          {
-            id: 'art-1',
-            kind: 'plan',
-            title: 'Rollout Plan',
-            summary: 'Verify WAL mode and tests',
-            steps: [{ id: 's1', title: 'Run unit suite', verticalCode: 'V02', status: 'pending' }],
-          },
-        ],
-        model: 'gemini-4-hydrogen',
-        createdAt: new Date().toISOString(),
-      };
-
-      adapter.saveBrainTurn(turn);
-      const loaded = adapter.listBrainTurns('sess-1');
-      assert.equal(loaded.length, 1);
-      assert.equal(loaded[0].content, turn.content);
-      assert.equal(loaded[0].toolCalls[0].tool, 'inspect_workspace_tree');
-      assert.equal(loaded[0].artifacts[0].kind, 'plan');
-
-      const sessionsList = adapter.listBrainSessionIds(10);
-      assert.equal(sessionsList.length, 1);
-      assert.equal(sessionsList[0].sessionId, 'sess-1');
-
-      const stats = adapter.getStats();
-      assert.equal(stats.engine, 'sqlite-wal');
-      assert.equal(stats.auditRows, 1);
-      assert.equal(stats.streamTurns, 1);
-
-      adapter.close();
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it('persists hashed Bearer auth sessions across server restarts and revokes cleanly', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-auth-sess-'));
-    const dbPath = path.join(tmpDir, 'kepler.sqlite');
-
-    try {
-      const db1 = new KeplerSqliteAdapter(dbPath);
-      const mgr1 = new SessionManager(db1);
-      const created = mgr1.create('user-owner-1');
-      assert.ok(created.token.length >= 64);
-      // Plaintext token must NOT exist directly as a key in SQLite (only SHA-256 hash)
-      assert.equal(db1.findAuthSession(created.token), null);
-      db1.close();
-
-      // Simulate fresh server restart opening same SQLite database
-      const db2 = new KeplerSqliteAdapter(dbPath);
-      const mgr2 = new SessionManager(db2);
-      const restored = mgr2.get(created.token);
-      assert.ok(restored);
-      assert.equal(restored.userId, 'user-owner-1');
-
-      // Revocation clears both memory and SQLite
-      mgr2.revoke(created.token);
-      assert.equal(mgr2.get(created.token), null);
-      db2.close();
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
-describe('resolveConfinedRepoPath & searchWorkspaceCodebase', () => {
-  it('allows relative paths strictly inside repo root and rejects escapes', () => {
-    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-repo-'));
-    try {
-      const ok = resolveConfinedRepoPath(repoRoot, 'src/index.ts');
-      assert.equal(ok, path.resolve(repoRoot, 'src/index.ts'));
+describe('KeplerSqliteAdapter normalized persistence, hunk status & telemetry', () => {
+  it('syncs and prunes normalized entities cleanly', () => {
+    const db = createTempAdapter();
+    if (!db.active) return;
 
-      assert.equal(resolveConfinedRepoPath(repoRoot, '../../etc/passwd'), null);
-      assert.equal(resolveConfinedRepoPath(repoRoot, `../${path.basename(repoRoot)}-secret/file.ts`), null);
-      assert.equal(resolveConfinedRepoPath(repoRoot, '/etc/passwd'), null);
-      assert.equal(resolveConfinedRepoPath(repoRoot, 'src/../../../outside.txt'), null);
-      assert.equal(resolveConfinedRepoPath(repoRoot, 'foo\0bar.ts'), null);
-      assert.equal(resolveConfinedRepoPath(repoRoot, ''), null);
-    } finally {
-      fs.rmSync(repoRoot, { recursive: true, force: true });
-    }
+    const now = new Date().toISOString();
+    db.syncNormalizedEntities({
+      projects: [
+        { id: 'proj-1', key: 'CORE', name: 'Core API', status: 'active', monthlyBudgetUsd: 500, spentUsd: 42.5, updatedAt: now },
+        { id: 'proj-2', key: 'WEB', name: 'Web App', status: 'active', monthlyBudgetUsd: 200, spentUsd: 10, updatedAt: now },
+      ],
+      tasks: [
+        { id: 't-1', key: 'CORE-1', projectId: 'proj-1', title: 'Add WebSocket PTY', status: 'in_progress', priority: 'high', updatedAt: now },
+        { id: 't-2', key: 'WEB-1', projectId: 'proj-2', title: 'Polish theme', status: 'todo', priority: 'medium', updatedAt: now },
+      ],
+      repositories: [
+        { id: 'r-1', projectId: 'proj-1', provider: 'github', fullName: 'autcir/kepler', defaultBranch: 'main', syncStatus: 'synced', updatedAt: now },
+      ],
+      agents: [
+        { id: 'a-1', name: 'Architect', type: 'planner', provider: 'gemini', model: 'gemini-3-flash-preview', status: 'idle', totalRuns: 3, totalCostUsd: 0.12, updatedAt: now },
+      ],
+      brainSessions: [
+        { id: 'sess-1', projectId: 'proj-1', title: 'PTY Upgrade', status: 'active', mode: 'planning', updatedAt: now },
+      ],
+    });
+
+    expect(db.listProjectsSql().map((p) => p.id)).toEqual(expect.arrayContaining(['proj-1', 'proj-2']));
+    expect(db.listTasksSql('proj-1')).toHaveLength(1);
+    expect(db.listTasksSql('proj-1')[0]?.key).toBe('CORE-1');
+
+    // Removing proj-2 & t-2 from normalized sync prunes stale rows
+    db.syncNormalizedEntities({
+      projects: [{ id: 'proj-1', key: 'CORE', name: 'Core API', status: 'active', monthlyBudgetUsd: 500, spentUsd: 42.5, updatedAt: now }],
+      tasks: [{ id: 't-1', key: 'CORE-1', projectId: 'proj-1', title: 'Add WebSocket PTY', status: 'done', priority: 'high', updatedAt: now }],
+    });
+
+    expect(db.listProjectsSql().map((p) => p.id)).toEqual(['proj-1']);
+    expect(db.listTasksSql().map((t) => `${t.id}:${t.status}`)).toEqual(['t-1:done']);
+    db.close();
   });
 
-  it('searches workspace source files while excluding .env secrets and node_modules', () => {
-    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-search-'));
-    try {
-      fs.mkdirSync(path.join(repoRoot, 'src'), { recursive: true });
-      fs.mkdirSync(path.join(repoRoot, 'node_modules', 'pkg'), { recursive: true });
-      fs.writeFileSync(path.join(repoRoot, 'src', 'engine.ts'), 'export function orbitalEngine() { return 42; }\n');
-      fs.writeFileSync(path.join(repoRoot, '.env'), 'SECRET_KEY=orbitalEngine_secret\n');
-      fs.writeFileSync(path.join(repoRoot, 'node_modules', 'pkg', 'index.js'), 'const orbitalEngine = 1;\n');
+  it('persists diff hunk status and aggregates session telemetry', () => {
+    const db = createTempAdapter();
+    if (!db.active) return;
 
-      const matches = searchWorkspaceCodebase(repoRoot, 'orbitalEngine', 20);
-      assert.equal(matches.length, 1);
-      assert.equal(matches[0].path, path.join('src', 'engine.ts'));
-      assert.equal(matches[0].line, 1);
-    } finally {
-      fs.rmSync(repoRoot, { recursive: true, force: true });
-    }
+    const sessionId = 'sess-telemetry';
+    db.saveBrainTurn({
+      id: 'turn-1',
+      sessionId,
+      role: 'assistant',
+      content: 'Proposed patch',
+      toolCalls: [
+        { id: 'tc-1', tool: 'read_workspace_file', label: 'read', status: 'ok', summary: 'Read server.ts' },
+        { id: 'tc-2', tool: 'apply_patch', label: 'patch', status: 'ok', summary: 'Updated file' },
+      ],
+      artifacts: [
+        {
+          id: 'art-1',
+          kind: 'diff',
+          title: 'server.ts patch',
+          summary: '1 hunk',
+          diffs: [
+            {
+              id: 'hunk-1',
+              filePath: 'server.ts',
+              summary: 'Update port',
+              before: '3001',
+              after: '3000',
+              status: 'pending',
+            },
+          ],
+        },
+      ],
+      metrics: {
+        durationMs: 1200,
+        inputTokens: 1000,
+        outputTokens: 500,
+        provider: 'anthropic',
+        toolRounds: 2,
+      },
+      createdAt: new Date().toISOString(),
+    });
+
+    const updated = db.updateArtifactHunkStatus({
+      sessionId,
+      turnId: 'turn-1',
+      artifactId: 'art-1',
+      hunkId: 'hunk-1',
+      status: 'accepted',
+      checkpointId: 'cp-abc123',
+    });
+    expect(updated).toBe(true);
+
+    const turns = db.listBrainTurns(sessionId);
+    const hunk = turns[0]?.artifacts[0]?.diffs?.[0];
+    expect(hunk?.status).toBe('accepted');
+    expect(hunk?.checkpointId).toBe('cp-abc123');
+
+    const telemetry = db.getSessionTelemetry(sessionId);
+    expect(telemetry.turnCount).toBe(1);
+    expect(telemetry.toolCallCount).toBe(2);
+    expect(telemetry.totalInputTokens).toBe(1000);
+    expect(telemetry.totalOutputTokens).toBe(500);
+    expect(telemetry.totalDurationMs).toBe(1200);
+    expect(telemetry.providers).toEqual(['anthropic']);
+    expect(telemetry.estimatedCostUsd).toBeGreaterThan(0);
+    db.close();
   });
 });

@@ -29,8 +29,8 @@ export interface KeplerTopBarProps {
   onToggleBrowser: () => void;
   onToggleDiagnostics?: () => void;
   onOpenPalette: () => void;
-  onSetCenterMode: (mode: 'agent_thread' | 'editor' | 'workflows' | 'marketplace') => void;
-  onNavigateView: (view: string) => void;
+  onSetCenterMode: (mode: 'agent_thread' | 'editor' | 'workflows') => void;
+  onNavigateView: (view: string, tab?: string) => void;
   onOpenAgentStudio: () => void;
 }
 

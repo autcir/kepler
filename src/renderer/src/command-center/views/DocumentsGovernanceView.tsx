@@ -381,7 +381,7 @@ export function DocumentsGovernanceView({
     const activeDoc = filteredDocs.find((d) => d.id === selectedDocId) ?? filteredDocs[0] ?? documents[0] ?? null;
 
     return (
-      <div className="kp-view-page">
+      <div className={hideHeader ? 'cc-stack-md' : 'kp-view-page'}>
         {!hideHeader ? (
           <header className="kp-view-header">
             <div>
@@ -1026,7 +1026,7 @@ export function DocumentsGovernanceView({
   };
 
   return (
-    <div className="kp-view-page">
+    <div className={hideHeader ? 'cc-stack-md' : 'kp-view-page'}>
       {!hideHeader ? (
         <header className="kp-view-header">
           <div>

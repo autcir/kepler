@@ -182,7 +182,7 @@ export function VerticalsView({
     : [];
 
   return (
-    <div className="kp-view-page">
+    <div className={hideHeader ? 'cc-stack-md' : 'kp-view-page'}>
       {!hideHeader ? (
         <header className="kp-view-header">
           <div>

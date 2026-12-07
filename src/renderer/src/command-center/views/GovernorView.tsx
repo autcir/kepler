@@ -467,7 +467,7 @@ export function GovernorView({
   const latestBenchmark = benchmarkRuns[0] ?? null;
 
   return (
-    <div className="kp-view-page">
+    <div className={hideHeader ? 'cc-stack-md' : 'kp-view-page'}>
       {!hideHeader ? (
         <header className="kp-view-header">
           <div>
@@ -1174,6 +1174,7 @@ export function GovernorView({
                     </div>
                   )}
                 </div>
+              </div>
               )}
 
               {/* Governed Capability Registry (MCP & Tools) */}
