@@ -1,0 +1,520 @@
+use chrono::Utc;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use sqlx::{PgPool, Row};
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+use super::models::{
+    AgentNode, EvidenceRecord, Memory, ProjectTree, Run, RunNode, SwarmEvent, Task,
+};
+use super::scheduler;
+
+const RUN_COLUMNS: &str = "id, project_id, goal, status, current_round, created_at, updated_at";
+const TASK_COLUMNS: &str = "id, run_id, agent, title, status, depends_on, acceptance_criteria, result_summary, created_at, updated_at, priority";
+
+#[derive(Clone)]
+pub struct SwarmStore {
+    pool: PgPool,
+    event_tx: broadcast::Sender<SwarmEvent>,
+}
+
+impl SwarmStore {
+    pub fn new(pool: PgPool) -> Self {
+        let (event_tx, _) = broadcast::channel(1024);
+        Self { pool, event_tx }
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<SwarmEvent> {
+        self.event_tx.subscribe()
+    }
+
+    pub async fn create_run(&self, project_id: Uuid, goal: String) -> anyhow::Result<Run> {
+        let now = Utc::now();
+        let run = Run {
+            id: Uuid::new_v4(),
+            project_id,
+            goal,
+            status: "queued".into(),
+            current_round: 1,
+            created_at: now,
+            updated_at: now,
+        };
+
+        sqlx::query(
+            "INSERT INTO runs (id, project_id, goal, status, current_round, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(run.id)
+        .bind(run.project_id)
+        .bind(&run.goal)
+        .bind(&run.status)
+        .bind(run.current_round as i32)
+        .bind(run.created_at)
+        .bind(run.updated_at)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(run)
+    }
+
+    pub async fn list_runs(&self, project_id: Uuid) -> anyhow::Result<Vec<Run>> {
+        let sql = format!(
+            "SELECT {RUN_COLUMNS} FROM runs WHERE project_id = $1 ORDER BY created_at DESC"
+        );
+        let rows = sqlx::query(&sql)
+            .bind(project_id)
+            .fetch_all(&self.pool)
+            .await?;
+
+        rows.into_iter().map(map_run).collect()
+    }
+
+    pub async fn get_run(&self, run_id: Uuid) -> anyhow::Result<Option<Run>> {
+        let sql = format!("SELECT {RUN_COLUMNS} FROM runs WHERE id = $1");
+        let row = sqlx::query(&sql)
+            .bind(run_id)
+            .fetch_optional(&self.pool)
+            .await?;
+
+        row.map(map_run).transpose()
+    }
+
+    pub async fn update_run(
+        &self,
+        run_id: Uuid,
+        status: String,
+        current_round: u32,
+    ) -> anyhow::Result<Option<Run>> {
+        let changed = sqlx::query(
+            "UPDATE runs SET status = $1, current_round = $2, updated_at = $3 WHERE id = $4",
+        )
+        .bind(&status)
+        .bind(current_round as i32)
+        .bind(Utc::now())
+        .bind(run_id)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        if changed == 0 {
+            return Ok(None);
+        }
+
+        self.get_run(run_id).await
+    }
+
+    pub async fn create_task(
+        &self,
+        run_id: Uuid,
+        agent: String,
+        title: String,
+        depends_on: Vec<Uuid>,
+        acceptance_criteria: String,
+    ) -> anyhow::Result<Task> {
+        self.create_task_with_priority(run_id, agent, title, depends_on, acceptance_criteria, 0)
+            .await
+    }
+
+    pub async fn create_task_with_priority(
+        &self,
+        run_id: Uuid,
+        agent: String,
+        title: String,
+        depends_on: Vec<Uuid>,
+        acceptance_criteria: String,
+        priority: i32,
+    ) -> anyhow::Result<Task> {
+        let now = Utc::now();
+        let task = Task {
+            id: Uuid::new_v4(),
+            run_id,
+            agent,
+            title,
+            status: "pending".into(),
+            depends_on,
+            acceptance_criteria,
+            result_summary: None,
+            created_at: now,
+            updated_at: now,
+            priority,
+        };
+
+        let existing = self.list_tasks(run_id).await?;
+        scheduler::validate_task_graph(&existing, &task)?;
+
+        sqlx::query(
+            "INSERT INTO tasks (id, run_id, agent, title, status, depends_on, acceptance_criteria, result_summary, created_at, updated_at, priority) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        )
+        .bind(task.id)
+        .bind(task.run_id)
+        .bind(&task.agent)
+        .bind(&task.title)
+        .bind(&task.status)
+        .bind(serde_json::to_value(&task.depends_on)?)
+        .bind(&task.acceptance_criteria)
+        .bind(&task.result_summary)
+        .bind(task.created_at)
+        .bind(task.updated_at)
+        .bind(task.priority)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(task)
+    }
+
+    pub async fn list_tasks(&self, run_id: Uuid) -> anyhow::Result<Vec<Task>> {
+        let sql =
+            format!("SELECT {TASK_COLUMNS} FROM tasks WHERE run_id = $1 ORDER BY created_at ASC");
+        let rows = sqlx::query(&sql).bind(run_id).fetch_all(&self.pool).await?;
+
+        rows.into_iter().map(map_task).collect()
+    }
+
+    pub async fn get_task(&self, task_id: Uuid) -> anyhow::Result<Option<Task>> {
+        let sql = format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = $1");
+        let row = sqlx::query(&sql)
+            .bind(task_id)
+            .fetch_optional(&self.pool)
+            .await?;
+
+        row.map(map_task).transpose()
+    }
+
+    pub async fn ready_tasks(
+        &self,
+        run_id: Uuid,
+        max_concurrency: usize,
+    ) -> anyhow::Result<Vec<Task>> {
+        let tasks = self.list_tasks(run_id).await?;
+
+        Ok(scheduler::ready_tasks(&tasks, max_concurrency))
+    }
+
+    pub async fn set_task_priority(
+        &self,
+        task_id: Uuid,
+        priority: i32,
+    ) -> anyhow::Result<Option<Task>> {
+        let changed = sqlx::query("UPDATE tasks SET priority = $1, updated_at = $2 WHERE id = $3")
+            .bind(priority)
+            .bind(Utc::now())
+            .bind(task_id)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+
+        if changed == 0 {
+            return Ok(None);
+        }
+
+        self.get_task(task_id).await
+    }
+
+    pub async fn update_task(
+        &self,
+        task_id: Uuid,
+        status: String,
+        result_summary: Option<String>,
+    ) -> anyhow::Result<Option<Task>> {
+        if status == "done" {
+            let passing = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM evidence_records WHERE task_id = $1 AND passed = true",
+            )
+            .bind(task_id)
+            .fetch_one(&self.pool)
+            .await?;
+
+            if passing == 0 {
+                anyhow::bail!("cannot mark task done without passing evidence");
+            }
+        }
+
+        let changed = sqlx::query(
+            "UPDATE tasks SET status = $1, result_summary = $2, updated_at = $3 WHERE id = $4",
+        )
+        .bind(&status)
+        .bind(&result_summary)
+        .bind(Utc::now())
+        .bind(task_id)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        if changed == 0 {
+            return Ok(None);
+        }
+
+        self.get_task(task_id).await
+    }
+
+    pub async fn add_memory(
+        &self,
+        project_id: Uuid,
+        agent: String,
+        kind: String,
+        title: String,
+        content: String,
+        importance: u8,
+    ) -> anyhow::Result<Memory> {
+        let memory = Memory {
+            id: Uuid::new_v4(),
+            project_id,
+            agent,
+            kind,
+            title,
+            content,
+            importance,
+            created_at: Utc::now(),
+        };
+
+        sqlx::query(
+            "INSERT INTO memories (id, project_id, agent, kind, title, content, importance, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(memory.id)
+        .bind(memory.project_id)
+        .bind(&memory.agent)
+        .bind(&memory.kind)
+        .bind(&memory.title)
+        .bind(&memory.content)
+        .bind(memory.importance as i32)
+        .bind(memory.created_at)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(memory)
+    }
+
+    pub async fn search_memories(
+        &self,
+        project_id: Uuid,
+        query: Option<String>,
+    ) -> anyhow::Result<Vec<Memory>> {
+        let pattern = format!("%{}%", query.unwrap_or_default());
+        let rows = sqlx::query(
+            "SELECT id, project_id, agent, kind, title, content, importance, created_at FROM memories WHERE project_id = $1 AND (title ILIKE $2 OR content ILIKE $2) ORDER BY importance DESC, created_at DESC",
+        )
+        .bind(project_id)
+        .bind(pattern)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(map_memory).collect()
+    }
+
+    pub async fn append_event(
+        &self,
+        run_id: Uuid,
+        agent: String,
+        kind: String,
+        payload: Value,
+    ) -> anyhow::Result<SwarmEvent> {
+        let created_at = Utc::now();
+
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO events (run_id, agent, kind, payload, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        )
+        .bind(run_id)
+        .bind(&agent)
+        .bind(&kind)
+        .bind(&payload)
+        .bind(created_at)
+        .fetch_one(&self.pool)
+        .await?;
+
+        let event = SwarmEvent {
+            id: id as u64,
+            run_id,
+            agent,
+            kind,
+            payload,
+            created_at,
+        };
+
+        let _ = self.event_tx.send(event.clone());
+        Ok(event)
+    }
+
+    pub async fn events_since(&self, run_id: Uuid, since: u64) -> anyhow::Result<Vec<SwarmEvent>> {
+        let rows = sqlx::query(
+            "SELECT id, run_id, agent, kind, payload, created_at FROM events WHERE run_id = $1 AND id > $2 ORDER BY id ASC",
+        )
+        .bind(run_id)
+        .bind(since as i64)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(map_event).collect()
+    }
+
+    #[allow(clippy::too_many_arguments)] // Store boundary mirrors the persisted columns.
+    pub async fn create_evidence(
+        &self,
+        task_id: Uuid,
+        run_id: Uuid,
+        commit_sha: String,
+        commands: Vec<String>,
+        exit_codes: Vec<i32>,
+        test_report: String,
+        artifact_url: Option<String>,
+        passed: bool,
+    ) -> anyhow::Result<EvidenceRecord> {
+        let evidence = EvidenceRecord {
+            id: Uuid::new_v4(),
+            task_id,
+            run_id,
+            commit_sha,
+            commands,
+            exit_codes,
+            test_report,
+            artifact_url,
+            passed,
+            created_at: Utc::now(),
+        };
+
+        sqlx::query(
+            "INSERT INTO evidence_records (id, task_id, run_id, commit_sha, commands, exit_codes, test_report, artifact_url, passed, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        )
+        .bind(evidence.id)
+        .bind(evidence.task_id)
+        .bind(evidence.run_id)
+        .bind(&evidence.commit_sha)
+        .bind(serde_json::to_value(&evidence.commands)?)
+        .bind(serde_json::to_value(&evidence.exit_codes)?)
+        .bind(&evidence.test_report)
+        .bind(&evidence.artifact_url)
+        .bind(evidence.passed)
+        .bind(evidence.created_at)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(evidence)
+    }
+
+    pub async fn list_evidence(&self, task_id: Uuid) -> anyhow::Result<Vec<EvidenceRecord>> {
+        let rows = sqlx::query(
+            "SELECT id, task_id, run_id, commit_sha, commands, exit_codes, test_report, artifact_url, passed, created_at FROM evidence_records WHERE task_id = $1 ORDER BY created_at DESC",
+        )
+        .bind(task_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(map_evidence).collect()
+    }
+
+    pub async fn project_tree(&self, project_id: Uuid) -> anyhow::Result<ProjectTree> {
+        let runs = self.list_runs(project_id).await?;
+
+        let memory_count =
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memories WHERE project_id = $1")
+                .bind(project_id)
+                .fetch_one(&self.pool)
+                .await?;
+
+        let mut run_nodes = Vec::new();
+
+        for run in runs {
+            let tasks = self.list_tasks(run.id).await?;
+            let mut agents: Vec<AgentNode> = Vec::new();
+
+            for task in tasks {
+                if let Some(node) = agents.iter_mut().find(|node| node.agent == task.agent) {
+                    node.tasks.push(task);
+                } else {
+                    agents.push(AgentNode {
+                        agent: task.agent.clone(),
+                        tasks: vec![task],
+                    });
+                }
+            }
+
+            let event_count =
+                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM events WHERE run_id = $1")
+                    .bind(run.id)
+                    .fetch_one(&self.pool)
+                    .await?;
+
+            run_nodes.push(RunNode {
+                event_count: event_count as usize,
+                memory_count: memory_count as usize,
+                run,
+                agents,
+            });
+        }
+
+        Ok(ProjectTree {
+            project_id,
+            runs: run_nodes,
+        })
+    }
+}
+
+fn json_value<T: DeserializeOwned>(value: Value) -> anyhow::Result<T> {
+    Ok(serde_json::from_value(value)?)
+}
+
+fn map_run(row: sqlx::postgres::PgRow) -> anyhow::Result<Run> {
+    Ok(Run {
+        id: row.try_get(0)?,
+        project_id: row.try_get(1)?,
+        goal: row.try_get(2)?,
+        status: row.try_get(3)?,
+        current_round: row.try_get::<i32, _>(4)? as u32,
+        created_at: row.try_get(5)?,
+        updated_at: row.try_get(6)?,
+    })
+}
+
+fn map_task(row: sqlx::postgres::PgRow) -> anyhow::Result<Task> {
+    Ok(Task {
+        id: row.try_get(0)?,
+        run_id: row.try_get(1)?,
+        agent: row.try_get(2)?,
+        title: row.try_get(3)?,
+        status: row.try_get(4)?,
+        depends_on: json_value(row.try_get(5)?)?,
+        acceptance_criteria: row.try_get(6)?,
+        result_summary: row.try_get(7)?,
+        created_at: row.try_get(8)?,
+        updated_at: row.try_get(9)?,
+        priority: row.try_get(10)?,
+    })
+}
+
+fn map_memory(row: sqlx::postgres::PgRow) -> anyhow::Result<Memory> {
+    Ok(Memory {
+        id: row.try_get(0)?,
+        project_id: row.try_get(1)?,
+        agent: row.try_get(2)?,
+        kind: row.try_get(3)?,
+        title: row.try_get(4)?,
+        content: row.try_get(5)?,
+        importance: row.try_get::<i32, _>(6)? as u8,
+        created_at: row.try_get(7)?,
+    })
+}
+
+fn map_event(row: sqlx::postgres::PgRow) -> anyhow::Result<SwarmEvent> {
+    Ok(SwarmEvent {
+        id: row.try_get::<i64, _>(0)? as u64,
+        run_id: row.try_get(1)?,
+        agent: row.try_get(2)?,
+        kind: row.try_get(3)?,
+        payload: row.try_get(4)?,
+        created_at: row.try_get(5)?,
+    })
+}
+
+fn map_evidence(row: sqlx::postgres::PgRow) -> anyhow::Result<EvidenceRecord> {
+    Ok(EvidenceRecord {
+        id: row.try_get(0)?,
+        task_id: row.try_get(1)?,
+        run_id: row.try_get(2)?,
+        commit_sha: row.try_get(3)?,
+        commands: json_value(row.try_get(4)?)?,
+        exit_codes: json_value(row.try_get(5)?)?,
+        test_report: row.try_get(6)?,
+        artifact_url: row.try_get(7)?,
+        passed: row.try_get(8)?,
+        created_at: row.try_get(9)?,
+    })
+}

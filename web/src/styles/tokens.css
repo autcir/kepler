@@ -1,0 +1,114 @@
+@font-face {
+  font-family: 'Inter Variable';
+  src: url('../assets/fonts/InterVariable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono Variable';
+  src: url('../assets/fonts/GeistMonoVariable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --cc-space-1: 4px;
+  --cc-space-2: 8px;
+  --cc-space-3: 12px;
+  --cc-space-4: 16px;
+  --cc-space-5: 20px;
+  --cc-space-6: 24px;
+  --cc-space-8: 32px;
+  --cc-space-10: 40px;
+  --cc-space-12: 48px;
+
+  --cc-radius-xs: 4px;
+  --cc-radius-sm: 6px;
+  --cc-radius-md: 10px;
+  --cc-radius-lg: 14px;
+  --cc-radius-xl: 18px;
+  --cc-radius-pill: 999px;
+
+  --cc-fs-xs: 12px;
+  --cc-fs-sm: 13px;
+  --cc-fs-md: 14px;
+  --cc-fs-base: 15px;
+  --cc-fs-lg: 18px;
+  --cc-fs-xl: 24px;
+  --cc-lh-tight: 1.25;
+  --cc-lh-base: 1.5;
+  --cc-lh-relaxed: 1.65;
+
+  --cc-dur-fast: 120ms;
+  --cc-dur-normal: 180ms;
+  --cc-dur-slow: 260ms;
+  --cc-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  --cc-touch-min: 44px;
+  --cc-sidebar-width: 248px;
+  --cc-topbar-height: 52px;
+  --cc-font-sans: 'Inter Variable', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --cc-font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root,
+[data-theme='kepler-dark'] {
+  color-scheme: dark;
+  --cc-bg: #0a0f19;
+  --cc-surface: #111927;
+  --cc-surface-2: #182335;
+  --cc-surface-hover: #1d2b40;
+  --cc-border: #26354a;
+  --cc-border-strong: #3e526d;
+  --cc-text: #e6edf7;
+  --cc-text-2: #aebcd0;
+  --cc-text-3: #899bb4;
+  --cc-accent: #f0b85a;
+  --cc-accent-solid: #f0b85a;
+  --cc-accent-hover: #febe68;
+  --cc-accent-subtle: rgba(240, 184, 90, 0.16);
+  --cc-primary-fg: #181004;
+  --cc-ok: #76c7a1;
+  --cc-ok-subtle: rgba(118, 199, 161, 0.14);
+  --cc-warn: #f1bf80;
+  --cc-warn-subtle: rgba(241, 191, 128, 0.14);
+  --cc-danger: #f3a5ab;
+  --cc-danger-subtle: rgba(243, 165, 171, 0.14);
+  --cc-info: #8ab4f8;
+  --cc-info-subtle: rgba(138, 180, 248, 0.14);
+  --cc-term-bg: #0b111c;
+  --cc-glow-gold: rgba(240, 184, 90, 0.08);
+  --cc-glow-blue: rgba(79, 163, 255, 0.07);
+}
+
+[data-theme='kepler-light'] {
+  color-scheme: light;
+  --cc-bg: #ffffff;
+  --cc-surface: #f7f8fa;
+  --cc-surface-2: #f1f3f6;
+  --cc-surface-hover: #e8ebf0;
+  --cc-border: #e1e5ed;
+  --cc-border-strong: #c5ccd9;
+  --cc-text: #1b1d21;
+  --cc-text-2: #505763;
+  --cc-text-3: #626a78;
+  --cc-accent: #1456b3;
+  --cc-accent-solid: #1456b3;
+  --cc-accent-hover: #0e4391;
+  --cc-accent-subtle: rgba(26, 115, 232, 0.1);
+  --cc-primary-fg: #ffffff;
+  --cc-ok: #137333;
+  --cc-ok-subtle: rgba(19, 115, 51, 0.1);
+  --cc-warn: #9c5300;
+  --cc-warn-subtle: rgba(156, 83, 0, 0.1);
+  --cc-danger: #c5221f;
+  --cc-danger-subtle: rgba(197, 34, 31, 0.1);
+  --cc-info: #1456b3;
+  --cc-info-subtle: rgba(20, 86, 179, 0.1);
+  --cc-term-bg: #111318;
+  --cc-glow-gold: rgba(240, 184, 90, 0.1);
+  --cc-glow-blue: rgba(20, 86, 179, 0.05);
+}

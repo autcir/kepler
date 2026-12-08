@@ -1,0 +1,589 @@
+use std::convert::Infallible;
+
+use axum::{
+    extract::{Path, Query, State},
+    http::HeaderMap,
+    response::sse::{Event, KeepAlive, Sse},
+    routing::{get, post},
+    Json, Router,
+};
+use futures::{Stream, StreamExt};
+use serde::Deserialize;
+use serde_json::json;
+use tokio_stream::wrappers::BroadcastStream;
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+use super::models::{EvidenceRecord, Memory, ProjectTree, Run, SwarmEvent, Task};
+use crate::{api::guards, error::ApiError, state::AppState};
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateRunPayload {
+    pub project_id: Uuid,
+    pub goal: String,
+}
+
+#[derive(Debug, Deserialize, IntoParams, ToSchema)]
+pub struct ListRunsParams {
+    pub project_id: Uuid,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateTaskPayload {
+    pub agent: String,
+    pub title: String,
+    #[serde(default)]
+    pub depends_on: Vec<Uuid>,
+    pub acceptance_criteria: String,
+    #[serde(default)]
+    pub priority: i32,
+}
+
+#[derive(Debug, Deserialize, IntoParams, ToSchema)]
+pub struct ReadyTasksParams {
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateTaskPayload {
+    pub status: String,
+    pub result_summary: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateEvidencePayload {
+    pub run_id: Uuid,
+    pub commit_sha: String,
+    pub commands: Vec<String>,
+    pub exit_codes: Vec<i32>,
+    pub test_report: String,
+    pub artifact_url: Option<String>,
+    pub passed: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateMemoryPayload {
+    pub agent: String,
+    pub kind: String,
+    pub title: String,
+    pub content: String,
+    #[serde(default = "default_importance")]
+    pub importance: u8,
+}
+
+#[derive(Debug, Deserialize, IntoParams, ToSchema)]
+pub struct SearchMemoryParams {
+    pub q: Option<String>,
+}
+
+fn default_importance() -> u8 {
+    5
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/runs", post(create_run).get(list_runs))
+        .route("/api/v1/runs/{run_id}", get(get_run))
+        .route("/api/v1/runs/{run_id}/tasks", post(create_task))
+        .route("/api/v1/runs/{run_id}/tasks/ready", get(ready_tasks))
+        .route("/api/v1/tasks/{task_id}", get(get_task).patch(update_task))
+        .route(
+            "/api/v1/tasks/{task_id}/evidence",
+            post(create_evidence).get(list_evidence),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/memories",
+            post(add_memory).get(search_memories),
+        )
+        .route("/api/v1/projects/{project_id}/tree", get(project_tree))
+        .route("/api/v1/runs/{run_id}/events", get(stream_events))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/runs",
+    tag = "runs",
+    request_body = CreateRunPayload,
+    responses(
+        (status = 200, description = "Run created", body = Run),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 422, description = "Validation error", body = ApiError)
+    )
+)]
+pub async fn create_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<CreateRunPayload>,
+) -> Result<Json<Run>, ApiError> {
+    guards::ensure_project_access(&state, &headers, payload.project_id).await?;
+
+    if payload.goal.trim().is_empty() {
+        return Err(ApiError::validation("Run goal cannot be empty"));
+    }
+
+    let run = state
+        .swarm
+        .create_run(payload.project_id, payload.goal)
+        .await
+        .map_err(ApiError::internal)?;
+
+    state
+        .swarm
+        .append_event(
+            run.id,
+            "system".to_string(),
+            "run_created".to_string(),
+            json!({ "goal": run.goal }),
+        )
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(run))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/runs",
+    tag = "runs",
+    params(ListRunsParams),
+    responses(
+        (status = 200, description = "Runs retrieved", body = Vec<Run>),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError)
+    )
+)]
+pub async fn list_runs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<ListRunsParams>,
+) -> Result<Json<Vec<Run>>, ApiError> {
+    guards::ensure_project_access(&state, &headers, params.project_id).await?;
+
+    let runs = state
+        .swarm
+        .list_runs(params.project_id)
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(runs))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/runs/{run_id}",
+    tag = "runs",
+    params(("run_id" = Uuid, Path, description = "Run identifier")),
+    responses(
+        (status = 200, description = "Run retrieved", body = Run),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 422, description = "Run not found", body = ApiError)
+    )
+)]
+pub async fn get_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(run_id): Path<Uuid>,
+) -> Result<Json<Run>, ApiError> {
+    guards::ensure_run_access(&state, &headers, run_id).await?;
+
+    state
+        .swarm
+        .get_run(run_id)
+        .await
+        .map_err(ApiError::internal)?
+        .map(Json)
+        .ok_or_else(|| ApiError::validation("Run not found"))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/runs/{run_id}/tasks",
+    tag = "tasks",
+    params(("run_id" = Uuid, Path, description = "Run identifier")),
+    request_body = CreateTaskPayload,
+    responses(
+        (status = 200, description = "Task created", body = Task),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 422, description = "Validation error", body = ApiError)
+    )
+)]
+pub async fn create_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(run_id): Path<Uuid>,
+    Json(payload): Json<CreateTaskPayload>,
+) -> Result<Json<Task>, ApiError> {
+    guards::ensure_run_access(&state, &headers, run_id).await?;
+
+    if state
+        .swarm
+        .get_run(run_id)
+        .await
+        .map_err(ApiError::internal)?
+        .is_none()
+    {
+        return Err(ApiError::validation("Run not found"));
+    }
+
+    let task = state
+        .swarm
+        .create_task_with_priority(
+            run_id,
+            payload.agent,
+            payload.title,
+            payload.depends_on,
+            payload.acceptance_criteria,
+            payload.priority,
+        )
+        .await
+        .map_err(|error| ApiError::validation(error.to_string()))?;
+
+    state
+        .swarm
+        .append_event(
+            run_id,
+            task.agent.clone(),
+            "task_created".to_string(),
+            json!({ "task_id": task.id, "title": task.title }),
+        )
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(task))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/runs/{run_id}/tasks/ready",
+    tag = "tasks",
+    params(
+        ("run_id" = Uuid, Path, description = "Run identifier"),
+        ReadyTasksParams
+    ),
+    responses(
+        (status = 200, description = "Ready tasks retrieved", body = Vec<Task>),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError)
+    )
+)]
+pub async fn ready_tasks(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(run_id): Path<Uuid>,
+    Query(params): Query<ReadyTasksParams>,
+) -> Result<Json<Vec<Task>>, ApiError> {
+    guards::ensure_run_access(&state, &headers, run_id).await?;
+
+    let max_concurrency = params.limit.unwrap_or(10).clamp(1, 100) as usize;
+    let tasks = state
+        .swarm
+        .ready_tasks(run_id, max_concurrency)
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(tasks))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/tasks/{task_id}",
+    tag = "tasks",
+    params(("task_id" = Uuid, Path, description = "Task identifier")),
+    responses(
+        (status = 200, description = "Task retrieved", body = Task),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 422, description = "Task not found", body = ApiError)
+    )
+)]
+pub async fn get_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<Uuid>,
+) -> Result<Json<Task>, ApiError> {
+    guards::ensure_task_access(&state, &headers, task_id).await?;
+
+    state
+        .swarm
+        .get_task(task_id)
+        .await
+        .map_err(ApiError::internal)?
+        .map(Json)
+        .ok_or_else(|| ApiError::validation("Task not found"))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/tasks/{task_id}",
+    tag = "tasks",
+    params(("task_id" = Uuid, Path, description = "Task identifier")),
+    request_body = UpdateTaskPayload,
+    responses(
+        (status = 200, description = "Task updated", body = Task),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 422, description = "Validation error", body = ApiError)
+    )
+)]
+pub async fn update_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<Uuid>,
+    Json(payload): Json<UpdateTaskPayload>,
+) -> Result<Json<Task>, ApiError> {
+    guards::ensure_task_access(&state, &headers, task_id).await?;
+
+    let task = state
+        .swarm
+        .update_task(task_id, payload.status, payload.result_summary)
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(|| ApiError::validation("Task not found"))?;
+
+    state
+        .swarm
+        .append_event(
+            task.run_id,
+            task.agent.clone(),
+            "task_updated".to_string(),
+            json!({ "task_id": task.id, "status": task.status }),
+        )
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(task))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/tasks/{task_id}/evidence",
+    tag = "evidence",
+    params(("task_id" = Uuid, Path, description = "Task identifier")),
+    request_body = CreateEvidencePayload,
+    responses(
+        (status = 200, description = "Evidence created", body = EvidenceRecord),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError)
+    )
+)]
+pub async fn create_evidence(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<Uuid>,
+    Json(payload): Json<CreateEvidencePayload>,
+) -> Result<Json<EvidenceRecord>, ApiError> {
+    guards::ensure_task_access(&state, &headers, task_id).await?;
+
+    let evidence = state
+        .swarm
+        .create_evidence(
+            task_id,
+            payload.run_id,
+            payload.commit_sha,
+            payload.commands,
+            payload.exit_codes,
+            payload.test_report,
+            payload.artifact_url,
+            payload.passed,
+        )
+        .await
+        .map_err(ApiError::internal)?;
+
+    state
+        .swarm
+        .append_event(
+            payload.run_id,
+            "system".to_string(),
+            "evidence_created".to_string(),
+            json!({ "task_id": task_id, "passed": payload.passed }),
+        )
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(evidence))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/tasks/{task_id}/evidence",
+    tag = "evidence",
+    params(("task_id" = Uuid, Path, description = "Task identifier")),
+    responses(
+        (status = 200, description = "Evidence retrieved", body = Vec<EvidenceRecord>),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError)
+    )
+)]
+pub async fn list_evidence(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<Uuid>,
+) -> Result<Json<Vec<EvidenceRecord>>, ApiError> {
+    guards::ensure_task_access(&state, &headers, task_id).await?;
+
+    let evidence = state
+        .swarm
+        .list_evidence(task_id)
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(evidence))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/projects/{project_id}/memories",
+    tag = "memories",
+    params(("project_id" = Uuid, Path, description = "Project identifier")),
+    request_body = CreateMemoryPayload,
+    responses(
+        (status = 200, description = "Memory created", body = Memory),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError)
+    )
+)]
+pub async fn add_memory(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project_id): Path<Uuid>,
+    Json(payload): Json<CreateMemoryPayload>,
+) -> Result<Json<Memory>, ApiError> {
+    guards::ensure_project_access(&state, &headers, project_id).await?;
+
+    let memory = state
+        .swarm
+        .add_memory(
+            project_id,
+            payload.agent,
+            payload.kind,
+            payload.title,
+            payload.content,
+            payload.importance,
+        )
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(memory))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/projects/{project_id}/memories",
+    tag = "memories",
+    params(
+        ("project_id" = Uuid, Path, description = "Project identifier"),
+        SearchMemoryParams
+    ),
+    responses(
+        (status = 200, description = "Memories retrieved", body = Vec<Memory>),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError)
+    )
+)]
+pub async fn search_memories(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project_id): Path<Uuid>,
+    Query(params): Query<SearchMemoryParams>,
+) -> Result<Json<Vec<Memory>>, ApiError> {
+    guards::ensure_project_access(&state, &headers, project_id).await?;
+
+    let memories = state
+        .swarm
+        .search_memories(project_id, params.q)
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(memories))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/projects/{project_id}/tree",
+    tag = "projects",
+    params(("project_id" = Uuid, Path, description = "Project identifier")),
+    responses(
+        (status = 200, description = "Project tree retrieved", body = ProjectTree),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError)
+    )
+)]
+pub async fn project_tree(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project_id): Path<Uuid>,
+) -> Result<Json<ProjectTree>, ApiError> {
+    guards::ensure_project_access(&state, &headers, project_id).await?;
+
+    let tree = state
+        .swarm
+        .project_tree(project_id)
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(tree))
+}
+
+fn to_sse_event(event: SwarmEvent) -> Event {
+    Event::default()
+        .id(event.id.to_string())
+        .event(event.kind.clone())
+        .data(serde_json::to_string(&event).unwrap_or_else(|_| "{}".to_string()))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/runs/{run_id}/events",
+    tag = "events",
+    params(("run_id" = Uuid, Path, description = "Run identifier")),
+    responses(
+        (status = 200, description = "Event stream", content_type = "text/event-stream"),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError)
+    )
+)]
+pub async fn stream_events(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(run_id): Path<Uuid>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    guards::ensure_run_access(&state, &headers, run_id).await?;
+
+    let since = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+
+    let receiver = state.swarm.subscribe();
+
+    let replay = match state.swarm.events_since(run_id, since).await {
+        Ok(events) => events,
+        Err(error) => {
+            tracing::warn!(%error, "failed to replay swarm events");
+            Vec::new()
+        }
+    };
+
+    let last_replayed = replay.last().map(|event| event.id).unwrap_or(since);
+
+    let replay_stream = futures::stream::iter(
+        replay
+            .into_iter()
+            .map(|event| Ok::<Event, Infallible>(to_sse_event(event))),
+    );
+
+    let live_stream = BroadcastStream::new(receiver).filter_map(move |result| async move {
+        match result {
+            Ok(event) if event.run_id == run_id && event.id > last_replayed => {
+                Some(Ok::<Event, Infallible>(to_sse_event(event)))
+            }
+            _ => None,
+        }
+    });
+
+    Ok(Sse::new(replay_stream.chain(live_stream)).keep_alive(KeepAlive::default()))
+}

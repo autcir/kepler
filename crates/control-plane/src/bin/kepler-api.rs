@@ -1,0 +1,60 @@
+use std::time::Duration;
+
+use axum::Router;
+use kepler_control_plane::{api, state::AppState};
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+
+    let database_url = std::env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://postgres:postgres@127.0.0.1:5432/kepler".into());
+
+    let state = AppState::new(&database_url)
+        .await
+        .expect("failed to initialize application state");
+
+    let recovery_state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            match recovery_state.workflows.recover_stale().await {
+                Ok(count) if count > 0 => {
+                    tracing::info!(count, "recovered stale workflow executions");
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "failed to recover stale workflows");
+                }
+            }
+
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+    });
+
+    let router = Router::new().merge(api::router()).with_state(state);
+
+    let host = std::env::var("KEPLER_HOST").unwrap_or_else(|_| "0.0.0.0".into());
+    let port = std::env::var("KEPLER_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or(8080);
+
+    let listener = tokio::net::TcpListener::bind((host.as_str(), port))
+        .await
+        .expect("failed to bind the Kepler API listener");
+
+    tracing::info!("kepler control plane listening on http://{host}:{port}");
+
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("kepler control plane server error");
+}
+
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("shutdown signal received");
+}

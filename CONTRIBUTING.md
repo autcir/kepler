@@ -1,0 +1,86 @@
+# Contributing to Kepler
+
+Kepler is Rust-first and contract-driven. A change is complete when the API, the client and the
+checks agree. English is the project language: code, comments, commits, documentation and issues.
+
+## Before you start
+
+- Open an issue for anything larger than a typo. Describe the user problem, not only the solution.
+- For a new capability, write the API shape first: endpoint, request, response and error cases.
+- Never commit secrets, tokens, `.env` files or private repository contents.
+
+## Setup
+
+```bash
+cp .env.example .env
+docker compose up -d db
+export DATABASE_URL=postgres://kepler:kepler@127.0.0.1:5433/kepler
+make api     # terminal 1
+make web     # terminal 2
+```
+
+The web client is on <http://localhost:3000>, the API on <http://127.0.0.1:8080>.
+
+## Definition of done
+
+Run the full gate before opening a pull request:
+
+```bash
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+pnpm typecheck
+pnpm build
+make contract-check
+```
+
+For a UI change, exercise the flow in a real browser on desktop and mobile and attach screenshots.
+For an API change, run `./scripts/smoke-api.sh` against a live server.
+
+## Contract workflow
+
+1. Change the Rust handler and its `#[utoipa::path]` annotation.
+2. Run `make contract`.
+3. Update the typed web client in `web/src/api/` to match. No invented fields.
+4. Add or update the smoke coverage when the endpoint is part of a core flow.
+5. Commit the handler, the contract and the client together.
+
+CI fails when `contracts/openapi.json` does not match the handlers. Generated files are never
+edited by hand.
+
+## Code conventions
+
+**Rust**
+
+- `cargo fmt`, Clippy with warnings denied.
+- Handlers return `Result<Json<T>, ApiError>`. No `unwrap()` on request data.
+- Persist through a store; do not put SQL in handlers.
+- Scope every query by organization or project.
+- Migrations are forward-only. Once released, never edit one; add a new file.
+
+**TypeScript and CSS**
+
+- Strict TypeScript, no `any`, no non-null assertions on server data.
+- Fetch through `web/src/api/client.ts`; do not call `fetch` from components.
+- Use the `--cc-*` tokens instead of literal colours or spacing.
+- Every interactive control has an accessible name and a visible focus state.
+
+## Commits and branches
+
+Use a short conventional message:
+
+```text
+feat(web): add the run board
+fix(api): scope project lookup by organization
+docs: record the session cookie decision
+```
+
+One topic per branch and per pull request. Rebase on `main` before asking for review. Do not merge
+your own pull request; a reviewer runs the gate and decides.
+
+## Reporting a bug
+
+Use the bug template. Include the exact error, the endpoint or screen, the commit and a minimal
+reproduction. Remove tokens, emails and repository paths that are not yours.
+
+Security issues go through [SECURITY.md](SECURITY.md), never a public issue.

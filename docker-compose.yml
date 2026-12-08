@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kepler
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kepler}
+      POSTGRES_DB: kepler
+    ports:
+      - "127.0.0.1:${KEPLER_DB_PORT:-5433}:5432"
+    volumes:
+      - kepler_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kepler -d kepler"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgres://kepler:${POSTGRES_PASSWORD:-kepler}@db:5432/kepler
+      KEPLER_HOST: 0.0.0.0
+      KEPLER_PORT: 8080
+      KEPLER_CORS_ORIGIN: ${KEPLER_CORS_ORIGIN:-http://localhost:3000}
+    ports:
+      - "127.0.0.1:${KEPLER_API_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    ports:
+      - "127.0.0.1:${KEPLER_WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  kepler_db:

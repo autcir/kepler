@@ -1,0 +1,88 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Run {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub goal: String,
+    pub status: String,
+    pub current_round: u32,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Task {
+    pub id: Uuid,
+    pub run_id: Uuid,
+    pub agent: String,
+    pub title: String,
+    pub status: String,
+    pub depends_on: Vec<Uuid>,
+    pub acceptance_criteria: String,
+    pub result_summary: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub priority: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Memory {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub agent: String,
+    pub kind: String,
+    pub title: String,
+    pub content: String,
+    pub importance: u8,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SwarmEvent {
+    pub id: u64,
+    pub run_id: Uuid,
+    pub agent: String,
+    pub kind: String,
+    #[schema(value_type = Object)]
+    pub payload: Value,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EvidenceRecord {
+    pub id: Uuid,
+    pub task_id: Uuid,
+    pub run_id: Uuid,
+    pub commit_sha: String,
+    pub commands: Vec<String>,
+    pub exit_codes: Vec<i32>,
+    pub test_report: String,
+    pub artifact_url: Option<String>,
+    pub passed: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AgentNode {
+    pub agent: String,
+    pub tasks: Vec<Task>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RunNode {
+    pub run: Run,
+    pub agents: Vec<AgentNode>,
+    pub event_count: usize,
+    pub memory_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ProjectTree {
+    pub project_id: Uuid,
+    pub runs: Vec<RunNode>,
+}

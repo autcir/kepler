@@ -1,0 +1,124 @@
+import { useState, type FormEvent } from 'react';
+import { useAuth, type AuthMode } from '../auth/AuthProvider';
+import { Brand } from '../components/Brand';
+import { AlertIcon } from '../components/Icons';
+
+export function AuthPage() {
+  const { signIn, pending, error, clearError } = useAuth();
+  const [mode, setMode] = useState<AuthMode>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+
+  function switchMode(next: AuthMode) {
+    setMode(next);
+    clearError();
+  }
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    try {
+      await signIn(mode, email, password);
+    } catch {
+      // The provider exposes the error message above the form.
+    }
+  }
+
+  return (
+    <div className="k-auth">
+      <div className="k-auth__glow" aria-hidden />
+      <section className="k-auth__intro">
+        <Brand />
+        <h1 className="k-auth__headline">The command center for engineering with agents.</h1>
+        <p className="k-auth__lede">
+          Plan work, run agents in isolated worktrees, and review evidence in one workspace. Kepler
+          runs on your machine, against your own repository.
+        </p>
+        <ul className="k-auth__points">
+          <li>Projects, runs and task graphs in one place.</li>
+          <li>Every result comes with commands, exit codes and evidence.</li>
+          <li>Open source. Self-hosted. No cloud account required.</li>
+        </ul>
+        <p className="k-auth__foot">Kepler · local-first engineering</p>
+      </section>
+
+      <section className="k-auth__panel" aria-labelledby="auth-title">
+        <div className="k-auth__panel-head">
+          <p className="k-eyebrow">Welcome back</p>
+          <h2 id="auth-title" className="k-auth__title">
+            {mode === 'login' ? 'Sign in to your workspace' : 'Create your workspace'}
+          </h2>
+          <p className="k-description">
+            {mode === 'login'
+              ? 'Use the account that owns this Kepler instance.'
+              : 'One account creates an organization and its first project space.'}
+          </p>
+        </div>
+
+        <div className="k-tabs" role="tablist" aria-label="Authentication">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'login'}
+            className={mode === 'login' ? 'is-active' : ''}
+            onClick={() => switchMode('login')}
+          >
+            Sign in
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'register'}
+            className={mode === 'register' ? 'is-active' : ''}
+            onClick={() => switchMode('register')}
+          >
+            Create account
+          </button>
+        </div>
+
+        <form className="k-form" onSubmit={onSubmit}>
+          <label className="k-field">
+            <span className="k-field__label">Email</span>
+            <input
+              className="k-input"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="you@company.com"
+            />
+          </label>
+
+          <label className="k-field">
+            <span className="k-field__label">Password</span>
+            <input
+              className="k-input"
+              type="password"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              required
+              minLength={mode === 'register' ? 8 : 1}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder={mode === 'register' ? 'At least 8 characters' : 'Your password'}
+            />
+          </label>
+
+          {error && (
+            <div className="k-auth__error" role="alert">
+              <AlertIcon size={16} />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <button type="submit" className="k-button k-button--primary k-button--wide" disabled={pending}>
+            {pending ? 'Working…' : mode === 'login' ? 'Sign in' : 'Create workspace'}
+          </button>
+        </form>
+
+        <p className="k-auth__note">
+          Sessions stay in this tab. Close it and the token is gone.
+        </p>
+      </section>
+    </div>
+  );
+}

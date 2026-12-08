@@ -1,0 +1,127 @@
+# Architecture
+
+Kepler is a Rust control plane, a PostgreSQL database and a React client. This document describes
+the boundaries, the data flow and the rules that keep the product one system.
+
+## Components
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│ web/                                                         │
+│ React 19 + Vite + TypeScript                                 │
+│ Kepler design tokens, auth gate, projects, runs, task board  │
+└───────────────────────────────┬──────────────────────────────┘
+                                │ /api/v1 (JSON, bearer token)
+┌───────────────────────────────▼──────────────────────────────┐
+│ crates/control-plane                                        │
+│ Axum 0.8 router, auth middleware, stores, orchestration      │
+└───────────────────────────────┬──────────────────────────────┘
+                                │ SQLx
+┌───────────────────────────────▼──────────────────────────────┐
+│ PostgreSQL 16                                               │
+│ organizations, projects, runs, tasks, evidence, brain        │
+└──────────────────────────────────────────────────────────────┘
+```
+
+In production, nginx serves `web/dist` and proxies `/api/` to the API container. In development,
+Vite proxies `/api` and `/health` to `127.0.0.1:8080`. The browser never needs CORS in the Docker
+setup; direct API access is still possible with an allowlisted origin.
+
+## Control plane modules
+
+| Module | Responsibility |
+|---|---|
+| `api` | Router assembly, CORS, health, projects, auth handlers, guards |
+| `auth` | Users, organizations, memberships, sessions, roles, password hashing |
+| `domain` | Shared project types |
+| `swarm` | Runs, tasks, dependencies, memories, evidence, events, project tree |
+| `workflow` | Durable workflow executions, claims, approvals and recovery |
+| `brain` | Decisions, lessons, organization brain entries and version history |
+| `agents` | Agent registry, runtime definitions, invocation preview |
+| `orchestrator` | Planning endpoint that turns a run into tasks |
+| `state` | Pool, stores and migration bootstrap |
+| `error` | One JSON error shape for the whole API |
+| `openapi` | The generated OpenAPI document |
+
+Binaries:
+
+- `kepler-api` serves the API and runs stale-workflow recovery every 30 seconds.
+- `export-openapi` prints the contract; `make contract` writes `contracts/openapi.json`.
+
+## Request flow
+
+1. The client calls `/api/v1/...` with `Authorization: Bearer <session token>`.
+2. `require_auth` resolves the token to a user, organization and role.
+3. Project and run guards verify that the resource belongs to the caller's organization.
+4. The store executes SQLx queries scoped by organization or project.
+5. Errors return `{ "code": "...", "message": "..." }` with a stable status code.
+
+Tenancy is enforced at the store boundary and again in guards for nested resources. A missing
+resource and a resource from another organization are both reported as unavailable, so the API does
+not leak existence.
+
+## API rules
+
+- All product endpoints live under `/api/v1`. `/health` stays unversioned.
+- The OpenAPI document is generated from `#[utoipa::path]` annotations. It is checked in and CI
+  fails when it drifts.
+- Authentication is a bearer session token stored hashed at rest.
+- Request bodies are typed Rust structs. Unknown fields are rejected by serde defaults where the
+  type is strict.
+- List endpoints return either an array or an object with `items`, as declared in the contract.
+- Errors keep the same shape and never include internal SQL.
+
+## Data model
+
+Core tenancy: `organizations`, `users`, `memberships`, `sessions`.
+
+Work: `projects` → `runs` → `tasks` → `evidence_records`. `tasks.depends_on` stores the task graph.
+`events` is the append-only run stream. `memories` stores project knowledge by agent and kind.
+
+Knowledge: `decisions`, `lessons`, `organization_brain_entries` and
+`organization_brain_entry_versions`. Entries can be project-scoped or organization-wide, and a new
+entry can supersede an older one while the versions stay queryable.
+
+Agents: `agent_registrations` stores runtime, model, prompt, tools and status per organization,
+optionally scoped to a project.
+
+Migrations are embedded at compile time with `sqlx::migrate!` and run on startup. The schema is
+forward-only; a released migration is never edited.
+
+## Authentication and tenancy
+
+- Passwords are hashed with Argon2id.
+- Sessions are random 32-byte tokens, stored as SHA-256 hashes. The plaintext token exists only in
+  the response and in the client.
+- Roles: `owner`, `admin`, `member`, `viewer`. Management and creation rules are enforced in
+  handlers.
+- The web client keeps the token in `sessionStorage`, so closing the tab ends the session. A future
+  milestone replaces this with HttpOnly cookies and CSRF protection for the browser, while keeping
+  bearer tokens for API clients.
+
+## Web client
+
+- No router dependency: the client uses a small hash router with three views (`projects`, `project`,
+  `run`) and a Brain placeholder.
+- No state library: server state is fetched per view and kept in component state.
+- The API client is a typed `fetch` wrapper with one error type and one unauthorized event.
+- Styles use Kepler tokens (`--cc-*`) for spacing, colour, typography and motion. Dark is the
+  default; light is a full second palette.
+- Accessibility: semantic controls, visible focus, 44 px navigation targets, reduced-motion
+  support and labelled forms.
+
+## Deployment
+
+`docker compose up --build` starts:
+
+- `db`: PostgreSQL 16 with a named volume and a health check.
+- `api`: the release binary, migrations applied on startup, health check on `/health`.
+- `web`: nginx with the static build, security headers, SPA fallback and `/api/` proxy.
+
+The database port is published on `127.0.0.1` only and defaults to `5433` to avoid collisions.
+
+## Decisions
+
+Architecture decisions are recorded in `docs/decisions/`. The comparison that selected these
+components from the two predecessor repositories is in
+`docs/ablations/0001-two-repositories.md`.

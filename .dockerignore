@@ -1,0 +1,14 @@
+target/
+**/target/
+node_modules/
+web/dist/
+.git/
+.github/
+docs/
+*.log
+.env
+.env.local
+data/
+coverage/
+playwright-report/
+test-results/

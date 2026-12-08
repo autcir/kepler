@@ -1,0 +1,40 @@
+name: Feature request
+description: Propose a capability for Kepler
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Kepler is Rust-first: every UI capability needs an API contract and a persisted domain model.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What can a person not do today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The smallest useful change. Include the endpoint, the screen and the data.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Control plane API
+        - Web client
+        - Database migrations
+        - Documentation
+        - Packaging
+        - Other
+    validations:
+      required: true

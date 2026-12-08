@@ -1,0 +1,27 @@
+# Rust build output
+/target/
+**/target/
+
+# Node
+node_modules/
+web/dist/
+*.tsbuildinfo
+
+# Local state and secrets
+.env
+.env.local
+data/
+*.log
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+
+# Test artifacts
+coverage/
+playwright-report/
+test-results/
+
+# Docker
+.docker/
