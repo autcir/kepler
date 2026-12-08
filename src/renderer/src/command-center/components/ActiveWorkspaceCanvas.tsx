@@ -1,14 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
 import {
   ArrowRight,
-  BookOpen,
-  Bot,
   FolderGit2,
   GitBranch,
   Laptop,
   Layers,
   Plus,
-  Puzzle,
   Server,
   Sparkles,
   Terminal,
@@ -27,7 +24,6 @@ import {
   formatRelativeTime,
   type WorkspaceMissionItem,
 } from '../agentManagerHelpers';
-import { StepStateBadge } from './UiStates';
 import type { AgentStudioMode } from './AgentVerticalizerModal';
 
 export interface ActiveWorkspaceCanvasProps {
@@ -91,9 +87,7 @@ export function ActiveWorkspaceCanvas({
   onSelectStarter,
   onOpenMission,
   onFocusSession,
-  onOpenAgentStudio,
   onOpenMarket,
-  onOpenRepoStudy,
   onProjectCreated,
   onRefreshAll,
   onToast,
@@ -178,14 +172,13 @@ export function ActiveWorkspaceCanvas({
             {currentProject ? `Work in ${currentProject.name}` : 'Start a new conversation'}
           </h1>
           <p className="kp-ag-hero-sub">
-            Select a project workspace, branch worktree, agent specialist, and plugins — or study a repository to build custom rules.
+            Select a workspace, branch worktree, and model — or customize skills, rules, and MCP servers in Plugins.
           </p>
         </section>
 
         {/* Pre-Composer Antigravity Workspace / Host / Branch & Worktree Bar */}
         <div className="kp-ag-prebar" aria-label="Workspace execution context">
           <div className="kp-ag-prebar-group">
-            {/* Execution Environment (Local vs Remote SSH Machine) */}
             <label className="kp-ag-prebtn" title="Execution host">
               {selectedHostId === 'local' ? <Laptop size={13} aria-hidden="true" /> : <Server size={13} aria-hidden="true" />}
               <select
@@ -204,7 +197,6 @@ export function ActiveWorkspaceCanvas({
               </select>
             </label>
 
-            {/* Project Workspace Picker + New Project */}
             {projects.length > 0 ? (
               <label className="kp-ag-prebtn" title="Target project workspace">
                 <FolderGit2 size={13} aria-hidden="true" />
@@ -240,7 +232,6 @@ export function ActiveWorkspaceCanvas({
               </button>
             )}
 
-            {/* Repository + Branch / Isolated Worktree Picker */}
             {projectRepos.length > 0 && (
               <label className="kp-ag-prebtn" title="Target repository and branch">
                 <GitBranch size={13} aria-hidden="true" />
@@ -274,15 +265,6 @@ export function ActiveWorkspaceCanvas({
                   : activeRepo?.defaultBranch || 'New worktree'}
               </span>
             </button>
-          </div>
-
-          <div className="kp-ag-prebar-group">
-            {onOpenRepoStudy && (
-              <button type="button" className="kp-ag-prebtn" onClick={onOpenRepoStudy}>
-                <BookOpen size={13} aria-hidden="true" />
-                <span>Study Repo</span>
-              </button>
-            )}
           </div>
         </div>
 
@@ -342,26 +324,13 @@ export function ActiveWorkspaceCanvas({
           {composerElement}
           {mcpOptionsElement}
 
-          <div className="kp-ag-action-strip" aria-label="Dynamic agent stack summary">
-            <span className="kp-ag-stack-meta">
-              {skillsCount} skills · {activeMcpCount} MCP · {activePluginCount} plugins · {bestPracticesCount} Brain rules
+          <div className="kp-ag-action-strip" aria-label="Active customization context">
+            <span className="kp-ag-stack-meta cc-num">
+              {skillsCount} skills · {activeMcpCount} MCP · {activePluginCount} plugins · {bestPracticesCount} rules
             </span>
-            <div className="kp-ag-quick-links">
-              <button type="button" className="kp-ag-subtle-btn" onClick={() => onOpenAgentStudio('agent')}>
-                <Bot size={12} aria-hidden="true" />
-                <span>Agent Studio</span>
-              </button>
-              <button type="button" className="kp-ag-subtle-btn" onClick={onOpenMarket}>
-                <Puzzle size={12} aria-hidden="true" />
-                <span>Plugins &amp; Store</span>
-              </button>
-              {onOpenRepoStudy && (
-                <button type="button" className="kp-ag-subtle-btn" onClick={onOpenRepoStudy}>
-                  <BookOpen size={12} aria-hidden="true" />
-                  <span>Analyze Repo</span>
-                </button>
-              )}
-            </div>
+            <button type="button" className="kp-ag-text-link" onClick={onOpenMarket}>
+              Customize
+            </button>
           </div>
         </section>
 
@@ -399,7 +368,7 @@ export function ActiveWorkspaceCanvas({
                   onClick={() => onFocusSession(session)}
                 >
                   <div className="kp-ag-thread-main">
-                    <Terminal size={14} style={{ color: 'var(--cc-ok)', flexShrink: 0 }} />
+                    <Terminal size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />
                     <span className="kp-ag-thread-title">{session.title}</span>
                   </div>
                   <div className="kp-ag-thread-right">
@@ -429,8 +398,9 @@ export function ActiveWorkspaceCanvas({
                     <span className="kp-ag-thread-title">{m.title}</span>
                   </div>
                   <div className="kp-ag-thread-right">
-                    <StepStateBadge status={m.status} />
-                    <span style={{ fontSize: 11, color: 'var(--cc-text-3)' }}>{formatRelativeTime(m.timestamp)}</span>
+                    <span style={{ fontSize: 11.5, color: 'var(--cc-text-3)' }} className="cc-num">
+                      {formatRelativeTime(m.timestamp)}
+                    </span>
                   </div>
                 </button>
               ))}

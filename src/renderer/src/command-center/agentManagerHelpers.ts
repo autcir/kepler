@@ -45,7 +45,7 @@ export interface SlashWorkflowItem {
   title: string;
   description: string;
   mode: 'planning' | 'fast' | 'action';
-  actionId?: 'spawn_squad' | 'probe' | 'mandate';
+  actionId?: 'swarm' | 'spawn_squad' | 'probe' | 'mandate' | 'open_browser';
   verticalId?: string;
   templatePrompt?: string;
 }
@@ -80,12 +80,27 @@ export interface PlanArtifactSection {
 
 export const SLASH_WORKFLOWS: SlashWorkflowItem[] = [
   {
+    command: '/swarm',
+    title: 'Swarm Multi-Agent Fan-Out & Critic',
+    description: 'Orchestrate parallel Architect, Security, and QA Swarm specialists with consensus walkthrough',
+    mode: 'planning',
+    actionId: 'swarm',
+    templatePrompt: '/swarm ',
+  },
+  {
     command: '/plan',
     title: 'Multi-Vertical Rollout Plan',
     description: 'Decompose a feature across Central Brain DAG and dispatch parallel Herdr CLIs',
     mode: 'planning',
     templatePrompt:
       'Design and implement an end-to-end feature across backend API, frontend UI, database migration, and automated regression tests.',
+  },
+  {
+    command: '/browser',
+    title: 'Open & Inspect Live URL in Browser',
+    description: 'Launch the embedded Kepler Browser for live preview, DOM inspection, and Click-to-Fix',
+    mode: 'action',
+    actionId: 'open_browser',
   },
   {
     command: '/squad',

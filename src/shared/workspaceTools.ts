@@ -47,6 +47,37 @@ export interface OpenVsxExtension {
   description: string;
 }
 
+export interface SkillRegistryEntry {
+  id: string;
+  slug: string;
+  name: string;
+  owner: string;
+  repository: string;
+  description: string;
+  stars: number;
+  category: string;
+  rawSkillUrl: string;
+  htmlUrl: string;
+  updatedAt?: string;
+}
+
+export interface BrowserInspectResult {
+  url: string;
+  finalUrl: string;
+  status: number;
+  ok: boolean;
+  contentType: string;
+  title: string;
+  description: string;
+  headings: string[];
+  linkCount: number;
+  scriptCount: number;
+  frameBlocked: boolean;
+  frameHeader?: string;
+  latencyMs: number;
+  snippet: string;
+}
+
 export type ComparableVersion = [number, number, number, number, string];
 
 export function releaseVersion(raw: string): ComparableVersion | null {

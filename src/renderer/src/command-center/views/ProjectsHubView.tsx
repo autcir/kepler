@@ -1,5 +1,4 @@
 import type { ReactElement } from 'react';
-import { FolderGit2, FolderKanban, ListChecks } from 'lucide-react';
 import type {
   Agent,
   EngineeringVertical,
@@ -50,51 +49,40 @@ export function ProjectsHubView({
   const openTasksCount = tasks.filter((t) => t.status !== 'done').length;
 
   return (
-    <div className="kp-view-page">
-      <header className="kp-view-header">
-        <div>
-          <h1 className="kp-view-title">Projects &amp; Delivery</h1>
-          <p className="kp-view-subtitle">
-            Manage product workspaces, attached Git repositories, architecture intelligence, and engineering backlog.
-          </p>
+    <div className="kp-ag-cust-page">
+      <header className="kp-ag-cust-header">
+        <h1 className="kp-ag-cust-title">Projects</h1>
+
+        <div className="kp-ag-segmented" role="tablist" aria-label="Projects sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'projects'}
+            className={`kp-ag-seg-btn ${activeTab === 'projects' ? 'active' : ''}`}
+            onClick={() => onTabChange('projects')}
+          >
+            Workspaces ({projects.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'repositories'}
+            className={`kp-ag-seg-btn ${activeTab === 'repositories' ? 'active' : ''}`}
+            onClick={() => onTabChange('repositories')}
+          >
+            Repositories ({repositories.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'tasks'}
+            className={`kp-ag-seg-btn ${activeTab === 'tasks' ? 'active' : ''}`}
+            onClick={() => onTabChange('tasks')}
+          >
+            Tasks ({openTasksCount})
+          </button>
         </div>
       </header>
-
-      <div className="kp-hub-tabs" role="tablist" aria-label="Projects sections">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'projects'}
-          className={`kp-hub-tab ${activeTab === 'projects' ? 'active' : ''}`}
-          onClick={() => onTabChange('projects')}
-        >
-          <FolderKanban size={14} aria-hidden="true" />
-          <span>Projects</span>
-          <span className="kp-hub-tab-count cc-num">{projects.length}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'repositories'}
-          className={`kp-hub-tab ${activeTab === 'repositories' ? 'active' : ''}`}
-          onClick={() => onTabChange('repositories')}
-        >
-          <FolderGit2 size={14} aria-hidden="true" />
-          <span>Repositories</span>
-          <span className="kp-hub-tab-count cc-num">{repositories.length}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'tasks'}
-          className={`kp-hub-tab ${activeTab === 'tasks' ? 'active' : ''}`}
-          onClick={() => onTabChange('tasks')}
-        >
-          <ListChecks size={14} aria-hidden="true" />
-          <span>Tasks</span>
-          <span className="kp-hub-tab-count cc-num">{openTasksCount}</span>
-        </button>
-      </div>
 
       {activeTab === 'projects' && (
         <ProjectsReposView

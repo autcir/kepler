@@ -4,10 +4,16 @@ import { X } from 'lucide-react';
 export interface SettingsDialogProps {
   open: boolean;
   onClose: () => void;
+  hideCloseButton?: boolean;
   children: ReactNode;
 }
 
-export function SettingsDialog({ open, onClose, children }: SettingsDialogProps): ReactElement | null {
+export function SettingsDialog({
+  open,
+  onClose,
+  hideCloseButton = false,
+  children,
+}: SettingsDialogProps): ReactElement | null {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -24,7 +30,7 @@ export function SettingsDialog({ open, onClose, children }: SettingsDialogProps)
 
   return (
     <div
-      className="kp-modal-backdrop"
+      className="kp-settings-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="Kepler Settings"
@@ -33,21 +39,23 @@ export function SettingsDialog({ open, onClose, children }: SettingsDialogProps)
       }}
     >
       <div className="kp-settings-dialog">
-        <button
-          type="button"
-          className="ag-icon-btn"
-          style={{
-            position: 'absolute',
-            top: 12,
-            right: 12,
-            zIndex: 5,
-          }}
-          aria-label="Close settings (Esc)"
-          title="Close settings (Esc)"
-          onClick={onClose}
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
+        {!hideCloseButton && (
+          <button
+            type="button"
+            className="ag-icon-btn"
+            style={{
+              position: 'absolute',
+              top: 12,
+              right: 12,
+              zIndex: 5,
+            }}
+            aria-label="Close settings (Esc)"
+            title="Close settings (Esc)"
+            onClick={onClose}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        )}
         {children}
       </div>
     </div>

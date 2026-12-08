@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Activity, Cpu, LogOut, Palette, Plug, ShieldCheck, Users } from 'lucide-react';
+import { Activity, Cpu, LogOut, Palette, ShieldCheck, X } from 'lucide-react';
 import type {
   AuditEvent,
   BudgetLimit,
@@ -13,28 +13,22 @@ import type {
   Repository,
   UserPublic,
 } from '../../../../shared/commandCenter';
-import { SkillsMarketplaceView } from '../components/SkillsMarketplaceView';
 import { StepStateBadge } from '../components/UiStates';
 import type { MissionRuntimeBridge } from '../missionRuntimeTypes';
 import type { AutCirThemeId } from '../themes';
 import { BenchView } from './BenchView';
 import { DocumentsGovernanceView } from './DocumentsGovernanceView';
 import { GovernorView } from './GovernorView';
-import { OpenVsxCatalog } from './OpenVsxCatalog';
 import { ThemeStudioView } from './ThemeStudioView';
 import { WorkspaceToolsView } from './WorkspaceToolsView';
 
-export type SettingsHubTab =
-  | 'appearance'
-  | 'models'
-  | 'integrations'
-  | 'governance'
-  | 'team'
-  | 'runtime';
+export type SettingsHubTab = 'appearance' | 'models' | 'governance' | 'runtime';
 
 interface SettingsHubViewProps {
   activeTab: SettingsHubTab;
   onTabChange: (tab: SettingsHubTab) => void;
+  variant?: 'page' | 'dialog';
+  onClose?: () => void;
   desktop: boolean;
   organizationName: string;
   currentUser: UserPublic;
@@ -58,9 +52,18 @@ interface SettingsHubViewProps {
   onToast: (msg: string) => void;
 }
 
+const TAB_TITLES: Record<SettingsHubTab, string> = {
+  appearance: 'Appearance',
+  models: 'Models & Keys',
+  governance: 'Team & Governance',
+  runtime: 'Runtime',
+};
+
 export function SettingsHubView({
   activeTab,
   onTabChange,
+  variant = 'page',
+  onClose,
   desktop,
   organizationName,
   currentUser,
@@ -83,88 +86,10 @@ export function SettingsHubView({
   onRefresh,
   onToast,
 }: SettingsHubViewProps): ReactElement {
-  const activeIntegrationsCount = integrations.filter((i) => i.status === 'connected').length;
-  const activeStoreCount =
-    runtime.governorSkills.length + runtime.storeMcpServers.length + runtime.storePlugins.length;
   const activeMandatesCount = runtime.mandates.filter((m) => m.status === 'active').length;
 
-  return (
-    <div className="kp-view-page">
-      <header className="kp-view-header">
-        <div>
-          <h1 className="kp-view-title">Settings</h1>
-          <p className="kp-view-subtitle">
-            Centralized workspace appearance, model router and benchmarks, integrations store, governance policies, team RBAC, and runtime telemetry.
-          </p>
-        </div>
-      </header>
-
-      <div className="kp-hub-tabs" role="tablist" aria-label="Settings sections">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'appearance'}
-          className={`kp-hub-tab ${activeTab === 'appearance' ? 'active' : ''}`}
-          onClick={() => onTabChange('appearance')}
-        >
-          <Palette size={14} aria-hidden="true" />
-          <span>Appearance &amp; Updates</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'models'}
-          className={`kp-hub-tab ${activeTab === 'models' ? 'active' : ''}`}
-          onClick={() => onTabChange('models')}
-        >
-          <Cpu size={14} aria-hidden="true" />
-          <span>Models &amp; Bench</span>
-          <span className="kp-hub-tab-count cc-num">{modelRoutes.length}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'integrations'}
-          className={`kp-hub-tab ${activeTab === 'integrations' ? 'active' : ''}`}
-          onClick={() => onTabChange('integrations')}
-        >
-          <Plug size={14} aria-hidden="true" />
-          <span>Integrations &amp; Store</span>
-          <span className="kp-hub-tab-count cc-num">{activeIntegrationsCount + activeStoreCount}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'governance'}
-          className={`kp-hub-tab ${activeTab === 'governance' ? 'active' : ''}`}
-          onClick={() => onTabChange('governance')}
-        >
-          <ShieldCheck size={14} aria-hidden="true" />
-          <span>Governance &amp; Audit</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'team'}
-          className={`kp-hub-tab ${activeTab === 'team' ? 'active' : ''}`}
-          onClick={() => onTabChange('team')}
-        >
-          <Users size={14} aria-hidden="true" />
-          <span>Team &amp; Access</span>
-          <span className="kp-hub-tab-count cc-num">{members.length}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'runtime'}
-          className={`kp-hub-tab ${activeTab === 'runtime' ? 'active' : ''}`}
-          onClick={() => onTabChange('runtime')}
-        >
-          <Activity size={14} aria-hidden="true" />
-          <span>Runtime &amp; Daemon</span>
-        </button>
-      </div>
-
+  const contentBody = (
+    <>
       {activeTab === 'appearance' && (
         <div className="kp-settings-shell">
           <section className="cc-panel" aria-label="Workspace identity">
@@ -225,51 +150,6 @@ export function SettingsHubView({
         </div>
       )}
 
-      {activeTab === 'integrations' && (
-        <div className="kp-settings-shell">
-          <DocumentsGovernanceView
-            mode="governance"
-            forcedGovTab="integrations"
-            hideGovTabs
-            hideHeader
-            documents={documents}
-            memoryEntries={memoryEntries}
-            verticals={verticals}
-            modelRoutes={modelRoutes}
-            projects={projects}
-            repositories={repositories}
-            members={members}
-            integrations={integrations}
-            policies={policies}
-            budgets={budgets}
-            auditLogs={auditLogs}
-            currentUser={currentUser}
-            onRefresh={onRefresh}
-            onToast={onToast}
-          />
-
-          <SkillsMarketplaceView
-            skills={runtime.governorSkills}
-            capabilities={runtime.governorCapabilities}
-            mcpServers={runtime.storeMcpServers}
-            plugins={runtime.storePlugins}
-            activeThemeId={themeId}
-            allowedTabs={['skills', 'mcp', 'plugins', 'policies']}
-            initialTab="skills"
-            hideHeader
-            canGovern={runtime.canGovern}
-            onSelectTheme={onSelectTheme}
-            onRefreshGovernor={runtime.onRefreshMission}
-            onRefreshStore={runtime.onRefreshStore}
-            onToast={onToast}
-          />
-
-          <WorkspaceToolsView desktop={desktop} section="github_docker" hideHeader />
-
-          {desktop && <OpenVsxCatalog />}
-        </div>
-      )}
-
       {activeTab === 'governance' && (
         <div className="kp-settings-shell">
           <GovernorView
@@ -283,32 +163,7 @@ export function SettingsHubView({
           />
           <DocumentsGovernanceView
             mode="governance"
-            allowedGovTabs={['policies', 'audit']}
-            hideHeader
-            documents={documents}
-            memoryEntries={memoryEntries}
-            verticals={verticals}
-            modelRoutes={modelRoutes}
-            projects={projects}
-            repositories={repositories}
-            members={members}
-            integrations={integrations}
-            policies={policies}
-            budgets={budgets}
-            auditLogs={auditLogs}
-            currentUser={currentUser}
-            onRefresh={onRefresh}
-            onToast={onToast}
-          />
-        </div>
-      )}
-
-      {activeTab === 'team' && (
-        <div className="kp-settings-shell">
-          <DocumentsGovernanceView
-            mode="governance"
-            forcedGovTab="team"
-            hideGovTabs
+            allowedGovTabs={['policies', 'audit', 'team']}
             hideHeader
             documents={documents}
             memoryEntries={memoryEntries}
@@ -421,7 +276,7 @@ export function SettingsHubView({
                   className="cc-btn cc-btn-sm"
                   onClick={onOpenHerdrClis}
                 >
-                  Inspect Herdr CLIs
+                  Custom Agents &amp; Herdr CLIs
                 </button>
               </div>
             </div>
@@ -487,8 +342,138 @@ export function SettingsHubView({
               </div>
             </section>
           )}
+
+          <WorkspaceToolsView desktop={desktop} section="github_docker" hideHeader />
         </div>
       )}
+    </>
+  );
+
+  if (variant === 'dialog') {
+    return (
+      <>
+        <nav className="kp-settings-nav" aria-label="Settings sections">
+          <div className="kp-settings-nav-title">Settings</div>
+          <button
+            type="button"
+            className={`kp-ag-nav-row ${activeTab === 'appearance' ? 'active' : ''}`}
+            onClick={() => onTabChange('appearance')}
+          >
+            <span className="kp-ag-nav-row-left">
+              <Palette size={15} aria-hidden="true" />
+              <span className="kp-ag-nav-row-label">Appearance</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`kp-ag-nav-row ${activeTab === 'models' ? 'active' : ''}`}
+            onClick={() => onTabChange('models')}
+          >
+            <span className="kp-ag-nav-row-left">
+              <Cpu size={15} aria-hidden="true" />
+              <span className="kp-ag-nav-row-label">Models &amp; Keys</span>
+            </span>
+            <span className="kp-ag-sidebar-meta cc-num">{modelRoutes.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`kp-ag-nav-row ${activeTab === 'governance' ? 'active' : ''}`}
+            onClick={() => onTabChange('governance')}
+          >
+            <span className="kp-ag-nav-row-left">
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span className="kp-ag-nav-row-label">Team &amp; Governance</span>
+            </span>
+            <span className="kp-ag-sidebar-meta cc-num">{members.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`kp-ag-nav-row ${activeTab === 'runtime' ? 'active' : ''}`}
+            onClick={() => onTabChange('runtime')}
+          >
+            <span className="kp-ag-nav-row-left">
+              <Activity size={15} aria-hidden="true" />
+              <span className="kp-ag-nav-row-label">Runtime</span>
+            </span>
+          </button>
+
+          {onLogout && (
+            <div className="kp-settings-nav-foot">
+              <button type="button" className="kp-ag-nav-row" onClick={onLogout}>
+                <span className="kp-ag-nav-row-left">
+                  <LogOut size={15} aria-hidden="true" />
+                  <span className="kp-ag-nav-row-label">Sign out</span>
+                </span>
+              </button>
+            </div>
+          )}
+        </nav>
+
+        <div className="kp-settings-body">
+          <div className="kp-settings-body-head">
+            <h2 className="kp-ag-cust-title">{TAB_TITLES[activeTab]}</h2>
+            {onClose && (
+              <button
+                type="button"
+                className="ag-icon-btn kp-topbar-btn"
+                aria-label="Close settings (Esc)"
+                title="Close settings (Esc)"
+                onClick={onClose}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <div className="kp-settings-body-scroll">{contentBody}</div>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <div className="kp-ag-cust-page">
+      <header className="kp-ag-cust-header">
+        <h1 className="kp-ag-cust-title">Settings</h1>
+        <div className="kp-ag-segmented" role="tablist" aria-label="Settings sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'appearance'}
+            className={`kp-ag-seg-btn ${activeTab === 'appearance' ? 'active' : ''}`}
+            onClick={() => onTabChange('appearance')}
+          >
+            Appearance
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'models'}
+            className={`kp-ag-seg-btn ${activeTab === 'models' ? 'active' : ''}`}
+            onClick={() => onTabChange('models')}
+          >
+            Models ({modelRoutes.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'governance'}
+            className={`kp-ag-seg-btn ${activeTab === 'governance' ? 'active' : ''}`}
+            onClick={() => onTabChange('governance')}
+          >
+            Team ({members.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'runtime'}
+            className={`kp-ag-seg-btn ${activeTab === 'runtime' ? 'active' : ''}`}
+            onClick={() => onTabChange('runtime')}
+          >
+            Runtime
+          </button>
+        </div>
+      </header>
+      {contentBody}
     </div>
   );
 }

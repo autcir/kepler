@@ -34,7 +34,7 @@ export interface AutCirThemeDefinition {
   palette: ThemePalettePreview;
 }
 
-export const DEFAULT_WORKSPACE_THEME: AutCirThemeId = 'vdo-studio';
+export const DEFAULT_WORKSPACE_THEME: AutCirThemeId = 'antigravity-dark';
 
 export const THEME_STORAGE_KEY = 'autcir_theme_id';
 
@@ -63,18 +63,18 @@ export const AUTCIR_THEMES: AutCirThemeDefinition[] = [
     name: 'Antigravity Carbon',
     family: 'Antigravity',
     mode: 'dark',
-    tagline: 'Google Antigravity signature carbon graphite canvas with crisp hairline depth',
-    inspiration: 'Google Antigravity IDE',
+    tagline: 'Signature carbon graphite canvas with concentric inset depth',
+    inspiration: 'Antigravity IDE',
     palette: {
-      bg: '#18191c',
-      surface: '#131416',
-      surface2: '#212328',
+      bg: '#232530',
+      surface: '#1b1d25',
+      surface2: '#2f323f',
       text: '#eceef2',
       accent: '#8ab4f8',
       ok: '#5bb974',
       warn: '#f6ad55',
       danger: '#f28b82',
-      terminalBg: '#0e1013',
+      terminalBg: '#12141b',
     },
   },
   {

@@ -1,40 +1,42 @@
-import type { ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   Code2,
+  FileText,
   Globe2,
+  MoreVertical,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Plus,
   Puzzle,
   Search,
-  Server,
   Terminal,
 } from 'lucide-react';
+import keplerSymbol from '../../assets/kepler/symbol-small.svg';
 
 export interface KeplerTopBarProps {
   leftOpen: boolean;
   rightOpen: boolean;
   terminalOpen: boolean;
   browserOpen: boolean;
-  diagnosticsOpen?: boolean;
-  activeView: string;
   centerMode: string;
   title?: string;
   subtitle?: string;
-  activeCliLabel: string;
   activePtyCount: number;
-  pluginsCount?: number;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
+  onNewConversation?: () => void;
+  onOpenReview?: () => void;
   onExpandLeft: () => void;
   onToggleRight: () => void;
   onToggleTerminal: () => void;
   onToggleBrowser: () => void;
-  onToggleDiagnostics?: () => void;
   onOpenPalette: () => void;
-  onOpenPlugins?: () => void;
-  onSetCenterMode: (mode: 'agent_thread' | 'editor' | 'workflows') => void;
-  onNavigateView: (view: string, tab?: string) => void;
-  onOpenAgentStudio: () => void;
+  onSetCenterMode: (mode: 'agent_thread' | 'editor' | 'workflows' | 'automations' | 'plugins') => void;
 }
 
 export function KeplerTopBar({
@@ -42,39 +44,86 @@ export function KeplerTopBar({
   rightOpen,
   terminalOpen,
   browserOpen,
-  diagnosticsOpen = false,
   centerMode,
   title,
   subtitle,
   activePtyCount,
-  pluginsCount = 0,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
+  onNewConversation,
+  onOpenReview,
   onExpandLeft,
   onToggleRight,
   onToggleTerminal,
   onToggleBrowser,
-  onToggleDiagnostics,
   onOpenPalette,
-  onOpenPlugins,
   onSetCenterMode,
 }: KeplerTopBarProps): ReactElement {
-  const isSecondaryView = centerMode !== 'agent_thread';
+  const showBreadcrumbTitle = centerMode === 'agent_thread' || centerMode === 'editor';
+  const [threadMenuOpen, setThreadMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!threadMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setThreadMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [threadMenuOpen]);
 
   return (
     <header className="kp-topbar kp-ag-topbar">
       <div className="kp-topbar-left">
         {!leftOpen && (
-          <button
-            type="button"
-            className="ag-icon-btn kp-topbar-btn"
-            onClick={onExpandLeft}
-            aria-label="Expand left sidebar"
-            title="Show sidebar (Ctrl+B)"
-          >
-            <PanelLeftOpen size={16} aria-hidden="true" />
-          </button>
+          <div className="kp-ag-topbar-nav">
+            <img src={keplerSymbol} className="kp-ag-topbar-brand" alt="" />
+            <button
+              type="button"
+              className="ag-icon-btn kp-topbar-btn"
+              onClick={onExpandLeft}
+              aria-label="Expand left sidebar"
+              title="Show sidebar (Ctrl+B)"
+            >
+              <PanelLeftOpen size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="ag-icon-btn kp-topbar-btn"
+              onClick={onGoBack}
+              disabled={!canGoBack}
+              aria-label="Back"
+              title="Back"
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="ag-icon-btn kp-topbar-btn"
+              onClick={onGoForward}
+              disabled={!canGoForward}
+              aria-label="Forward"
+              title="Forward"
+            >
+              <ArrowRight size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="ag-icon-btn kp-topbar-btn"
+              onClick={onOpenPalette}
+              aria-label="Search commands, projects, and conversations"
+              title="Search / Command Palette (Ctrl+K)"
+            >
+              <Search size={14} aria-hidden="true" />
+            </button>
+          </div>
         )}
 
-        {isSecondaryView && (
+        {centerMode === 'editor' && (
           <button
             type="button"
             className="kp-ag-back-btn kp-topbar-btn"
@@ -86,34 +135,109 @@ export function KeplerTopBar({
           </button>
         )}
 
-        <div className="kp-ag-topbar-title-wrap">
-          <span className="kp-ag-topbar-title">{title || 'Agent Manager'}</span>
-          {subtitle && <span className="kp-ag-topbar-sub kp-hide-md">{subtitle}</span>}
-        </div>
+        {showBreadcrumbTitle && (
+          <div className="kp-ag-topbar-title-wrap" ref={menuRef}>
+            <span className="kp-ag-topbar-title">{title || 'New conversation'}</span>
+            {subtitle && <span className="kp-ag-topbar-sub kp-hide-md">{subtitle}</span>}
+
+            {centerMode === 'agent_thread' && (
+              <>
+                <div style={{ position: 'relative', display: 'inline-flex' }}>
+                  <button
+                    type="button"
+                    className={`ag-icon-btn kp-topbar-btn ${threadMenuOpen ? 'active' : ''}`}
+                    aria-label="Conversation actions"
+                    aria-expanded={threadMenuOpen}
+                    onClick={() => setThreadMenuOpen((v) => !v)}
+                  >
+                    <MoreVertical size={14} aria-hidden="true" />
+                  </button>
+                  {threadMenuOpen && (
+                    <div
+                      className="ag-menu-popover"
+                      style={{ left: 0, top: 'calc(100% + 6px)', minWidth: 196 }}
+                      role="menu"
+                    >
+                      {onNewConversation && (
+                        <button
+                          type="button"
+                          className="ag-menu-item"
+                          onClick={() => {
+                            setThreadMenuOpen(false);
+                            onNewConversation();
+                          }}
+                        >
+                          <span>New Conversation</span>
+                          <Plus size={13} />
+                        </button>
+                      )}
+                      {onOpenReview && (
+                        <button
+                          type="button"
+                          className="ag-menu-item"
+                          onClick={() => {
+                            setThreadMenuOpen(false);
+                            onOpenReview();
+                          }}
+                        >
+                          <span>Open Review &amp; Diffs</span>
+                          <FileText size={13} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="ag-menu-item"
+                        onClick={() => {
+                          setThreadMenuOpen(false);
+                          onSetCenterMode('editor');
+                        }}
+                      >
+                        <span>Open Code Editor</span>
+                        <Code2 size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="ag-menu-item"
+                        onClick={() => {
+                          setThreadMenuOpen(false);
+                          onSetCenterMode('plugins');
+                        }}
+                      >
+                        <span>Customizations &amp; Plugins</span>
+                        <Puzzle size={13} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {onOpenReview && (
+                  <button
+                    type="button"
+                    className="ag-icon-btn kp-topbar-btn"
+                    onClick={onOpenReview}
+                    aria-label="Open Review and Changes"
+                    title="Review Changes & Artifacts"
+                  >
+                    <FileText size={14} aria-hidden="true" />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="kp-topbar-right">
-        <button
-          type="button"
-          className="kp-topbar-search"
-          onClick={onOpenPalette}
-          aria-label="Search commands, projects, and conversations"
-          title="Search / Command Palette (Ctrl+K)"
-        >
-          <Search size={14} aria-hidden="true" />
-          <span className="kp-topbar-label-hide-sm">Search</span>
-          <span className="kp-topbar-kbd kp-topbar-label-hide-sm">Ctrl+K</span>
-        </button>
-
-        {onOpenPlugins && (
+        {leftOpen && (
           <button
             type="button"
-            className="ag-icon-btn kp-topbar-btn"
-            onClick={onOpenPlugins}
-            aria-label="Open Plugins and Customizations"
-            title={`Plugins, MCP Servers and Skills (${pluginsCount})`}
+            className="kp-topbar-search"
+            onClick={onOpenPalette}
+            aria-label="Search commands, projects, and conversations"
+            title="Search / Command Palette (Ctrl+K)"
           >
-            <Puzzle size={16} aria-hidden="true" />
+            <Search size={14} aria-hidden="true" />
+            <span className="kp-topbar-label-hide-sm">⌘K</span>
           </button>
         )}
 
@@ -125,21 +249,8 @@ export function KeplerTopBar({
           aria-pressed={centerMode === 'editor'}
           title="Workspace Files & Code Editor"
         >
-          <Code2 size={16} aria-hidden="true" />
+          <Code2 size={15} aria-hidden="true" />
         </button>
-
-        {onToggleDiagnostics && (
-          <button
-            type="button"
-            className={`ag-icon-btn kp-topbar-btn ${diagnosticsOpen ? 'active' : ''}`}
-            onClick={onToggleDiagnostics}
-            aria-label="Toggle runtime diagnostics and hosts"
-            aria-pressed={diagnosticsOpen}
-            title="Execution Hosts & Runtime Diagnostics"
-          >
-            <Server size={16} aria-hidden="true" />
-          </button>
-        )}
 
         <button
           type="button"
@@ -149,7 +260,7 @@ export function KeplerTopBar({
           aria-pressed={terminalOpen}
           title={activePtyCount > 0 ? `Terminal (${activePtyCount} active) (Ctrl+J)` : 'Terminal (Ctrl+J)'}
         >
-          <Terminal size={16} aria-hidden="true" />
+          <Terminal size={15} aria-hidden="true" />
           {activePtyCount > 0 && <span className="kp-ag-icon-dot" aria-hidden="true" />}
         </button>
 
@@ -159,20 +270,20 @@ export function KeplerTopBar({
           onClick={onToggleBrowser}
           aria-label="Toggle preview browser"
           aria-pressed={browserOpen}
-          title="Open Browser Preview"
+          title="Open /browser Preview"
         >
-          <Globe2 size={16} aria-hidden="true" />
+          <Globe2 size={15} aria-hidden="true" />
         </button>
 
         <button
           type="button"
           className={`ag-icon-btn kp-topbar-btn ${rightOpen && !browserOpen ? 'active' : ''}`}
           onClick={onToggleRight}
-          aria-label={rightOpen ? 'Close Overview panel' : 'Open Overview panel'}
+          aria-label={rightOpen ? 'Close side panel' : 'Open side panel'}
           aria-pressed={rightOpen && !browserOpen}
-          title="Overview, Subagents, Review & Plugins (Ctrl+.)"
+          title="Side Panel (Ctrl+.)"
         >
-          {rightOpen ? <PanelRightClose size={16} aria-hidden="true" /> : <PanelRightOpen size={16} aria-hidden="true" />}
+          {rightOpen ? <PanelRightClose size={15} aria-hidden="true" /> : <PanelRightOpen size={15} aria-hidden="true" />}
         </button>
       </div>
     </header>

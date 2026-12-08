@@ -1,14 +1,10 @@
 import { WORKSPACE_AUTO_UPDATE_KEY } from '../../../shared/workspaceTools';
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import {
-  BookOpen,
-  Bot,
-  Brain,
   Code2,
   FolderKanban,
-  Inbox,
-  LayoutDashboard,
   MessageSquare,
+  Puzzle,
   Settings,
   Workflow,
 } from 'lucide-react';
@@ -29,7 +25,6 @@ import type {
   ModelRoute,
   OrchestrationPlan,
   Organization,
-  OverviewSummary,
   Project,
   Repository,
   Task,
@@ -43,11 +38,10 @@ import keplerSymbol from '../assets/kepler/symbol-small.svg';
 import { AuthGate } from './AuthGate';
 import { CommandPalette, type PaletteQuickAction } from './components/CommandPalette';
 import type { AgentsHubTab } from './views/AgentsHubView';
-import { BrainView } from './views/BrainView';
+import type { AutomationsTab } from './views/AutomationsView';
+import type { CustomizationsSubView } from './views/CustomizationsView';
 import type { InboxHubTab } from './views/InboxHubView';
-import type { KnowledgeHubTab } from './views/KnowledgeHubView';
 import { MissionControlView } from './views/MissionControlView';
-import { OverviewView } from './views/OverviewView';
 import { ProjectsHubView, type ProjectsHubTab } from './views/ProjectsHubView';
 import type { SettingsHubTab } from './views/SettingsHubView';
 import {
@@ -60,38 +54,39 @@ import {
 
 export type NavView =
   | 'mission_control'
-  | 'inbox'
-  | 'overview'
-  | 'brain'
+  | 'automations'
+  | 'plugins'
   | 'projects'
   | 'workflows'
-  | 'knowledge'
-  | 'agents'
   | 'settings'
   | 'editor';
 
-const NAV_ITEMS: Array<{ id: NavView; label: string; group: string; icon: typeof LayoutDashboard }> = [
-  { id: 'mission_control', label: 'Chat', group: 'Workspace', icon: MessageSquare },
-  { id: 'inbox', label: 'Inbox', group: 'Supervision', icon: Inbox },
-  { id: 'overview', label: 'Overview', group: 'Operations', icon: LayoutDashboard },
-  { id: 'brain', label: 'Brain', group: 'Intelligence', icon: Brain },
+interface NavHistoryEntry {
+  view: NavView;
+  automationsTab: AutomationsTab;
+  customSubView: CustomizationsSubView;
+  agentsTab: AgentsHubTab;
+  projectsTab: ProjectsHubTab;
+  settingsTab: SettingsHubTab;
+}
+
+const NAV_ITEMS: Array<{ id: NavView; label: string; group: string; icon: typeof Workflow }> = [
+  { id: 'mission_control', label: 'Conversations', group: 'Workspace', icon: MessageSquare },
+  { id: 'automations', label: 'Automations', group: 'Execution', icon: Workflow },
+  { id: 'plugins', label: 'Plugins', group: 'Customizations', icon: Puzzle },
   { id: 'projects', label: 'Projects', group: 'Engineering', icon: FolderKanban },
-  { id: 'workflows', label: 'Workflows', group: 'Engineering', icon: Workflow },
-  { id: 'knowledge', label: 'Knowledge', group: 'Knowledge', icon: BookOpen },
-  { id: 'agents', label: 'Agents', group: 'Execution', icon: Bot },
-  { id: 'settings', label: 'Settings', group: 'System', icon: Settings },
   { id: 'editor', label: 'Editor', group: 'Engineering', icon: Code2 },
+  { id: 'settings', label: 'Settings', group: 'System', icon: Settings },
 ];
 
 function isStudioView(
   view: NavView,
-): view is 'mission_control' | 'inbox' | 'workflows' | 'knowledge' | 'agents' | 'settings' | 'editor' {
+): view is 'mission_control' | 'automations' | 'plugins' | 'workflows' | 'settings' | 'editor' {
   return (
     view === 'mission_control' ||
-    view === 'inbox' ||
+    view === 'automations' ||
+    view === 'plugins' ||
     view === 'workflows' ||
-    view === 'knowledge' ||
-    view === 'agents' ||
     view === 'settings' ||
     view === 'editor'
   );
@@ -113,128 +108,223 @@ export function CommandCenterApp(): ReactElement {
   const [org, setOrg] = useState<Organization | null>(null);
 
   const [activeView, updateActiveView] = useState<NavView>('mission_control');
+  const [automationsTab, setAutomationsTab] = useState<AutomationsTab>('workflows');
   const [inboxTab, setInboxTab] = useState<InboxHubTab>('queue');
+  const [customSubView, setCustomSubView] = useState<CustomizationsSubView>('main');
   const [projectsTab, setProjectsTab] = useState<ProjectsHubTab>('projects');
-  const [knowledgeTab, setKnowledgeTab] = useState<KnowledgeHubTab>('study');
   const [agentsTab, setAgentsTab] = useState<AgentsHubTab>('agents');
   const [settingsTab, setSettingsTab] = useState<SettingsHubTab>('appearance');
   const [focusedProjectId, setFocusedProjectId] = useState<string>();
   const [workflowBrief, setWorkflowBrief] = useState<{ projectId: string; text: string }>();
-  const [workflowBrain, setWorkflowBrain] = useState<{ projectId: string; sessionId?: string }>();
   const [navigationRevision, setNavigationRevision] = useState(0);
 
-  const setActiveView = useCallback((next: NavView) => {
-    if (next !== 'workflows') setWorkflowBrief(undefined);
-    if (next !== 'brain') setWorkflowBrain(undefined);
-    updateActiveView(next);
+  const initialEntry: NavHistoryEntry = {
+    view: 'mission_control',
+    automationsTab: 'workflows',
+    customSubView: 'main',
+    agentsTab: 'agents',
+    projectsTab: 'projects',
+    settingsTab: 'appearance',
+  };
+  const [historyState, setHistoryState] = useState<{ stack: NavHistoryEntry[]; index: number }>({
+    stack: [initialEntry],
+    index: 0,
+  });
+
+  const navStateRef = useRef<NavHistoryEntry>(initialEntry);
+  navStateRef.current = {
+    view: activeView,
+    automationsTab,
+    customSubView,
+    agentsTab,
+    projectsTab,
+    settingsTab,
+  };
+
+  const applyNavEntry = useCallback((entry: NavHistoryEntry, pushHistory = true) => {
+    if (entry.view !== 'workflows' && entry.view !== 'automations') {
+      setWorkflowBrief(undefined);
+    }
+    updateActiveView(entry.view);
+    setAutomationsTab(entry.automationsTab);
+    setCustomSubView(entry.customSubView);
+    setAgentsTab(entry.agentsTab);
+    setProjectsTab(entry.projectsTab);
+    setSettingsTab(entry.settingsTab);
     setNavigationRevision((revision) => revision + 1);
+
+    if (pushHistory) {
+      setHistoryState((prev) => {
+        const current = prev.stack[prev.index];
+        if (
+          current &&
+          current.view === entry.view &&
+          current.automationsTab === entry.automationsTab &&
+          current.customSubView === entry.customSubView &&
+          current.agentsTab === entry.agentsTab &&
+          current.projectsTab === entry.projectsTab &&
+          current.settingsTab === entry.settingsTab
+        ) {
+          return prev;
+        }
+        const trimmed = prev.stack.slice(0, prev.index + 1);
+        const nextStack = [...trimmed, entry].slice(-40);
+        return { stack: nextStack, index: nextStack.length - 1 };
+      });
+    }
   }, []);
+
+  const canGoBack = historyState.index > 0;
+  const canGoForward = historyState.index < historyState.stack.length - 1;
+
+  const handleGoBack = useCallback(() => {
+    setHistoryState((prev) => {
+      if (prev.index <= 0) return prev;
+      const nextIndex = prev.index - 1;
+      const target = prev.stack[nextIndex];
+      queueMicrotask(() => applyNavEntry(target, false));
+      return { ...prev, index: nextIndex };
+    });
+  }, [applyNavEntry]);
+
+  const handleGoForward = useCallback(() => {
+    setHistoryState((prev) => {
+      if (prev.index >= prev.stack.length - 1) return prev;
+      const nextIndex = prev.index + 1;
+      const target = prev.stack[nextIndex];
+      queueMicrotask(() => applyNavEntry(target, false));
+      return { ...prev, index: nextIndex };
+    });
+  }, [applyNavEntry]);
+
+  const setActiveView = useCallback(
+    (next: NavView) => {
+      applyNavEntry({ ...navStateRef.current, view: next }, true);
+    },
+    [applyNavEntry],
+  );
 
   const navigateTo = useCallback(
     (target: string, explicitTab?: string) => {
+      const cur = navStateRef.current;
       switch (target) {
         case 'mission_control':
         case 'agent_thread':
-          setActiveView('mission_control');
+        case 'brain':
+          applyNavEntry({ ...cur, view: 'mission_control' }, true);
           return;
+        case 'automations':
+        case 'workflows': {
+          const nextAutoTab: AutomationsTab =
+            explicitTab === 'mandates' || explicitTab === 'approvals' || explicitTab === 'workflows'
+              ? explicitTab
+              : 'workflows';
+          applyNavEntry({ ...cur, view: 'automations', automationsTab: nextAutoTab }, true);
+          return;
+        }
         case 'inbox':
         case 'approvals':
+        case 'overview': {
           if (explicitTab === 'alerts' || explicitTab === 'incidents' || explicitTab === 'queue') {
             setInboxTab(explicitTab);
           } else if (target === 'approvals') {
             setInboxTab('queue');
           }
-          setActiveView('inbox');
+          const nextAutoTab: AutomationsTab = target === 'overview' ? 'mandates' : 'approvals';
+          applyNavEntry({ ...cur, view: 'automations', automationsTab: nextAutoTab }, true);
           return;
-        case 'overview':
-          setActiveView('overview');
+        }
+        case 'plugins':
+        case 'customizations':
+        case 'marketplace':
+        case 'workspace_tools': {
+          const nextSub: CustomizationsSubView =
+            explicitTab === 'skills_rules' ||
+            explicitTab === 'custom_agents' ||
+            explicitTab === 'mcp_servers' ||
+            explicitTab === 'main'
+              ? explicitTab
+              : 'main';
+          applyNavEntry({ ...cur, view: 'plugins', customSubView: nextSub }, true);
           return;
-        case 'brain':
-          setActiveView('brain');
-          return;
-        case 'projects':
-        case 'repositories':
-        case 'tasks':
-          if (explicitTab === 'projects' || explicitTab === 'repositories' || explicitTab === 'tasks') {
-            setProjectsTab(explicitTab);
-          } else if (target === 'repositories' || target === 'tasks') {
-            setProjectsTab(target);
-          }
-          setActiveView('projects');
-          return;
-        case 'workflows':
-          setActiveView('workflows');
-          return;
+        }
         case 'knowledge':
         case 'repo_study':
         case 'documents':
-          if (explicitTab === 'study' || explicitTab === 'documents' || explicitTab === 'memory') {
-            setKnowledgeTab(explicitTab);
-          } else if (target === 'documents') {
-            setKnowledgeTab('documents');
-          } else if (target === 'repo_study') {
-            setKnowledgeTab('study');
-          }
-          setActiveView('knowledge');
+          applyNavEntry({ ...cur, view: 'plugins', customSubView: 'skills_rules' }, true);
           return;
         case 'agents':
         case 'verticals':
         case 'runs':
         case 'herdr_fleet':
-        case 'parallel_grid':
-          if (
+        case 'parallel_grid': {
+          const nextAgentsTab: AgentsHubTab =
             explicitTab === 'agents' ||
             explicitTab === 'verticals' ||
             explicitTab === 'runs' ||
             explicitTab === 'herdr' ||
             explicitTab === 'grid'
-          ) {
-            setAgentsTab(explicitTab);
-          } else if (target === 'verticals' || target === 'runs') {
-            setAgentsTab(target);
-          } else if (target === 'herdr_fleet') {
-            setAgentsTab('herdr');
-          } else if (target === 'parallel_grid') {
-            setAgentsTab('grid');
-          }
-          setActiveView('agents');
+              ? explicitTab
+              : target === 'verticals' || target === 'runs'
+                ? target
+                : target === 'herdr_fleet'
+                  ? 'herdr'
+                  : target === 'parallel_grid'
+                    ? 'grid'
+                    : cur.agentsTab;
+          applyNavEntry(
+            { ...cur, view: 'plugins', customSubView: 'custom_agents', agentsTab: nextAgentsTab },
+            true,
+          );
           return;
+        }
+        case 'projects':
+        case 'repositories':
+        case 'tasks': {
+          const nextProjTab: ProjectsHubTab =
+            explicitTab === 'projects' || explicitTab === 'repositories' || explicitTab === 'tasks'
+              ? explicitTab
+              : target === 'repositories' || target === 'tasks'
+                ? target
+                : cur.projectsTab;
+          applyNavEntry({ ...cur, view: 'projects', projectsTab: nextProjTab }, true);
+          return;
+        }
         case 'settings':
         case 'themes':
         case 'bench':
-        case 'workspace_tools':
-        case 'marketplace':
         case 'governance':
-        case 'governor':
-          if (
+        case 'governor': {
+          if (explicitTab === 'integrations') {
+            applyNavEntry({ ...cur, view: 'plugins', customSubView: 'main' }, true);
+            return;
+          }
+          const nextSettingsTab: SettingsHubTab =
             explicitTab === 'appearance' ||
             explicitTab === 'models' ||
-            explicitTab === 'integrations' ||
             explicitTab === 'governance' ||
-            explicitTab === 'team' ||
             explicitTab === 'runtime'
-          ) {
-            setSettingsTab(explicitTab);
-          } else if (target === 'themes') {
-            setSettingsTab('appearance');
-          } else if (target === 'bench') {
-            setSettingsTab('models');
-          } else if (target === 'workspace_tools' || target === 'marketplace') {
-            setSettingsTab('integrations');
-          } else if (target === 'governance' || target === 'governor') {
-            setSettingsTab('governance');
-          }
-          setActiveView('settings');
+              ? explicitTab
+              : explicitTab === 'team' || target === 'governance' || target === 'governor'
+                ? 'governance'
+                : target === 'themes'
+                  ? 'appearance'
+                  : target === 'bench'
+                    ? 'models'
+                    : cur.settingsTab;
+          applyNavEntry({ ...cur, view: 'settings', settingsTab: nextSettingsTab }, true);
           return;
+        }
         case 'editor':
-          setActiveView('editor');
+          applyNavEntry({ ...cur, view: 'editor' }, true);
           return;
         default:
-          setActiveView('mission_control');
+          applyNavEntry({ ...cur, view: 'mission_control' }, true);
       }
     },
-    [setActiveView],
+    [applyNavEntry],
   );
+
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteCommand, setPaletteCommand] = useState<{
     seq: number;
@@ -244,10 +334,8 @@ export function CommandCenterApp(): ReactElement {
     repositoryId?: string;
   } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
 
   // Domain state fetched strictly from /api/v1/*
-  const [overview, setOverview] = useState<OverviewSummary | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -298,8 +386,13 @@ export function CommandCenterApp(): ReactElement {
       try {
         if (window.localStorage.getItem(WORKSPACE_AUTO_UPDATE_KEY) !== 'true') return;
         const { update, autoInstallSupported } = await api.checkWorkspaceUpdate();
-        if (!active || !autoInstallSupported || !update?.verifiedInstallationAvailable ||
-          window.localStorage.getItem(WORKSPACE_AUTO_UPDATE_KEY) !== 'true') return;
+        if (
+          !active ||
+          !autoInstallSupported ||
+          !update?.verifiedInstallationAvailable ||
+          window.localStorage.getItem(WORKSPACE_AUTO_UPDATE_KEY) !== 'true'
+        )
+          return;
         const installed = await window.yoji?.installWorkspaceUpdate?.(update.version);
         if (active && installed) showToast(`Verified Kepler ${installed.version} is installed. Restart when ready.`);
       } catch {
@@ -308,7 +401,10 @@ export function CommandCenterApp(): ReactElement {
     };
     void check();
     const timer = window.setInterval(() => void check(), 6 * 60 * 60 * 1000);
-    return () => { active = false; window.clearInterval(timer); };
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, [desktop, user, showToast]);
 
   const loadAuthStatus = useCallback(async () => {
@@ -340,7 +436,6 @@ export function CommandCenterApp(): ReactElement {
 
   const refreshAll = useCallback(async () => {
     if (!user) return;
-    setLoading(true);
     const requests: Promise<unknown>[] = [
       api.getMe().then((result) => setOrg(result.organization)),
       api.getProjects().then((result) => setProjects(result.projects)),
@@ -356,17 +451,9 @@ export function CommandCenterApp(): ReactElement {
       api.getDocuments().then((result) => setDocuments(result.documents)),
       api.getBudgets().then((result) => setBudgets(result.budgets)),
       api.getIntegrations().then((result) => setIntegrations(result.integrations)),
+      api.getModelRoutes().then((result) => setModelRoutes(result.routes)),
     ];
-    if (
-      activeView === 'brain' ||
-      activeView === 'agents' ||
-      activeView === 'knowledge' ||
-      activeView === 'settings'
-    ) {
-      requests.push(api.getModelRoutes().then((result) => setModelRoutes(result.routes)));
-    }
-    if (activeView === 'overview') requests.push(api.getOverview().then(setOverview));
-    if (activeView === 'inbox') {
+    if (activeView === 'automations' || activeView === 'workflows') {
       requests.push(
         api.getIncidents().then((result) => setIncidents(result.incidents)),
         api.getNotifications().then((result) => setNotifications(result.notifications)),
@@ -391,14 +478,13 @@ export function CommandCenterApp(): ReactElement {
     } else if (error) {
       showToast(error instanceof Error ? error.message : 'Failed to load workspace data');
     }
-    setLoading(false);
   }, [activeView, user, loadAuthStatus, showToast]);
 
   useEffect(() => {
     if (user) void refreshAll();
   }, [user, refreshAll]);
 
-  // Global keyboard shortcuts (Cmd/Ctrl+K Command Palette, Cmd/Ctrl+\ Sidebar)
+  // Global keyboard shortcuts (Cmd/Ctrl+K Command Palette)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -473,51 +559,10 @@ export function CommandCenterApp(): ReactElement {
 
   const workspaceContent = (
     <>
-      {activeView === 'brain' && (
-        <BrainView
-          sessions={brainSessions}
-          initialProjectId={workflowBrain?.projectId}
-          initialSessionId={workflowBrain?.sessionId}
-          onWorkflowBrief={(projectId, text) => {
-            setFocusedProjectId(projectId);
-            setWorkflowBrief({ projectId, text });
-            setActiveView('workflows');
-          }}
-          repositories={repositories}
-          plans={orchestrationPlans}
-          verticals={verticals}
-          projects={projects}
-          agents={agents}
-          approvals={approvals}
-          memoryEntries={memoryEntries}
-          modelRoutes={modelRoutes}
-          currentUser={user}
-          onRefresh={refreshAll}
-          onToast={showToast}
-          onNavigate={(v) => navigateTo(v)}
-        />
-      )}
-
-      {activeView === 'overview' && (
-        <OverviewView
-          overview={overview}
-          loading={loading}
-          onRefresh={() => void refreshAll()}
-          onNavigate={(v) => navigateTo(v)}
-          onQuickAction={(kind) => {
-            if (kind === 'project') navigateTo('projects', 'projects');
-            else if (kind === 'repo') navigateTo('projects', 'repositories');
-            else if (kind === 'task') navigateTo('projects', 'tasks');
-            else if (kind === 'incident') navigateTo('inbox', 'incidents');
-            else navigateTo('inbox', 'queue');
-          }}
-        />
-      )}
-
       {activeView === 'projects' && (
         <ProjectsHubView
           activeTab={projectsTab}
-          onTabChange={setProjectsTab}
+          onTabChange={(tab) => applyNavEntry({ ...navStateRef.current, projectsTab: tab }, true)}
           projects={projects}
           repositories={repositories}
           tasks={tasks}
@@ -530,7 +575,6 @@ export function CommandCenterApp(): ReactElement {
           onProjectAction={(projectId, action) => {
             setFocusedProjectId(projectId);
             navigateTo(action);
-            if (action === 'brain') setWorkflowBrain({ projectId });
           }}
           onRefresh={refreshAll}
           onToast={showToast}
@@ -569,18 +613,28 @@ export function CommandCenterApp(): ReactElement {
         auditLogs={auditLogs}
         appModelRoutes={modelRoutes}
         hubTabs={{
+          automations: automationsTab,
           inbox: inboxTab,
+          customSub: customSubView,
           projects: projectsTab,
-          knowledge: knowledgeTab,
           agents: agentsTab,
           settings: settingsTab,
         }}
         onChangeHubTab={(hub, tab) => {
-          if (hub === 'inbox') setInboxTab(tab as InboxHubTab);
-          else if (hub === 'projects') setProjectsTab(tab as ProjectsHubTab);
-          else if (hub === 'knowledge') setKnowledgeTab(tab as KnowledgeHubTab);
-          else if (hub === 'agents') setAgentsTab(tab as AgentsHubTab);
-          else if (hub === 'settings') setSettingsTab(tab as SettingsHubTab);
+          const cur = navStateRef.current;
+          if (hub === 'automations') {
+            applyNavEntry({ ...cur, view: 'automations', automationsTab: tab as AutomationsTab }, true);
+          } else if (hub === 'inbox') {
+            setInboxTab(tab as InboxHubTab);
+          } else if (hub === 'customSub') {
+            applyNavEntry({ ...cur, view: 'plugins', customSubView: tab as CustomizationsSubView }, true);
+          } else if (hub === 'projects') {
+            applyNavEntry({ ...cur, projectsTab: tab as ProjectsHubTab }, true);
+          } else if (hub === 'agents') {
+            applyNavEntry({ ...cur, agentsTab: tab as AgentsHubTab }, true);
+          } else if (hub === 'settings') {
+            applyNavEntry({ ...cur, settingsTab: tab as SettingsHubTab }, true);
+          }
         }}
         currentUser={user}
         organizationName={org?.name ?? authStatus.organizationName}
@@ -591,14 +645,21 @@ export function CommandCenterApp(): ReactElement {
         paletteOpen={paletteOpen}
         paletteCommand={paletteCommand}
         onNavigate={(view, tab) => navigateTo(view, tab)}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        onGoBack={handleGoBack}
+        onGoForward={handleGoForward}
         requestedView={isStudioView(activeView) ? activeView : 'module'}
         workspaceTitle={activeNavMeta.label}
         navigationRevision={navigationRevision}
         workspaceContent={workspaceContent}
         workflowBrief={workflowBrief}
         onWorkflowBrain={(projectId, sessionId) => {
-          setActiveView('brain');
-          setWorkflowBrain({ projectId, sessionId });
+          setFocusedProjectId(projectId);
+          setActiveView('mission_control');
+          if (sessionId) {
+            triggerPaletteCommand('open_conversation', { sessionId, projectId });
+          }
         }}
         desktop={desktop}
         onLogout={desktop ? undefined : () => void handleLogout()}
@@ -633,19 +694,19 @@ export function CommandCenterApp(): ReactElement {
         onSelectTheme={handleSelectTheme}
         onQuickAction={(action) => {
           if (action === 'open_marketplace') {
-            navigateTo('settings', 'integrations');
+            navigateTo('plugins', 'main');
             return;
           }
           if (action === 'open_repo_study') {
-            navigateTo('knowledge', 'study');
+            navigateTo('plugins', 'skills_rules');
             return;
           }
           if (action === 'open_playground') {
-            navigateTo('agents', 'grid');
+            navigateTo('plugins', 'custom_agents');
             return;
           }
           if (action === 'open_herdr_fleet') {
-            navigateTo('agents', 'herdr');
+            navigateTo('automations', 'workflows');
             return;
           }
           if (action === 'new_conversation') {

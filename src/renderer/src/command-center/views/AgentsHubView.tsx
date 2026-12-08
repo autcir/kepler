@@ -1,11 +1,9 @@
 import { useMemo, useState, type FormEvent, type ReactElement } from 'react';
 import {
-  Activity,
   Bot,
   Check,
   Copy,
   Download,
-  Layers,
   LayoutGrid,
   Play,
   Plug,
@@ -285,25 +283,25 @@ export function AgentsHubView({
   }
 
   return (
-    <div className="kp-view-page">
-      <header className="kp-view-header">
+    <div className="cc-stack-md">
+      <header className="kp-ag-cust-header">
         <div>
-          <h1 className="kp-view-title">Agents &amp; Studio</h1>
-          <p className="kp-view-subtitle">
-            Build custom agents with exact skills, plugins, MCPs, and dynamic models, or supervise live subagents across worktrees.
+          <h1 className="kp-ag-cust-title">Custom Agents</h1>
+          <p className="kp-ag-cust-subtitle">
+            Configure custom agents, specialist verticals, Herdr CLI runners, and parallel subagents.
           </p>
         </div>
         <div className="kp-view-actions">
           <button
             type="button"
-            className="cc-btn cc-btn-sm"
+            className="kp-ag-cust-add-btn"
             onClick={() => {
               resetStudioForm();
               onTabChange('studio');
             }}
           >
             <Plus size={13} aria-hidden="true" />
-            <span>Create Custom Agent</span>
+            <span>New Agent</span>
           </button>
           {runtime.canManage && (
             <button
@@ -315,81 +313,67 @@ export function AgentsHubView({
                 void runtime.onSpawnParallelSquad();
               }}
             >
-              <Play size={13} aria-hidden="true" />
-              <span>Spawn 3-Agent Squad</span>
+              <Play size={12} aria-hidden="true" />
+              <span>Spawn Squad</span>
             </button>
           )}
         </div>
       </header>
 
-      <div className="kp-hub-tabs" role="tablist" aria-label="Agents sections">
+      <div className="kp-ag-segmented" style={{ alignSelf: 'flex-start', flexWrap: 'wrap' }} role="tablist" aria-label="Agents sections">
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'studio'}
-          className={`kp-hub-tab ${activeTab === 'studio' ? 'active' : ''}`}
+          className={`kp-ag-seg-btn ${activeTab === 'studio' ? 'active' : ''}`}
           onClick={() => onTabChange('studio')}
         >
-          <Sparkles size={14} aria-hidden="true" />
-          <span>Agent Studio</span>
-          <span className="kp-hub-tab-count cc-num">{effectiveAgents.length}</span>
+          Studio ({effectiveAgents.length})
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'agents'}
-          className={`kp-hub-tab ${activeTab === 'agents' ? 'active' : ''}`}
+          className={`kp-ag-seg-btn ${activeTab === 'agents' ? 'active' : ''}`}
           onClick={() => onTabChange('agents')}
         >
-          <Bot size={14} aria-hidden="true" />
-          <span>Roster</span>
-          <span className="kp-hub-tab-count cc-num">{effectiveAgents.length}</span>
+          Roster ({effectiveAgents.length})
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'verticals'}
-          className={`kp-hub-tab ${activeTab === 'verticals' ? 'active' : ''}`}
+          className={`kp-ag-seg-btn ${activeTab === 'verticals' ? 'active' : ''}`}
           onClick={() => onTabChange('verticals')}
         >
-          <Layers size={14} aria-hidden="true" />
-          <span>Verticals</span>
-          <span className="kp-hub-tab-count cc-num">{verticals.length}</span>
+          Verticals ({verticals.length})
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'runs'}
-          className={`kp-hub-tab ${activeTab === 'runs' ? 'active' : ''}`}
+          className={`kp-ag-seg-btn ${activeTab === 'runs' ? 'active' : ''}`}
           onClick={() => onTabChange('runs')}
         >
-          <Activity size={14} aria-hidden="true" />
-          <span>Runs</span>
-          <span className="kp-hub-tab-count cc-num">{activeRunCount || runs.length}</span>
+          Runs ({activeRunCount || runs.length})
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'herdr'}
-          className={`kp-hub-tab ${activeTab === 'herdr' ? 'active' : ''}`}
+          className={`kp-ag-seg-btn ${activeTab === 'herdr' ? 'active' : ''}`}
           onClick={() => onTabChange('herdr')}
         >
-          <Terminal size={14} aria-hidden="true" />
-          <span>Herdr CLIs</span>
-          <span className="kp-hub-tab-count cc-num">
-            {installedCliCount}/{runtime.herdrCatalog.length}
-          </span>
+          CLIs ({installedCliCount}/{runtime.herdrCatalog.length})
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'grid'}
-          className={`kp-hub-tab ${activeTab === 'grid' ? 'active' : ''}`}
+          className={`kp-ag-seg-btn ${activeTab === 'grid' ? 'active' : ''}`}
           onClick={() => onTabChange('grid')}
         >
-          <LayoutGrid size={14} aria-hidden="true" />
-          <span>Parallel Grid</span>
-          <span className="kp-hub-tab-count cc-num">{runtime.activePtyCount}</span>
+          Grid ({runtime.activePtyCount})
         </button>
       </div>
 

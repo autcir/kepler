@@ -19,6 +19,7 @@ import {
   ChevronDown,
   Cpu,
   GitBranch,
+  Globe,
   Layers,
   LayoutGrid,
   Lock,
@@ -152,6 +153,7 @@ interface Props {
   onOpenAgentStudio?: (mode: 'agent' | 'vertical') => void;
   onOpenMarket?: () => void;
   onOpenRepoStudy?: () => void;
+  onOpenBrowser?: (url?: string) => void;
 }
 
 export function AntigravityComposer({
@@ -204,6 +206,7 @@ export function AntigravityComposer({
   onOpenAgentStudio,
   onOpenMarket,
   onOpenRepoStudy,
+  onOpenBrowser,
 }: Props): ReactElement {
   const [localPermMode, setLocalPermMode] = useState<ComposerPermissionMode>('ask_edits');
   const permissionMode = externalPermMode ?? localPermMode;
@@ -460,6 +463,7 @@ export function AntigravityComposer({
       if (wf.actionId === 'spawn_squad') void onSpawnSquad();
       else if (wf.actionId === 'probe') void onProbeCapabilities();
       else if (wf.actionId === 'mandate') onOpenMandateForm();
+      else if (wf.actionId === 'open_browser') onOpenBrowser?.();
       return;
     }
     onChangeMode(wf.mode);
@@ -643,10 +647,28 @@ export function AntigravityComposer({
               <Slash size={14} />
               <span>
                 <strong>Browse / Slash Workflows</strong>
-                <span className="ag-popover-sub">/plan · /security-audit · /ci-triage · /release-check</span>
+                <span className="ag-popover-sub">/plan · /browser · /security-audit · /ci-triage</span>
               </span>
             </span>
           </button>
+          {onOpenBrowser && (
+            <button
+              type="button"
+              className="ag-popover-item"
+              onClick={() => {
+                setOpenPopover(null);
+                onOpenBrowser();
+              }}
+            >
+              <span className="ag-popover-item-left">
+                <Globe size={14} style={{ color: 'var(--cc-accent)' }} />
+                <span>
+                  <strong>Open /browser Preview</strong>
+                  <span className="ag-popover-sub">Inspect live app URL, DOM, and Click-to-Fix</span>
+                </span>
+              </span>
+            </button>
+          )}
           {onOpenRepoStudy && (
             <button
               type="button"

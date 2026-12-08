@@ -34,7 +34,7 @@ export const LAYOUT_STORAGE_KEY = 'kepler:workspace-layout:v3';
 export const LEFT_WIDTH_MIN = 228;
 export const LEFT_WIDTH_MAX = 380;
 export const RIGHT_WIDTH_MIN = 300;
-export const RIGHT_WIDTH_MAX = 560;
+export const RIGHT_WIDTH_MAX = 960;
 export const TERMINAL_HEIGHT_MIN = 140;
 export const TERMINAL_HEIGHT_MAX = 520;
 
@@ -49,7 +49,7 @@ export const DEFAULT_LAYOUT_PREFS: WorkspaceLayoutPrefs = {
   leftOpen: true,
   leftWidth: 256,
   rightOpen: false,
-  rightWidth: 360,
+  rightWidth: 540,
   rightTab: 'inspector',
   terminalOpen: false,
   terminalHeight: 224,

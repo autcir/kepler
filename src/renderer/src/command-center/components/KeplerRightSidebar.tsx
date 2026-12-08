@@ -1,27 +1,37 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
+import {
+  cloneElement,
+  isValidElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import {
   Activity,
+  AlertCircle,
+  ArrowLeft,
+  ArrowUp,
   Bot,
-  Brain,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Cpu,
-  Download,
-  ExternalLink,
-  Eye,
   FileCode2,
-  FolderGit2,
+  FileText,
   GitBranch,
+  Globe,
   Layers,
   LayoutGrid,
+  Loader2,
   Maximize2,
   MessageSquare,
+  MessageSquarePlus,
   Minimize2,
+  MoreVertical,
   PanelRightClose,
   Play,
-  Plug,
   Plus,
   Puzzle,
   Radio,
@@ -29,21 +39,22 @@ import {
   Search,
   Send,
   ShieldCheck,
-  Sliders,
   Sparkles,
   Square,
-  Store,
   Terminal,
   Trash2,
-  Wrench,
+  X,
   XCircle,
   Zap,
 } from 'lucide-react';
 import type {
   Agent,
+  AgentRun,
   AgentSkill,
+  AutonomousMandate,
   CapabilityActivationSnapshot,
   CapabilityRegistryEntry,
+  ClosedLoopWorkflow,
   EngineeringVertical,
   HerdrCliProfile,
   HerdrControlKey,
@@ -52,16 +63,14 @@ import type {
   HerdrSession,
   IntegrationPublic,
   ModelRoute,
-  Task,
-  TaskStatus,
 } from '../../../../shared/commandCenter';
 import type { InstalledMcpServer, InstalledPlugin } from '../../../../shared/storeCatalog';
-import type { McpRegistryEntry } from '../../../../shared/workspaceTools';
 import { humanStatus } from '../agentManagerHelpers';
-import { api, type ClientGitWorktree } from '../apiClient';
-import { CURATED_KEPLER_SKILLS, filterSkillCatalog, type CuratedSkillBlueprint } from '../skillCatalog';
+import { api, streamBrainTurn, type ClientGitWorktree } from '../apiClient';
 import type { AdaptiveRightContext, RightSidebarTab } from '../workspaceLayout';
 import type { AgentStudioMode } from './AgentVerticalizerModal';
+
+export type RightPanelView = 'home' | 'review' | 'open_file' | 'side_question' | 'subagents' | 'tasks';
 
 export interface KeplerRightSidebarProps {
   open: boolean;
@@ -76,6 +85,10 @@ export interface KeplerRightSidebarProps {
   herdrRuntime: HerdrRuntimeStatus | null;
   herdrCatalog: HerdrCliProfile[];
   herdrMachines?: HerdrMachine[];
+  herdrSessions?: HerdrSession[];
+  workflows?: ClosedLoopWorkflow[];
+  mandates?: AutonomousMandate[];
+  runs?: AgentRun[];
   integrations: IntegrationPublic[];
   latestCapabilities: CapabilityActivationSnapshot | null;
   skills: AgentSkill[];
@@ -88,11 +101,16 @@ export interface KeplerRightSidebarProps {
   canApprove: boolean;
   canManage: boolean;
   canGovern: boolean;
+  fullscreen?: boolean;
+  requestedPanelView?: RightPanelView;
+  panelViewRevision?: number;
   inspectorContent: ReactNode;
   browserContent: ReactNode;
   setWorkflowPropertiesHost: (el: HTMLDivElement | null) => void;
   onChangeTab: (tab: RightSidebarTab) => void;
+  onToggleFullscreen?: () => void;
   onClose: () => void;
+  onCloseBrowser?: () => void;
   onFocusSession: (session: HerdrSession) => void;
   onCaptureSession: (sessionId: string) => void;
   onCollectEvidence: (session: HerdrSession) => void;
@@ -100,9 +118,11 @@ export interface KeplerRightSidebarProps {
   onAuthorizeWorkflow: (workflowId: string, decision: 'approved' | 'rejected') => void;
   onOpenBrain: (projectId?: string, sessionId?: string) => void;
   onOpenEditor: (repoPath?: string) => void;
+  onOpenFile?: (filePath: string, line?: number) => void;
   onOpenTerminal: () => void;
-  onOpenBrowser?: () => void;
+  onOpenBrowser?: (url?: string) => void;
   onOpenMarket: () => void;
+  onOpenWorkflowOrPlan?: (kind: 'workflow' | 'plan', id: string) => void;
   onTogglePlugin?: (plugin: InstalledPlugin) => Promise<void>;
   onToggleMcpServer?: (server: InstalledMcpServer) => Promise<void>;
   onProbeMcpServer?: (server: InstalledMcpServer) => Promise<void>;
@@ -117,7 +137,24 @@ export interface KeplerRightSidebarProps {
   onToast: (msg: string) => void;
 }
 
-type MarketSubTab = 'skills' | 'tools' | 'mcp';
+interface SideQuestionMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+function normalizeUrlCandidate(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  if (/^https?:\/\/\S+$/i.test(trimmed)) return trimmed;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/\S*)?$/i.test(trimmed)) {
+    return `http://${trimmed}`;
+  }
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/\S*)?$/i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return null;
+}
 
 export function KeplerRightSidebar({
   open,
@@ -132,85 +169,249 @@ export function KeplerRightSidebar({
   herdrRuntime,
   herdrCatalog,
   herdrMachines = [],
-  integrations,
-  latestCapabilities,
-  skills,
-  capabilities,
-  modelRoutes,
-  storePlugins = [],
-  storeMcpServers = [],
+  herdrSessions = [],
+  workflows = [],
+  mandates = [],
+  runs = [],
+  integrations: _integrations,
+  latestCapabilities: _latestCapabilities,
+  skills: _skills,
+  capabilities: _capabilities,
+  modelRoutes: _modelRoutes,
+  storePlugins: _storePlugins = [],
+  storeMcpServers: _storeMcpServers = [],
   selectedVerticalId,
   busy,
-  canApprove,
+  canApprove: _canApprove,
   canManage,
-  canGovern,
+  canGovern: _canGovern,
+  fullscreen: controlledFullscreen,
+  requestedPanelView,
+  panelViewRevision,
   inspectorContent,
   browserContent,
   setWorkflowPropertiesHost,
   onChangeTab,
+  onToggleFullscreen,
   onClose,
+  onCloseBrowser,
   onFocusSession,
   onCaptureSession,
   onCollectEvidence,
   onStopSession,
-  onAuthorizeWorkflow,
-  onOpenBrain,
+  onAuthorizeWorkflow: _onAuthorizeWorkflow,
+  onOpenBrain: _onOpenBrain,
   onOpenEditor,
+  onOpenFile,
   onOpenTerminal,
   onOpenBrowser,
   onOpenMarket,
-  onTogglePlugin,
-  onToggleMcpServer,
-  onProbeMcpServer,
+  onOpenWorkflowOrPlan,
+  onTogglePlugin: _onTogglePlugin,
+  onToggleMcpServer: _onToggleMcpServer,
+  onProbeMcpServer: _onProbeMcpServer,
   onOpenParallelGrid,
   onSpawnSquad,
   onQuickLaunchAgent,
   onOpenAgentStudio,
   onNavigateView,
-  onProbeCapabilities,
+  onProbeCapabilities: _onProbeCapabilities,
   onRefreshAll,
   onRefreshHerdrAndGovernor,
   onToast,
 }: KeplerRightSidebarProps): ReactElement {
-  const [decidingId, setDecidingId] = useState<string | null>(null);
-  const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [launcherOpen, setLauncherOpen] = useState(false);
-  const [togglingPluginId, setTogglingPluginId] = useState<string | null>(null);
-  const [togglingMcpId, setTogglingMcpId] = useState<string | null>(null);
-  const [probingMcpId, setProbingMcpId] = useState<string | null>(null);
+  const [localFullscreen, setLocalFullscreen] = useState(false);
+  const isFullscreen = controlledFullscreen ?? localFullscreen;
+  const toggleFullscreen = () => {
+    if (onToggleFullscreen) onToggleFullscreen();
+    else setLocalFullscreen((v) => !v);
+  };
+
+  const [panelView, setPanelView] = useState<RightPanelView>('home');
+  const [omniQuery, setOmniQuery] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showAllSubagents, setShowAllSubagents] = useState(false);
+  const [showAllTasks, setShowAllTasks] = useState(false);
+
   const fullscreenBtnRef = useRef<HTMLButtonElement | null>(null);
-  const launcherRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const lastViewRevRef = useRef<number | undefined>(panelViewRevision);
+  const wasOpenRef = useRef(open);
 
   useEffect(() => {
-    if (!launcherOpen) return;
+    if (panelViewRevision !== undefined && panelViewRevision !== lastViewRevRef.current) {
+      lastViewRevRef.current = panelViewRevision;
+      if (requestedPanelView) {
+        setPanelView(requestedPanelView);
+      }
+    }
+  }, [panelViewRevision, requestedPanelView]);
+
+  useEffect(() => {
+    if (!open && wasOpenRef.current) {
+      setLocalFullscreen(false);
+      setMenuOpen(false);
+    } else if (open && !wasOpenRef.current && !browserOpen) {
+      if (centerMode === 'workflows' || centerMode === 'automations') {
+        setPanelView('review');
+      } else if (requestedPanelView && panelViewRevision !== lastViewRevRef.current) {
+        setPanelView(requestedPanelView);
+      } else {
+        setPanelView('home');
+      }
+    }
+    wasOpenRef.current = open;
+  }, [open, browserOpen, centerMode, requestedPanelView, panelViewRevision]);
+
+  useEffect(() => {
+    if ((centerMode === 'workflows' || centerMode === 'automations') && activeTab === 'inspector') {
+      setPanelView('review');
+    }
+  }, [centerMode, activeTab]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (launcherRef.current && !launcherRef.current.contains(e.target as Node)) {
-        setLauncherOpen(false);
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', onPointerDown);
     return () => window.removeEventListener('mousedown', onPointerDown);
-  }, [launcherOpen]);
-
-  useEffect(() => {
-    if (!open && isFullscreen) setIsFullscreen(false);
-  }, [open, isFullscreen]);
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!isFullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        setIsFullscreen(false);
+        if (onToggleFullscreen) onToggleFullscreen();
+        else setLocalFullscreen(false);
         requestAnimationFrame(() => fullscreenBtnRef.current?.focus());
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isFullscreen]);
+  }, [isFullscreen, onToggleFullscreen]);
 
-  // Herdr tab: Quick Spawn + Broadcast + 13-CLI Engine Matrix
+  // Workspace Files state (for Omni-Bar search & Open File view)
+  const currentProjectId = context.currentProject?.id;
+  const currentRepoId = context.primaryRepo?.id;
+  const [workspaceFiles, setWorkspaceFiles] = useState<Array<{ path: string; size: number }>>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesAttached, setFilesAttached] = useState(true);
+  const [fileFilter, setFileFilter] = useState('');
+
+  useEffect(() => {
+    const shouldFetch =
+      open && (panelView === 'open_file' || (panelView === 'home' && omniQuery.trim().length >= 2));
+    if (!shouldFetch) return;
+    let active = true;
+    setFilesLoading(true);
+    void api
+      .getWorkspaceFiles(currentProjectId, currentRepoId)
+      .then((res) => {
+        if (!active) return;
+        setFilesAttached(res.attached !== false);
+        setWorkspaceFiles(res.files ?? []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setWorkspaceFiles([]);
+      })
+      .finally(() => {
+        if (active) setFilesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, panelView, omniQuery, currentProjectId, currentRepoId]);
+
+  // Ephemeral Side Question state (real Kepler Central Brain query without polluting main conversation)
+  const [sideQInput, setSideQInput] = useState('');
+  const [sideQMessages, setSideQMessages] = useState<SideQuestionMessage[]>([]);
+  const [sideQStreaming, setSideQStreaming] = useState(false);
+  const [sideQLiveDelta, setSideQLiveDelta] = useState('');
+  const [sideQSessionId, setSideQSessionId] = useState<string | null>(null);
+  const sideQAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      sideQAbortRef.current?.abort();
+    };
+  }, []);
+
+  async function askSideQuestion(questionText: string): Promise<void> {
+    const trimmed = questionText.trim();
+    if (!trimmed || sideQStreaming) return;
+    setSideQInput('');
+    setPanelView('side_question');
+    setSideQMessages((prev) => [...prev, { id: `sq-u-${Date.now()}`, role: 'user', content: trimmed }]);
+    setSideQStreaming(true);
+    setSideQLiveDelta('');
+
+    try {
+      let sid = sideQSessionId;
+      if (!sid) {
+        const created = await api.createBrainSession({
+          title: `Side Question · ${trimmed.slice(0, 42)}`,
+          projectId: currentProjectId,
+        });
+        sid = created.session.id;
+        setSideQSessionId(sid);
+      }
+
+      sideQAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      sideQAbortRef.current = ctrl;
+
+      await streamBrainTurn(
+        {
+          sessionId: sid,
+          prompt: trimmed,
+          projectId: currentProjectId,
+          repositoryId: currentRepoId,
+          verticalId: selectedVerticalId || undefined,
+          mode: 'plan',
+          includeBestPractices: true,
+        },
+        {
+          onDelta: (delta) => setSideQLiveDelta((prev) => prev + delta),
+          onDone: (turn) => {
+            setSideQLiveDelta('');
+            setSideQMessages((prev) => [
+              ...prev,
+              { id: turn.id || `sq-a-${Date.now()}`, role: 'assistant', content: turn.content },
+            ]);
+            setSideQStreaming(false);
+          },
+          onError: (errMsg) => {
+            setSideQLiveDelta('');
+            setSideQMessages((prev) => [
+              ...prev,
+              { id: `sq-e-${Date.now()}`, role: 'assistant', content: `Error: ${errMsg}` },
+            ]);
+            setSideQStreaming(false);
+          },
+        },
+        ctrl.signal,
+      );
+      setSideQStreaming(false);
+    } catch (err) {
+      setSideQLiveDelta('');
+      setSideQMessages((prev) => [
+        ...prev,
+        {
+          id: `sq-e-${Date.now()}`,
+          role: 'assistant',
+          content: err instanceof Error ? err.message : 'Side question failed.',
+        },
+      ]);
+      setSideQStreaming(false);
+    }
+  }
+
+  // Herdr Subagent Management state
   const [showSpawnForm, setShowSpawnForm] = useState(false);
   const [showCliMatrix, setShowCliMatrix] = useState(false);
   const [spawnVerticalId, setSpawnVerticalId] = useState<string>(selectedVerticalId || verticals[0]?.id || '');
@@ -224,13 +425,11 @@ export function KeplerRightSidebar({
   const [reconciling, setReconciling] = useState(false);
   const [broadcastInput, setBroadcastInput] = useState('');
   const [broadcasting, setBroadcasting] = useState(false);
-
-  // Inline quick message to any live Herdr pane
   const [paneInputs, setPaneInputs] = useState<Record<string, string>>({});
   const [sendingPaneId, setSendingPaneId] = useState<string | null>(null);
   const [expandedPaneId, setExpandedPaneId] = useState<string | null>(null);
 
-  // Isolated Git Worktrees (parallel agent execution)
+  // Isolated Git Worktrees
   const [showWorktrees, setShowWorktrees] = useState(false);
   const [worktrees, setWorktrees] = useState<ClientGitWorktree[]>([]);
   const [worktreeBranch, setWorktreeBranch] = useState('');
@@ -245,9 +444,8 @@ export function KeplerRightSidebar({
     commitCount: number;
   } | null>(null);
 
-  const currentProjectId = context.currentProject?.id;
   useEffect(() => {
-    if (!showWorktrees || activeTab !== 'herdr') return;
+    if (!showWorktrees || panelView !== 'subagents') return;
     let active = true;
     void api
       .listWorkspaceWorktrees(currentProjectId)
@@ -260,7 +458,15 @@ export function KeplerRightSidebar({
     return () => {
       active = false;
     };
-  }, [showWorktrees, activeTab, currentProjectId]);
+  }, [showWorktrees, panelView, currentProjectId]);
+
+  useEffect(() => {
+    if (selectedVerticalId) {
+      setSpawnVerticalId(selectedVerticalId);
+      const bound = verticalCliBindings[selectedVerticalId];
+      if (bound) setSpawnCliId(bound);
+    }
+  }, [selectedVerticalId, verticalCliBindings]);
 
   async function handleCreateWorktree(e: FormEvent): Promise<void> {
     e.preventDefault();
@@ -334,39 +540,6 @@ export function KeplerRightSidebar({
     }
   }
 
-  // Brain tab: Memory rule authoring + Inline Quick Task creation
-  const [showMemoryForm, setShowMemoryForm] = useState(false);
-  const [memTitle, setMemTitle] = useState('');
-  const [memContent, setMemContent] = useState('');
-  const [savingMem, setSavingMem] = useState(false);
-  const [showTaskForm, setShowTaskForm] = useState(false);
-  const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [savingTask, setSavingTask] = useState(false);
-
-  // Market tab: Skills, Tool Policy Gates, & Live MCP Search
-  const [marketSub, setMarketSub] = useState<MarketSubTab>('skills');
-  const [marketFilter, setMarketFilter] = useState('');
-  const [installingSlug, setInstallingSlug] = useState<string | null>(null);
-  const [togglingToolKey, setTogglingToolKey] = useState<string | null>(null);
-  const [mcpQuery, setMcpQuery] = useState('');
-  const [mcpResults, setMcpResults] = useState<McpRegistryEntry[]>([]);
-  const [mcpSearching, setMcpSearching] = useState(false);
-
-  useEffect(() => {
-    if (selectedVerticalId) {
-      setSpawnVerticalId(selectedVerticalId);
-      const bound = verticalCliBindings[selectedVerticalId];
-      if (bound) setSpawnCliId(bound);
-    }
-  }, [selectedVerticalId, verticalCliBindings]);
-
-  const installedSlugs = useMemo(() => new Set(skills.map((s) => s.slug)), [skills]);
-  const filteredInstalledSkills = useMemo(() => filterSkillCatalog(skills, marketFilter), [skills, marketFilter]);
-  const filteredCuratedSkills = useMemo(
-    () => filterSkillCatalog(CURATED_KEPLER_SKILLS, marketFilter).filter((s) => !installedSlugs.has(s.slug)),
-    [marketFilter, installedSlugs],
-  );
-
   async function handleQuickSpawnPane(e: FormEvent): Promise<void> {
     e.preventDefault();
     if (!canManage) return;
@@ -391,9 +564,7 @@ export function KeplerRightSidebar({
       setShowSpawnForm(false);
       await onRefreshHerdrAndGovernor();
       onFocusSession(res.session);
-      onToast(
-        `Spawned ${res.session.cliName} pane (${res.session.paneId})${res.session.machineLabel ? ` on @${res.session.machineLabel}` : ''}`,
-      );
+      onToast(`Spawned ${res.session.cliName} pane (${res.session.paneId})`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to spawn Herdr pane');
     } finally {
@@ -475,324 +646,316 @@ export function KeplerRightSidebar({
     }
   }
 
-  async function handleAddMemoryRule(e: FormEvent): Promise<void> {
-    e.preventDefault();
-    if (!memTitle.trim() || !memContent.trim()) return;
-    setSavingMem(true);
-    try {
-      await api.createMemoryEntry({
-        title: memTitle.trim(),
-        content: memContent.trim(),
-        type: 'architecture_decision',
-        scope: context.currentProject ? 'project' : 'organization',
-        projectId: context.currentProject?.id,
-        verticalId: selectedVerticalId || undefined,
-        tags: ['central-brain', 'rule'],
+  // Derive Subagents list (live/stopped Herdr sessions + custom registered agents)
+  type SubagentEntry = {
+    id: string;
+    label: string;
+    status: 'running' | 'failed' | 'done' | 'ready';
+    kind: 'session' | 'agent';
+    session?: HerdrSession;
+    agent?: Agent;
+  };
+
+  const subagentEntries = useMemo<SubagentEntry[]>(() => {
+    const entries: SubagentEntry[] = [];
+    const seenSessionIds = new Set<string>();
+    const allSessions = [...context.activeSessions, ...herdrSessions];
+    for (const s of allSessions) {
+      if (seenSessionIds.has(s.id)) continue;
+      seenSessionIds.add(s.id);
+      if (currentProjectId && s.projectId && s.projectId !== currentProjectId) continue;
+      entries.push({
+        id: `sess-${s.id}`,
+        label: s.title || `${s.cliName} · ${s.paneId}`,
+        status: s.state === 'running' || s.state === 'awaiting_input' ? 'running' : s.state === 'failed' ? 'failed' : 'done',
+        kind: 'session',
+        session: s,
       });
-      setMemTitle('');
-      setMemContent('');
-      setShowMemoryForm(false);
-      await onRefreshAll();
-      onToast('Saved rule to Central Brain memory.');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to store memory rule');
-    } finally {
-      setSavingMem(false);
     }
-  }
-
-  async function handleCreateQuickTask(e: FormEvent): Promise<void> {
-    e.preventDefault();
-    const title = newTaskTitle.trim();
-    if (!title || !context.currentProject) return;
-    setSavingTask(true);
-    try {
-      await api.createTask({
-        projectId: context.currentProject.id,
-        title,
-        priority: 'high',
-        status: 'todo',
+    for (const ag of context.projectAgents) {
+      entries.push({
+        id: `agent-${ag.id}`,
+        label: ag.name,
+        status: ag.status === 'running' ? 'running' : ag.status === 'error' ? 'failed' : 'ready',
+        kind: 'agent',
+        agent: ag,
       });
-      setNewTaskTitle('');
-      setShowTaskForm(false);
-      await onRefreshAll();
-      onToast(`Added task "${title}"`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to create task');
-    } finally {
-      setSavingTask(false);
     }
-  }
+    return entries;
+  }, [context.activeSessions, herdrSessions, context.projectAgents, currentProjectId]);
 
-  async function handleInstallBlueprint(bp: CuratedSkillBlueprint): Promise<void> {
-    setInstallingSlug(bp.slug);
-    try {
-      const res = await api.ingestAgentSkill({
-        slug: bp.slug,
-        name: bp.name,
-        description: bp.description,
-        version: bp.version,
-        category: bp.category,
-        sourceType: 'local_skill_md',
-        markdownBody: bp.markdownBody,
+  // Derive Background Tasks list (real workflows, runs, mandates, tasks)
+  type BackgroundTaskEntry = {
+    id: string;
+    label: string;
+    status: 'running' | 'failed' | 'done';
+    actionKind: 'workflow' | 'session' | 'automations';
+    targetId?: string;
+    session?: HerdrSession;
+  };
+
+  const backgroundTasks = useMemo<BackgroundTaskEntry[]>(() => {
+    const list: BackgroundTaskEntry[] = [];
+    const seen = new Set<string>();
+
+    const allRuns = runs.length > 0 ? runs : context.projectRuns;
+    for (const r of allRuns) {
+      if (currentProjectId && r.projectId && r.projectId !== currentProjectId) continue;
+      const key = `run-${r.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: key,
+        label: r.summary || `Agent Run ${r.id}`,
+        status: r.status === 'running' || r.status === 'queued' ? 'running' : r.status === 'failed' ? 'failed' : 'done',
+        actionKind: 'automations',
       });
-      if (canGovern && res.skill.trustStatus !== 'approved') {
-        await api.reviewAgentSkill(res.skill.id, 'approve');
-      }
-      await onRefreshHerdrAndGovernor();
-      onToast(`Installed skill "${bp.name}"`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Skill install failed');
-    } finally {
-      setInstallingSlug(null);
     }
-  }
 
-  async function handleToggleToolPolicy(capId: string, toolName: string, allowed: boolean): Promise<void> {
-    const key = `${capId}:${toolName}`;
-    setTogglingToolKey(key);
-    try {
-      await api.updateCapabilityToolPolicy(capId, toolName, { allowedByPolicy: allowed });
-      await onRefreshHerdrAndGovernor();
-      onToast(`${toolName} ${allowed ? 'allowed' : 'blocked'} by policy.`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Policy update failed');
-    } finally {
-      setTogglingToolKey(null);
+    for (const wf of workflows) {
+      if (currentProjectId && wf.projectId && wf.projectId !== currentProjectId) continue;
+      const key = `wf-${wf.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: key,
+        label: wf.title,
+        status:
+          wf.currentStage === 'failed'
+            ? 'failed'
+            : wf.currentStage === 'completed' || wf.currentStage === 'memory_updated'
+              ? 'done'
+              : 'running',
+        actionKind: 'workflow',
+        targetId: wf.id,
+      });
     }
-  }
 
-  async function handleSearchMcp(e: FormEvent): Promise<void> {
+    for (const m of mandates) {
+      const key = `mandate-${m.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: key,
+        label: m.title || m.repositoryFullName,
+        status: m.status === 'halted_budget' ? 'failed' : m.status === 'active' ? 'running' : 'done',
+        actionKind: 'automations',
+      });
+    }
+
+    for (const t of context.projectTasks) {
+      const key = `task-${t.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: key,
+        label: t.title,
+        status: t.status === 'blocked' ? 'failed' : t.status === 'done' ? 'done' : 'running',
+        actionKind: 'automations',
+      });
+    }
+
+    return list;
+  }, [runs, context.projectRuns, workflows, mandates, context.projectTasks, currentProjectId]);
+
+  const queryNorm = omniQuery.trim().toLowerCase();
+
+  const launcherActions = useMemo(
+    () => [
+      {
+        id: 'review',
+        label: 'Review',
+        icon: FileText,
+        onSelect: () => {
+          onChangeTab('inspector');
+          setPanelView('review');
+        },
+      },
+      {
+        id: 'open_file',
+        label: 'Open File',
+        icon: FileCode2,
+        onSelect: () => {
+          setFileFilter(omniQuery);
+          setPanelView('open_file');
+        },
+      },
+      {
+        id: 'terminal',
+        label: 'Terminal',
+        icon: Terminal,
+        onSelect: () => onOpenTerminal(),
+      },
+      {
+        id: 'browser',
+        label: 'Browser',
+        icon: Globe,
+        onSelect: () => {
+          if (onOpenBrowser) onOpenBrowser();
+          else onToast('Browser surface unavailable.');
+        },
+      },
+      {
+        id: 'side_question',
+        label: 'Side Question',
+        icon: MessageSquarePlus,
+        onSelect: () => setPanelView('side_question'),
+      },
+      {
+        id: 'plugins',
+        label: 'Plugins',
+        icon: Puzzle,
+        hasChevron: true,
+        onSelect: () => onOpenMarket(),
+      },
+    ],
+    [onChangeTab, onOpenTerminal, onOpenBrowser, onOpenMarket, onToast, omniQuery],
+  );
+
+  const filteredActions = useMemo(
+    () => (queryNorm ? launcherActions.filter((a) => a.label.toLowerCase().includes(queryNorm)) : launcherActions),
+    [launcherActions, queryNorm],
+  );
+
+  const filteredSubagents = useMemo(
+    () => (queryNorm ? subagentEntries.filter((s) => s.label.toLowerCase().includes(queryNorm)) : subagentEntries),
+    [subagentEntries, queryNorm],
+  );
+
+  const filteredTasks = useMemo(
+    () => (queryNorm ? backgroundTasks.filter((t) => t.label.toLowerCase().includes(queryNorm)) : backgroundTasks),
+    [backgroundTasks, queryNorm],
+  );
+
+  const matchedFiles = useMemo(() => {
+    const q = (panelView === 'open_file' ? fileFilter : omniQuery).trim().toLowerCase();
+    const source = workspaceFiles;
+    if (!q) return source.slice(0, 60);
+    return source.filter((f) => f.path.toLowerCase().includes(q)).slice(0, 60);
+  }, [workspaceFiles, panelView, fileFilter, omniQuery]);
+
+  const handleOmniSubmit = (e: FormEvent) => {
     e.preventDefault();
-    setMcpSearching(true);
-    try {
-      const res = await api.searchMcpRegistry(mcpQuery.trim());
-      setMcpResults(res.entries || []);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'MCP search failed');
-    } finally {
-      setMcpSearching(false);
-    }
-  }
+    const raw = omniQuery.trim();
+    if (!raw) return;
 
-  async function handleDecideApproval(id: string, decision: 'approved' | 'rejected'): Promise<void> {
-    setDecidingId(id);
-    try {
-      await api.decideApproval(id, { decision });
-      await onRefreshAll();
-      onToast(`Approval ${decision}.`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Approval update failed');
-    } finally {
-      setDecidingId(null);
-    }
-  }
-
-  async function handleToggleTask(task: Task): Promise<void> {
-    const nextStatus: TaskStatus = task.status === 'done' ? 'in_progress' : 'done';
-    setUpdatingTaskId(task.id);
-    try {
-      await api.updateTask(task.id, { status: nextStatus });
-      await onRefreshAll();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Task update failed');
-    } finally {
-      setUpdatingTaskId(null);
-    }
-  }
-
-  async function handleTogglePluginItem(plugin: InstalledPlugin): Promise<void> {
-    setTogglingPluginId(plugin.id);
-    try {
-      if (onTogglePlugin) {
-        await onTogglePlugin(plugin);
-      } else {
-        await api.updateStorePlugin(plugin.id, { enabled: !plugin.enabled });
-        await onRefreshHerdrAndGovernor();
-        onToast(`${plugin.name} ${plugin.enabled ? 'disabled' : 'enabled'}.`);
+    const urlCandidate = normalizeUrlCandidate(raw);
+    if (urlCandidate) {
+      setOmniQuery('');
+      if (onOpenBrowser) {
+        onOpenBrowser(urlCandidate);
       }
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to toggle plugin');
-    } finally {
-      setTogglingPluginId(null);
+      return;
     }
-  }
 
-  async function handleToggleMcpItem(server: InstalledMcpServer): Promise<void> {
-    setTogglingMcpId(server.id);
-    try {
-      if (onToggleMcpServer) {
-        await onToggleMcpServer(server);
-      } else {
-        await api.updateStoreMcpServer(server.id, { enabled: !server.enabled });
-        await onRefreshHerdrAndGovernor();
-        onToast(`${server.name} ${server.enabled ? 'paused' : 'enabled'}.`);
-      }
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to toggle MCP server');
-    } finally {
-      setTogglingMcpId(null);
+    if (filteredActions.length === 1) {
+      filteredActions[0].onSelect();
+      return;
     }
-  }
 
-  async function handleProbeMcpItem(server: InstalledMcpServer): Promise<void> {
-    setProbingMcpId(server.id);
-    try {
-      if (onProbeMcpServer) {
-        await onProbeMcpServer(server);
-      } else {
-        const res = await api.probeStoreMcpServer(server.id);
-        await onRefreshHerdrAndGovernor();
-        onToast(
-          res.ok
-            ? `${server.name} connected${res.latencyMs ? ` (${res.latencyMs}ms)` : ''}`
-            : `${server.name}: ${res.server.lastError || 'probe failed'}`,
-        );
-      }
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to probe MCP server');
-    } finally {
-      setProbingMcpId(null);
+    if (matchedFiles.length > 0 && raw.includes('.')) {
+      const firstFile = matchedFiles[0];
+      if (onOpenFile) onOpenFile(firstFile.path);
+      else onOpenEditor(context.primaryRepo?.localPath);
+      return;
     }
-  }
+
+    if (filteredSubagents.length === 1 && filteredSubagents[0].session) {
+      setExpandedPaneId(filteredSubagents[0].session.id);
+      setPanelView('subagents');
+      return;
+    }
+
+    setOmniQuery('');
+    void askSideQuestion(raw);
+  };
 
   if (browserOpen && open) {
+    const enhancedBrowser = isValidElement(browserContent)
+      ? cloneElement(
+          browserContent as ReactElement<{
+            isFullscreen?: boolean;
+            onToggleFullscreen?: () => void;
+            onBackToLauncher?: () => void;
+          }>,
+          {
+            isFullscreen,
+            onToggleFullscreen: toggleFullscreen,
+            onBackToLauncher: () => {
+              if (onCloseBrowser) onCloseBrowser();
+              setPanelView('home');
+            },
+          },
+        )
+      : browserContent;
+
     return (
-      <aside className="kp-right kp-ag-right open" style={{ width }} aria-label="Workspace preview browser">
-        {browserContent}
+      <aside
+        className={`kp-right kp-ag-right open kp-ag-right-browser${isFullscreen ? ' is-fullscreen' : ''}`}
+        style={{ width: isFullscreen ? '100%' : width }}
+        aria-label="Kepler Embedded Browser"
+      >
+        {enhancedBrowser}
       </aside>
     );
   }
 
-  const showWorkflowProperties = centerMode === 'workflows' && activeTab === 'inspector';
-  const connectedIntegrations = integrations.filter((i) => i.status === 'connected');
-  const mcpIntegration = integrations.find((i) => i.id === 'mcp');
-  const activeVertical = verticals.find((v) => v.id === selectedVerticalId) || verticals[0] || null;
-  const activeCliId = activeVertical ? verticalCliBindings[activeVertical.id] || 'claude-code' : 'claude-code';
+  const activeVertical = verticals.find((v) => v.id === selectedVerticalId) ?? verticals[0];
+  const activeCliId = (activeVertical ? verticalCliBindings[activeVertical.id] : undefined) || 'claude-code';
   const activeCliProfile = herdrCatalog.find((c) => c.id === activeCliId);
-  const taskProgressPct =
-    context.projectTasks.length > 0
-      ? Math.round((context.doneTaskCount / context.projectTasks.length) * 100)
-      : 0;
+  const showWorkflowProperties =
+    (centerMode === 'workflows' || centerMode === 'automations') && panelView === 'review';
+
+  const visibleSubagents = showAllSubagents || queryNorm ? filteredSubagents : filteredSubagents.slice(0, 4);
+  const visibleTasks = showAllTasks || queryNorm ? filteredTasks : filteredTasks.slice(0, 4);
+
+  const subviewTitle =
+    panelView === 'review'
+      ? 'Review'
+      : panelView === 'open_file'
+        ? 'Open File'
+        : panelView === 'side_question'
+          ? 'Side Question'
+          : panelView === 'subagents'
+            ? `Subagents (${subagentEntries.length})`
+            : panelView === 'tasks'
+              ? `Background Tasks (${backgroundTasks.length})`
+              : '';
 
   return (
     <aside
       className={`kp-right kp-ag-right ${open ? 'open' : 'collapsed'}${isFullscreen ? ' is-fullscreen' : ''}`}
       style={{ width: open ? (isFullscreen ? '100%' : width) : 0 }}
       aria-hidden={!open}
-      aria-label="Review, Agents, Brain, and Skills panel"
+      aria-label="Kepler Right Panel"
     >
-      {/* 1. Flush Underline Tab Bar with + Quick Launcher, Fullscreen & Close */}
-      <header className="kp-ag-right-head">
-        <div className="kp-ag-right-tabs" role="tablist" aria-label="Right panel tabs" style={{ overflowX: 'auto' }}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'inspector'}
-            className={`kp-ag-tab ${activeTab === 'inspector' ? 'active' : ''}`}
-            onClick={() => onChangeTab('inspector')}
-          >
-            <span>Review</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'herdr'}
-            className={`kp-ag-tab ${activeTab === 'herdr' ? 'active' : ''}`}
-            onClick={() => onChangeTab('herdr')}
-          >
-            <span>Agents</span>
-            {context.activeSessions.length > 0 && <span className="kp-ag-tab-dot ok kp-ag-pulse" aria-hidden="true" />}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'plugins'}
-            className={`kp-ag-tab ${activeTab === 'plugins' ? 'active' : ''}`}
-            onClick={() => onChangeTab('plugins')}
-          >
-            <span>Plugins</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'brain'}
-            className={`kp-ag-tab ${activeTab === 'brain' ? 'active' : ''}`}
-            onClick={() => onChangeTab('brain')}
-          >
-            <span>Brain</span>
-            {context.totalPendingApprovals > 0 && <span className="kp-ag-tab-dot warn" aria-hidden="true" />}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'market'}
-            className={`kp-ag-tab ${activeTab === 'market' ? 'active' : ''}`}
-            onClick={() => onChangeTab('market')}
-          >
-            <span>Skills</span>
-          </button>
-        </div>
+      {/* Top Micro-Chrome: Hidden clutter on Home, crisp < Back on Subviews */}
+      <div className={`kp-ag-right-top ${panelView === 'home' ? 'is-home' : ''}`}>
+        {panelView !== 'home' ? (
+          <div className="kp-ag-right-top-left">
+            <button
+              type="button"
+              className="kp-ag-right-back"
+              onClick={() => setPanelView('home')}
+              aria-label="Back to right panel launcher"
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              <span>{subviewTitle}</span>
+            </button>
+          </div>
+        ) : (
+          <span />
+        )}
 
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, position: 'relative' }} ref={launcherRef}>
-          <button
-            type="button"
-            className={`ag-icon-btn ${launcherOpen ? 'active' : ''}`}
-            onClick={() => setLauncherOpen((v) => !v)}
-            aria-label="Open panel launcher"
-            aria-expanded={launcherOpen}
-            title="Switch or launch workspace surface"
-          >
-            <Plus size={14} aria-hidden="true" />
-          </button>
-          {launcherOpen && (
-            <div className="ag-menu-popover" style={{ right: 0, left: 'auto', top: 'calc(100% + 6px)', minWidth: 210 }} role="menu">
-              <div className="ag-menu-head">Open Surface</div>
-              <button type="button" className="ag-menu-item" onClick={() => { onChangeTab('inspector'); setLauncherOpen(false); }}>
-                <span>Review &amp; File Diffs</span>
-                <FileCode2 size={13} />
-              </button>
-              <button type="button" className="ag-menu-item" onClick={() => { onChangeTab('herdr'); setLauncherOpen(false); }}>
-                <span>Subagents &amp; Worktrees</span>
-                <Bot size={13} />
-              </button>
-              <button type="button" className="ag-menu-item" onClick={() => { onChangeTab('plugins'); setLauncherOpen(false); }}>
-                <span>Plugins &amp; MCP Servers</span>
-                <Puzzle size={13} />
-              </button>
-              <button type="button" className="ag-menu-item" onClick={() => { onChangeTab('brain'); setLauncherOpen(false); }}>
-                <span>Central Brain &amp; Rules</span>
-                <Brain size={13} />
-              </button>
-              <div className="ag-menu-divider" />
-              <button type="button" className="ag-menu-item" onClick={() => { onOpenEditor(context.primaryRepo?.localPath); setLauncherOpen(false); }}>
-                <span>Code Editor</span>
-                <FileCode2 size={13} />
-              </button>
-              <button type="button" className="ag-menu-item" onClick={() => { onOpenTerminal(); setLauncherOpen(false); }}>
-                <span>Interactive Terminal</span>
-                <Terminal size={13} />
-              </button>
-              {onOpenBrowser && (
-                <button type="button" className="ag-menu-item" onClick={() => { onOpenBrowser(); setLauncherOpen(false); }}>
-                  <span>Live App Browser</span>
-                  <Eye size={13} />
-                </button>
-              )}
-              <button type="button" className="ag-menu-item" onClick={() => { onOpenAgentStudio('agent'); setLauncherOpen(false); }}>
-                <span>New Custom Agent</span>
-                <Sparkles size={13} />
-              </button>
-            </div>
-          )}
+        <div className="kp-ag-right-top-actions">
           <button
             ref={fullscreenBtnRef}
             type="button"
             className="ag-icon-btn"
-            onClick={() => setIsFullscreen((v) => !v)}
-            aria-label={isFullscreen ? 'Exit fullscreen panel' : 'Expand panel to fullscreen'}
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? 'Exit fullscreen panel' : 'Maximize panel'}
             aria-pressed={isFullscreen}
-            title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Expand panel'}
+            title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Maximize panel'}
           >
             {isFullscreen ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
           </button>
@@ -800,18 +963,18 @@ export function KeplerRightSidebar({
             type="button"
             className="ag-icon-btn"
             onClick={() => {
-              setIsFullscreen(false);
+              setLocalFullscreen(false);
               onClose();
             }}
-            aria-label="Close side panel"
+            aria-label="Close right panel"
             title="Close panel (Cmd+.)"
           >
             <PanelRightClose size={14} aria-hidden="true" />
           </button>
         </div>
-      </header>
+      </div>
 
-      {/* Workflow Properties Portal Host */}
+      {/* Workflow Properties Portal Host (Automations Workflow Studio) */}
       {workflowsOpened && (
         <div
           className="kp-right-scroll kepler-properties-dock"
@@ -820,10 +983,485 @@ export function KeplerRightSidebar({
         />
       )}
 
-      {/* TAB 1: HERDR CENTRALIZED COMMAND DECK */}
-      {activeTab === 'herdr' && (
+      {/* VIEW 1: ANTIGRAVITY LAUNCHER HOME */}
+      {panelView === 'home' && !showWorkflowProperties && (
+        <div className="kp-ag-launcher-scroll">
+          <div className="kp-ag-launcher">
+            {/* Pill Search / URL Omni-Bar + More Menu */}
+            <div className="kp-ag-omni-row" ref={menuRef}>
+              <form className="kp-ag-omni-pill" onSubmit={handleOmniSubmit}>
+                <Search size={15} className="kp-ag-omni-ico" aria-hidden="true" />
+                <input
+                  type="text"
+                  aria-label="Search or enter a URL"
+                  placeholder="Search or enter a URL"
+                  value={omniQuery}
+                  onChange={(e) => setOmniQuery(e.target.value)}
+                />
+                {omniQuery && (
+                  <button
+                    type="button"
+                    className="kp-ag-omni-clear"
+                    aria-label="Clear search"
+                    onClick={() => setOmniQuery('')}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </form>
+
+              <button
+                type="button"
+                className={`kp-ag-omni-more ${menuOpen ? 'active' : ''}`}
+                aria-label="More workspace panel actions"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((v) => !v)}
+              >
+                <MoreVertical size={15} aria-hidden="true" />
+              </button>
+
+              {menuOpen && (
+                <div
+                  className="ag-menu-popover"
+                  style={{ right: 0, left: 'auto', top: 'calc(100% + 6px)', minWidth: 224 }}
+                  role="menu"
+                >
+                  <div className="ag-menu-head">Right Panel Actions</div>
+                  <button
+                    type="button"
+                    className="ag-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onChangeTab('inspector');
+                      setPanelView('review');
+                    }}
+                  >
+                    <span>Review &amp; Artifacts</span>
+                    <FileText size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="ag-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setPanelView('subagents');
+                    }}
+                  >
+                    <span>Manage Subagents &amp; Worktrees</span>
+                    <Bot size={13} />
+                  </button>
+                  {canManage && onSpawnSquad && (
+                    <button
+                      type="button"
+                      className="ag-menu-item"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onSpawnSquad();
+                      }}
+                    >
+                      <span>Spawn 3-Agent Squad</span>
+                      <Zap size={13} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ag-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenAgentStudio('agent');
+                    }}
+                  >
+                    <span>New Custom Agent</span>
+                    <Sparkles size={13} />
+                  </button>
+                  <div className="ag-menu-divider" />
+                  <button
+                    type="button"
+                    className="ag-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onNavigateView('approvals');
+                    }}
+                  >
+                    <span>
+                      Approvals
+                      {context.totalPendingApprovals > 0 ? ` (${context.totalPendingApprovals})` : ''}
+                    </span>
+                    <ShieldCheck size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 6 Clean Borderless Antigravity Actions */}
+            {filteredActions.length > 0 && (
+              <nav className="kp-ag-launcher-actions" aria-label="Workspace quick actions">
+                {filteredActions.map((act) => {
+                  const Icon = act.icon;
+                  return (
+                    <button
+                      key={act.id}
+                      type="button"
+                      className="kp-ag-launcher-row"
+                      onClick={act.onSelect}
+                    >
+                      <span className="kp-ag-launcher-row-left">
+                        <Icon size={15} aria-hidden="true" />
+                        <span>{act.label}</span>
+                      </span>
+                      {act.hasChevron && (
+                        <ChevronRight size={14} className="kp-ag-launcher-chev" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
+
+            {/* Instant Workspace File Matches when typing in Omni-Bar */}
+            {queryNorm.length >= 2 && matchedFiles.length > 0 && (
+              <section className="kp-ag-launcher-group" aria-label="Matching workspace files">
+                <div className="kp-ag-launcher-head">
+                  <span className="kp-ag-launcher-title">Files</span>
+                  <span className="kp-ag-count-chip">{matchedFiles.length}</span>
+                </div>
+                <div className="kp-ag-launcher-list">
+                  {matchedFiles.slice(0, 4).map((file) => (
+                    <button
+                      key={file.path}
+                      type="button"
+                      className="kp-ag-launcher-subrow"
+                      onClick={() => {
+                        if (onOpenFile) onOpenFile(file.path);
+                        else onOpenEditor(context.primaryRepo?.localPath);
+                      }}
+                    >
+                      <FileCode2 size={14} className="kp-ag-subrow-ico" aria-hidden="true" />
+                      <span className="kp-ag-truncate">{file.path}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Subagents Group (4 clean rows + See all) */}
+            <section className="kp-ag-launcher-group" aria-label="Subagents">
+              <div className="kp-ag-launcher-head">
+                <div className="kp-ag-launcher-title-row">
+                  <span className="kp-ag-launcher-title">Subagents</span>
+                  <span className="kp-ag-count-chip">{filteredSubagents.length}</span>
+                </div>
+                <div className="kp-ag-launcher-head-hover">
+                  {canManage && (
+                    <button
+                      type="button"
+                      className="kp-ag-text-micro"
+                      onClick={() => {
+                        setShowSpawnForm(true);
+                        setPanelView('subagents');
+                      }}
+                    >
+                      + Spawn
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="kp-ag-text-micro"
+                    onClick={() => setPanelView('subagents')}
+                  >
+                    Manage
+                  </button>
+                </div>
+              </div>
+
+              {visibleSubagents.length === 0 ? (
+                <button
+                  type="button"
+                  className="kp-ag-launcher-subrow muted"
+                  onClick={() => {
+                    setShowSpawnForm(true);
+                    setPanelView('subagents');
+                  }}
+                >
+                  <Plus size={14} className="kp-ag-subrow-ico" aria-hidden="true" />
+                  <span>No active subagents — click to spawn on Herdr</span>
+                </button>
+              ) : (
+                <div className="kp-ag-launcher-list">
+                  {visibleSubagents.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="kp-ag-launcher-subrow"
+                      onClick={() => {
+                        if (item.session) {
+                          setExpandedPaneId(item.session.id);
+                          setPanelView('subagents');
+                        } else if (item.agent && canManage && onQuickLaunchAgent) {
+                          onQuickLaunchAgent(item.agent);
+                        } else {
+                          setPanelView('subagents');
+                        }
+                      }}
+                    >
+                      {item.status === 'running' ? (
+                        <Loader2 size={14} className="kp-ag-subrow-ico kp-spin live" aria-hidden="true" />
+                      ) : item.status === 'failed' ? (
+                        <AlertCircle size={14} className="kp-ag-subrow-ico danger" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 size={14} className="kp-ag-subrow-ico" aria-hidden="true" />
+                      )}
+                      <span className="kp-ag-truncate">{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {(filteredSubagents.length > 4 || showAllSubagents) && (
+                <div className="kp-ag-launcher-more-row">
+                  <button
+                    type="button"
+                    className="kp-ag-see-all"
+                    onClick={() => setShowAllSubagents((v) => !v)}
+                  >
+                    {showAllSubagents ? 'Show less' : 'See all'}
+                  </button>
+                  {showAllSubagents && (
+                    <button
+                      type="button"
+                      className="kp-ag-see-all"
+                      onClick={() => setPanelView('subagents')}
+                    >
+                      Open Herdr console
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Background Tasks Group (4 clean rows + See all) */}
+            <section className="kp-ag-launcher-group" aria-label="Background Tasks">
+              <div className="kp-ag-launcher-head">
+                <div className="kp-ag-launcher-title-row">
+                  <span className="kp-ag-launcher-title">Background Tasks</span>
+                  <span className="kp-ag-count-chip">{filteredTasks.length}</span>
+                </div>
+                <div className="kp-ag-launcher-head-hover">
+                  <button
+                    type="button"
+                    className="kp-ag-text-micro"
+                    onClick={() => setPanelView('tasks')}
+                  >
+                    Inspect
+                  </button>
+                </div>
+              </div>
+
+              {visibleTasks.length === 0 ? (
+                <button
+                  type="button"
+                  className="kp-ag-launcher-subrow muted"
+                  onClick={() => onNavigateView('automations')}
+                >
+                  <Terminal size={14} className="kp-ag-subrow-ico" aria-hidden="true" />
+                  <span>No background tasks yet — view Automations</span>
+                </button>
+              ) : (
+                <div className="kp-ag-launcher-list">
+                  {visibleTasks.map((task) => (
+                    <button
+                      key={task.id}
+                      type="button"
+                      className="kp-ag-launcher-subrow"
+                      onClick={() => {
+                        if (task.actionKind === 'workflow' && task.targetId && onOpenWorkflowOrPlan) {
+                          onOpenWorkflowOrPlan('workflow', task.targetId);
+                        } else if (task.session) {
+                          onFocusSession(task.session);
+                        } else {
+                          onNavigateView('automations');
+                        }
+                      }}
+                    >
+                      {task.status === 'failed' ? (
+                        <XCircle size={14} className="kp-ag-subrow-ico" aria-hidden="true" />
+                      ) : (
+                        <Terminal size={14} className="kp-ag-subrow-ico" aria-hidden="true" />
+                      )}
+                      <span className="kp-ag-truncate">{task.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {(filteredTasks.length > 4 || showAllTasks) && (
+                <div className="kp-ag-launcher-more-row">
+                  <button
+                    type="button"
+                    className="kp-ag-see-all"
+                    onClick={() => setShowAllTasks((v) => !v)}
+                  >
+                    {showAllTasks ? 'Show less' : 'See all'}
+                  </button>
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* VIEW 2: REVIEW & ARTIFACTS INSPECTOR */}
+      {panelView === 'review' && !showWorkflowProperties && (
+        <div className="kp-right-inspector-host">{inspectorContent}</div>
+      )}
+
+      {/* VIEW 3: OPEN WORKSPACE FILE FINDER */}
+      {panelView === 'open_file' && (
+        <div className="kp-ag-subview">
+          <div className="kp-ag-subview-search">
+            <Search size={14} className="kp-ag-omni-ico" aria-hidden="true" />
+            <input
+              type="text"
+              placeholder="Filter workspace files by path…"
+              aria-label="Filter workspace files"
+              value={fileFilter}
+              onChange={(e) => setFileFilter(e.target.value)}
+              autoFocus
+            />
+            {fileFilter && (
+              <button type="button" className="kp-ag-omni-clear" onClick={() => setFileFilter('')}>
+                <X size={12} />
+              </button>
+            )}
+          </div>
+
+          <div className="kp-ag-subview-scroll">
+            {filesLoading ? (
+              <div className="kp-ag-subview-empty">
+                <Loader2 size={15} className="kp-spin" />
+                <span>Indexing workspace files…</span>
+              </div>
+            ) : !filesAttached ? (
+              <div className="kp-ag-subview-empty">
+                <span>No local repository attached yet.</span>
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-sm"
+                  onClick={() => onOpenEditor(context.primaryRepo?.localPath)}
+                >
+                  Open Code Editor
+                </button>
+              </div>
+            ) : matchedFiles.length === 0 ? (
+              <div className="kp-ag-subview-empty">No matching files found.</div>
+            ) : (
+              <div className="kp-ag-launcher-list">
+                {matchedFiles.map((file) => (
+                  <button
+                    key={file.path}
+                    type="button"
+                    className="kp-ag-launcher-subrow"
+                    onClick={() => {
+                      if (onOpenFile) onOpenFile(file.path);
+                      else onOpenEditor(context.primaryRepo?.localPath);
+                    }}
+                  >
+                    <FileCode2 size={14} className="kp-ag-subrow-ico" aria-hidden="true" />
+                    <span className="kp-ag-truncate" style={{ flex: 1, textAlign: 'left' }}>
+                      {file.path}
+                    </span>
+                    <span className="kp-ag-subrow-meta cc-mono">
+                      {file.size >= 1024 ? `${(file.size / 1024).toFixed(1)}K` : `${file.size}B`}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* VIEW 4: EPHEMERAL SIDE QUESTION (CENTRAL BRAIN QA) */}
+      {panelView === 'side_question' && (
+        <div className="kp-ag-subview">
+          <div className="kp-ag-sideq-head">
+            <span className="kp-ag-sideq-hint">
+              Ask quick workspace questions without interrupting the main thread.
+            </span>
+            {sideQMessages.length > 0 && (
+              <button
+                type="button"
+                className="kp-ag-see-all"
+                onClick={() => {
+                  sideQAbortRef.current?.abort();
+                  setSideQMessages([]);
+                  setSideQLiveDelta('');
+                  setSideQSessionId(null);
+                  setSideQStreaming(false);
+                }}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          <div className="kp-ag-sideq-scroll">
+            {sideQMessages.length === 0 && !sideQStreaming ? (
+              <div className="kp-ag-subview-empty">
+                <MessageSquarePlus size={18} style={{ color: 'var(--cc-text-3)' }} />
+                <span>Ask about any file, symbol, git status, or error in this project.</span>
+              </div>
+            ) : (
+              <>
+                {sideQMessages.map((msg) => (
+                  <div key={msg.id} className={`kp-ag-sideq-msg ${msg.role}`}>
+                    <div className="kp-ag-sideq-role">{msg.role === 'user' ? 'You' : 'Kepler'}</div>
+                    <div className="kp-ag-sideq-body">{msg.content}</div>
+                  </div>
+                ))}
+                {sideQStreaming && (
+                  <div className="kp-ag-sideq-msg assistant">
+                    <div className="kp-ag-sideq-role">
+                      <Loader2 size={12} className="kp-spin" />
+                      <span>Thinking…</span>
+                    </div>
+                    {sideQLiveDelta && <div className="kp-ag-sideq-body">{sideQLiveDelta}</div>}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          <form
+            className="kp-ag-sideq-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void askSideQuestion(sideQInput);
+            }}
+          >
+            <input
+              type="text"
+              className="cc-input"
+              placeholder="Ask a side question…"
+              value={sideQInput}
+              onChange={(e) => setSideQInput(e.target.value)}
+              autoFocus
+            />
+            <button
+              type="submit"
+              className="kp-ag-send-round"
+              disabled={sideQStreaming || !sideQInput.trim()}
+              aria-label="Send side question"
+            >
+              <ArrowUp size={15} />
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* VIEW 5: SUBAGENTS, HERDR PANE CONSOLE & GIT WORKTREES */}
+      {panelView === 'subagents' && (
         <div className="kp-ag-right-scroll">
-          {/* Active Agents & Panes Header with Squad + Spawn Toggle */}
           <section className="kp-ag-panel-sec">
             <div className="kp-ag-sec-head">
               <div className="kp-ag-sec-title">
@@ -849,7 +1487,7 @@ export function KeplerRightSidebar({
                     type="button"
                     className="kp-ag-micro-pill"
                     disabled={busy}
-                    title="Spawn 3-Agent Parallel Squad (V02 Backend · V03 Frontend · V04 Security)"
+                    title="Spawn 3-Agent Parallel Squad"
                     onClick={onSpawnSquad}
                   >
                     <Zap size={10} />
@@ -870,7 +1508,6 @@ export function KeplerRightSidebar({
               </div>
             </div>
 
-            {/* Collapsible Inline Quick Spawn Pane Drawer */}
             {showSpawnForm && canManage && (
               <form className="kp-ag-inline-drawer" onSubmit={(e) => void handleQuickSpawnPane(e)}>
                 <div className="kp-form-grid-2" style={{ gap: 6 }}>
@@ -965,7 +1602,6 @@ export function KeplerRightSidebar({
               </form>
             )}
 
-            {/* Multi-Pane Parallel Broadcast Bar when live panes exist */}
             {canManage && context.activeSessions.length > 0 && (
               <form className="kp-ag-broadcast" onSubmit={(e) => void handleBroadcastAll(e)}>
                 <Radio size={12} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />
@@ -981,14 +1617,12 @@ export function KeplerRightSidebar({
                   className="kp-ag-mini-btn accent"
                   disabled={broadcasting || !broadcastInput.trim()}
                   title="Send to all running Herdr panes"
-                  aria-label="Broadcast to all panes"
                 >
                   <Send size={10} />
                 </button>
               </form>
             )}
 
-            {/* Live Herdr Panes & Registered Agents */}
             <div className="kp-ag-item-stack">
               {context.activeSessions.map((session) => {
                 const tailLines = session.terminalBuffer.slice(-4).map((l) => l.text).join('\n');
@@ -1033,9 +1667,6 @@ export function KeplerRightSidebar({
                         <div className="kp-ag-tile-sub kp-ag-truncate">
                           {session.title}
                           {session.branchName ? ` · ${session.branchName}` : ''}
-                          {typeof session.costUsd === 'number' && session.costUsd > 0
-                            ? ` · $${session.costUsd.toFixed(4)}`
-                            : ''}
                         </div>
                       </div>
                       <div className="kp-ag-tile-actions" onClick={(e) => e.stopPropagation()}>
@@ -1043,7 +1674,6 @@ export function KeplerRightSidebar({
                           type="button"
                           className="kp-ag-mini-btn"
                           title="Message subagent"
-                          aria-label={`Message ${session.paneId}`}
                           onClick={() => setExpandedPaneId(isExpanded ? null : session.id)}
                         >
                           <MessageSquare size={11} />
@@ -1052,7 +1682,6 @@ export function KeplerRightSidebar({
                           type="button"
                           className="kp-ag-mini-btn"
                           title="Open PTY Terminal"
-                          aria-label={`Open PTY for ${session.paneId}`}
                           onClick={() => onFocusSession(session)}
                         >
                           <Terminal size={11} />
@@ -1062,7 +1691,6 @@ export function KeplerRightSidebar({
                             type="button"
                             className="kp-ag-mini-btn"
                             title="Stop pane"
-                            aria-label={`Stop ${session.paneId}`}
                             disabled={busy}
                             onClick={() => onStopSession(session.id)}
                           >
@@ -1084,13 +1712,14 @@ export function KeplerRightSidebar({
                                 style={{ fontSize: 11.5 }}
                                 placeholder={`Message ${session.cliName}…`}
                                 value={paneInputs[session.id] || ''}
-                                onChange={(e) => setPaneInputs((prev) => ({ ...prev, [session.id]: e.target.value }))}
+                                onChange={(e) =>
+                                  setPaneInputs((prev) => ({ ...prev, [session.id]: e.target.value }))
+                                }
                               />
                               <button
                                 type="submit"
                                 className="cc-btn cc-btn-sm"
                                 disabled={sendingPaneId === session.id || !(paneInputs[session.id] || '').trim()}
-                                aria-label={`Send to ${session.paneId}`}
                               >
                                 <Send size={11} />
                               </button>
@@ -1121,11 +1750,21 @@ export function KeplerRightSidebar({
                           </>
                         )}
                         <div className="kp-inline-actions">
-                          <button type="button" className="cc-btn cc-btn-sm" disabled={busy} onClick={() => onCaptureSession(session.id)}>
+                          <button
+                            type="button"
+                            className="cc-btn cc-btn-sm"
+                            disabled={busy}
+                            onClick={() => onCaptureSession(session.id)}
+                          >
                             <RefreshCw size={11} />
                             <span>Capture</span>
                           </button>
-                          <button type="button" className="cc-btn cc-btn-sm" disabled={busy} onClick={() => onCollectEvidence(session)}>
+                          <button
+                            type="button"
+                            className="cc-btn cc-btn-sm"
+                            disabled={busy}
+                            onClick={() => onCollectEvidence(session)}
+                          >
                             <CheckCircle2 size={11} />
                             <span>Evidence</span>
                           </button>
@@ -1136,7 +1775,6 @@ export function KeplerRightSidebar({
                 );
               })}
 
-              {/* Custom Registered Agents with 1-click Launch */}
               {context.projectAgents.slice(0, 6).map((agent) => (
                 <div key={agent.id} className="kp-ag-agent-tile">
                   <div className="kp-ag-agent-tile-head">
@@ -1159,7 +1797,6 @@ export function KeplerRightSidebar({
                         type="button"
                         className="kp-ag-mini-btn accent"
                         title={`Launch ${agent.name} on Herdr`}
-                        aria-label={`Launch ${agent.name}`}
                         disabled={busy}
                         onClick={() => onQuickLaunchAgent(agent)}
                       >
@@ -1170,7 +1807,6 @@ export function KeplerRightSidebar({
                 </div>
               ))}
 
-              {/* Active Vertical Specialist Context Tile when no panes running yet */}
               {context.activeSessions.length === 0 && activeVertical && (
                 <div className="kp-ag-agent-tile live">
                   <div className="kp-ag-agent-tile-head">
@@ -1205,32 +1841,6 @@ export function KeplerRightSidebar({
             </div>
           </section>
 
-          {/* Current Activity / Scope Block */}
-          <section className="kp-ag-panel-sec">
-            <div className="kp-ag-sec-head">
-              <div className="kp-ag-sec-title">
-                <Activity size={13} style={{ color: 'var(--cc-accent)' }} />
-                <span>Current Activity</span>
-              </div>
-              <span className="kp-ag-sec-status">
-                {context.activeSessions.length > 0
-                  ? `${context.activeSessions.length} running`
-                  : 'Standby'}
-              </span>
-            </div>
-            <div className="kp-ag-activity-box">
-              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--cc-text)' }}>
-                {context.contextSubjectLabel}
-              </div>
-              <div className="kp-ag-activity-sub">
-                {activeVertical
-                  ? activeVertical.mission
-                  : 'Centralized Herdr fabric ready to orchestrate parallel engineering work.'}
-              </div>
-            </div>
-          </section>
-
-          {/* Interactive 13-CLI Centralized Herdr Fabric Matrix */}
           <section className="kp-ag-panel-sec">
             <div className="kp-ag-sec-head">
               <button
@@ -1299,7 +1909,6 @@ export function KeplerRightSidebar({
             )}
           </section>
 
-          {/* Isolated Git Worktrees (Parallel Multi-Agent Branches) */}
           <section className="kp-ag-panel-sec">
             <div className="kp-ag-sec-head">
               <button
@@ -1359,7 +1968,6 @@ export function KeplerRightSidebar({
                             <button
                               type="button"
                               className="kp-ag-mini-btn"
-                              title={`Inspect diff for ${wt.branch}`}
                               disabled={worktreeBusy || inspectingWtPath === wt.path}
                               onClick={() => void handleInspectWorktreeDiff(wt.path, wt.branch)}
                             >
@@ -1370,7 +1978,6 @@ export function KeplerRightSidebar({
                                 <button
                                   type="button"
                                   className="kp-ag-mini-btn"
-                                  title={`Merge ${wt.branch} into main branch`}
                                   disabled={worktreeBusy}
                                   onClick={() => void handleMergeWorktree(wt.path, wt.branch)}
                                 >
@@ -1379,8 +1986,6 @@ export function KeplerRightSidebar({
                                 <button
                                   type="button"
                                   className="kp-ag-mini-btn"
-                                  title={`Remove worktree ${wt.branch}`}
-                                  aria-label={`Remove worktree ${wt.branch}`}
                                   disabled={worktreeBusy}
                                   onClick={() => void handleRemoveWorktree(wt.path, wt.branch)}
                                 >
@@ -1437,782 +2042,44 @@ export function KeplerRightSidebar({
         </div>
       )}
 
-      {/* TAB 2: REVIEW & ARTIFACTS INSPECTOR (Antigravity Signature Review Surface) */}
-      {activeTab === 'inspector' && !showWorkflowProperties && (
-        <div className="kp-right-inspector-host">{inspectorContent}</div>
-      )}
-
-      {/* TAB 3: CENTRAL BRAIN, LIVE TOOL ACTIVITY, MEMORY, INLINE TASKS & MODEL ROUTER */}
-      {activeTab === 'brain' && (
-        <div className="kp-ag-right-scroll">
-          {/* Context & Resource Meter */}
-          <section className="kp-ag-panel-sec">
-            <div className="kp-ag-sec-head">
-              <div className="kp-ag-sec-title">
-                <Brain size={13} style={{ color: 'var(--cc-accent)' }} />
-                <span>Context &amp; Brain</span>
-              </div>
-              {context.currentProject && (
-                <button
-                  type="button"
-                  className="kp-ag-text-link"
-                  onClick={() => onOpenBrain(context.currentProject!.id)}
-                >
-                  Open Brain
-                </button>
-              )}
-            </div>
-
-            {context.budgetSummary.hasBudgets && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <div className="kp-ag-kv-row">
-                  <span>Budget Usage</span>
-                  <span className="cc-mono" style={{ color: 'var(--cc-accent)' }}>
-                    ${context.budgetSummary.totalSpendUsd.toFixed(2)} / ${context.budgetSummary.totalLimitUsd.toFixed(0)}
-                  </span>
-                </div>
-                <div className="kp-meter-track">
-                  <div className="kp-meter-fill" style={{ width: `${context.budgetSummary.utilizationPct}%` }} />
-                </div>
-              </div>
-            )}
-
-            <div className="kp-ag-kv-list">
-              <div className="kp-ag-kv-row">
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <FolderGit2 size={12} style={{ color: 'var(--kp-blue-bright)' }} />
-                  <span>Project Scope</span>
-                </span>
-                <span className="kp-ag-truncate" style={{ maxWidth: 150, color: 'var(--cc-text)' }}>
-                  {context.currentProject?.name || 'All Workspaces'}
-                </span>
-              </div>
-              <div className="kp-ag-kv-row">
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <GitBranch size={12} style={{ color: 'var(--cc-text-3)' }} />
-                  <span>Repository</span>
-                </span>
-                <span className="cc-mono kp-ag-truncate" style={{ maxWidth: 150 }}>
-                  {context.primaryRepo ? context.primaryRepo.fullName : 'Workspace root'}
-                </span>
-              </div>
-              <div className="kp-ag-kv-row">
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <Sparkles size={12} style={{ color: 'var(--cc-accent)' }} />
-                  <span>Brain Rules · Skills</span>
-                </span>
-                <span className="cc-mono">
-                  {context.contextMemories.length} · {skills.length}
-                </span>
-              </div>
-            </div>
-
-            {context.primaryRepo && (
-              <button
-                type="button"
-                className="kp-ag-subtle-btn"
-                onClick={() => onOpenEditor(context.primaryRepo?.localPath)}
-              >
-                <FileCode2 size={12} />
-                <span>Open in Code Editor</span>
-              </button>
-            )}
-          </section>
-
-          {/* Live Tool & Execution Activity Feed (Matching Kepler Reference Image!) */}
-          {(context.projectRuns.length > 0 || context.activeSessions.length > 0) && (
-            <section className="kp-ag-panel-sec">
-              <div className="kp-ag-sec-head">
-                <div className="kp-ag-sec-title">
-                  <Wrench size={12} style={{ color: 'var(--kp-blue-bright)' }} />
-                  <span>Tool Activity</span>
-                </div>
-                <button type="button" className="kp-ag-text-link" onClick={() => onNavigateView('runs')}>
-                  View all
-                </button>
-              </div>
-              <div className="kp-ag-tool-feed">
-                {context.activeSessions.slice(0, 2).map((s) => (
-                  <div key={`tool-s-${s.id}`} className="kp-ag-tool-row">
-                    <span className="kp-ag-tool-verb cc-mono">Herdr</span>
-                    <span className="kp-ag-truncate" style={{ color: 'var(--cc-text-2)' }}>
-                      {s.cliName} · {s.paneId}
-                    </span>
-                    <span className={`kp-status-dot ${s.state === 'running' ? 'ok kp-ag-pulse' : 'info'}`} />
-                  </div>
-                ))}
-                {context.projectRuns.slice(0, 3).map((run) => (
-                  <div key={`tool-r-${run.id}`} className="kp-ag-tool-row">
-                    <span className="kp-ag-tool-verb cc-mono">{run.provider || 'Exec'}</span>
-                    <span className="kp-ag-truncate" style={{ color: 'var(--cc-text-2)' }}>
-                      {run.summary || run.branch || run.id}
-                    </span>
-                    <span
-                      className={`kp-status-dot ${
-                        run.status === 'succeeded'
-                          ? 'ok'
-                          : run.status === 'failed'
-                            ? 'danger'
-                            : 'warn'
-                      }`}
-                    />
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Centralized Brain Memory Rules with Inline Authoring */}
-          <section className="kp-ag-panel-sec">
-            <div className="kp-ag-sec-head">
-              <div className="kp-ag-sec-title">
-                <span>Brain Memory</span>
-                <span className="kp-ag-sec-pill">{context.contextMemories.length}</span>
-              </div>
-              {canManage && (
-                <button
-                  type="button"
-                  className="kp-ag-text-link"
-                  onClick={() => setShowMemoryForm((v) => !v)}
-                >
-                  {showMemoryForm ? 'Close' : '+ Add Rule'}
-                </button>
-              )}
-            </div>
-
-            {showMemoryForm && (
-              <form className="kp-ag-inline-drawer" onSubmit={(e) => void handleAddMemoryRule(e)}>
-                <input
-                  aria-label="Memory rule title"
-                  className="cc-input"
-                  style={{ fontSize: 12 }}
-                  required
-                  placeholder="Rule title (e.g. Idempotent Ledger Writes)"
-                  value={memTitle}
-                  onChange={(e) => setMemTitle(e.target.value)}
-                  autoFocus
-                />
-                <textarea
-                  aria-label="Memory rule content"
-                  className="cc-textarea"
-                  rows={2}
-                  required
-                  style={{ fontSize: 12 }}
-                  placeholder="Constraint or architectural decision all vertical agents must respect…"
-                  value={memContent}
-                  onChange={(e) => setMemContent(e.target.value)}
-                />
-                <button type="submit" className="kp-gold-cta" style={{ fontSize: 11.5 }} disabled={savingMem}>
-                  <Check size={12} />
-                  <span>{savingMem ? 'Storing…' : 'Store in Central Brain'}</span>
-                </button>
-              </form>
-            )}
-
-            {context.contextMemories.length === 0 ? (
-              <p className="kp-empty-note">
-                Add architectural rules so every vertical specialist shares Central Brain memory.
-              </p>
+      {/* VIEW 6: ALL BACKGROUND TASKS */}
+      {panelView === 'tasks' && (
+        <div className="kp-ag-subview">
+          <div className="kp-ag-subview-scroll">
+            {backgroundTasks.length === 0 ? (
+              <div className="kp-ag-subview-empty">No background tasks recorded yet.</div>
             ) : (
-              <div className="kp-ag-flat-list">
-                {context.contextMemories.slice(0, 5).map((mem) => (
-                  <div key={mem.id} className="kp-ag-flat-item">
-                    <div className="kp-ag-flat-title">{mem.title}</div>
-                    <div className="kp-ag-flat-sub">
-                      {mem.content.length > 100 ? `${mem.content.slice(0, 100)}…` : mem.content}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Interactive Task Progress Checklist + Inline + Add Task */}
-          <section className="kp-ag-panel-sec">
-            <div className="kp-ag-sec-head">
-              <div className="kp-ag-sec-title">
-                <span>Tasks</span>
-                <span className="kp-ag-sec-pill">
-                  {context.doneTaskCount}/{context.projectTasks.length}
-                </span>
-              </div>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                {canManage && context.currentProject && (
+              <div className="kp-ag-launcher-list">
+                {backgroundTasks.map((task) => (
                   <button
+                    key={task.id}
                     type="button"
-                    className="kp-ag-text-link"
-                    onClick={() => setShowTaskForm((v) => !v)}
+                    className="kp-ag-launcher-subrow"
+                    onClick={() => {
+                      if (task.actionKind === 'workflow' && task.targetId && onOpenWorkflowOrPlan) {
+                        onOpenWorkflowOrPlan('workflow', task.targetId);
+                      } else if (task.session) {
+                        onFocusSession(task.session);
+                      } else {
+                        onNavigateView('automations');
+                      }
+                    }}
                   >
-                    {showTaskForm ? 'Close' : '+ Task'}
+                    {task.status === 'failed' ? (
+                      <XCircle size={14} className="kp-ag-subrow-ico" aria-hidden="true" />
+                    ) : (
+                      <Terminal size={14} className="kp-ag-subrow-ico" aria-hidden="true" />
+                    )}
+                    <span className="kp-ag-truncate" style={{ flex: 1, textAlign: 'left' }}>
+                      {task.label}
+                    </span>
+                    <span className="kp-ag-subrow-meta">{humanStatus(task.status)}</span>
                   </button>
-                )}
-                <button type="button" className="kp-ag-text-link" onClick={() => onNavigateView('tasks')}>
-                  All
-                </button>
-              </div>
-            </div>
-
-            {context.projectTasks.length > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <div className="kp-meter-track" style={{ flex: 1 }}>
-                  <div className="kp-meter-fill" style={{ width: `${taskProgressPct}%` }} />
-                </div>
-                <span className="cc-mono" style={{ fontSize: 10.5, color: 'var(--cc-text-3)' }}>
-                  {taskProgressPct}%
-                </span>
-              </div>
-            )}
-
-            {showTaskForm && context.currentProject && (
-              <form className="kp-inline-form" onSubmit={(e) => void handleCreateQuickTask(e)}>
-                <input
-                  aria-label="New engineering task title"
-                  className="cc-input"
-                  style={{ fontSize: 12 }}
-                  placeholder="New task title…"
-                  value={newTaskTitle}
-                  onChange={(e) => setNewTaskTitle(e.target.value)}
-                  autoFocus
-                  required
-                />
-                <button
-                  type="submit"
-                  className="kp-gold-cta"
-                  style={{ padding: '0 9px', fontSize: 11.5 }}
-                  disabled={savingTask || !newTaskTitle.trim()}
-                >
-                  <Plus size={11} />
-                </button>
-              </form>
-            )}
-
-            {context.projectTasks.length === 0 ? (
-              <p className="kp-empty-note">No tasks in this workspace yet.</p>
-            ) : (
-              <div className="kp-ag-flat-list">
-                {context.projectTasks.slice(0, 4).map((task) => {
-                  const isDone = task.status === 'done';
-                  return (
-                    <div key={task.id} className="kp-ag-task-item">
-                      <button
-                        type="button"
-                        className={`kp-task-check ${isDone ? 'done' : ''}`}
-                        disabled={updatingTaskId === task.id}
-                        aria-label={isDone ? `Mark ${task.title} in progress` : `Mark ${task.title} done`}
-                        onClick={() => void handleToggleTask(task)}
-                      >
-                        {isDone && <Check size={11} />}
-                      </button>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div
-                          style={{
-                            fontSize: 12,
-                            color: isDone ? 'var(--cc-text-3)' : 'var(--cc-text)',
-                            textDecoration: isDone ? 'line-through' : 'none',
-                          }}
-                        >
-                          {task.title}
-                        </div>
-                        <div className="kp-meta-line">
-                          <span className="cc-mono">{task.key}</span>
-                          <span>·</span>
-                          <span>{humanStatus(task.status)}</span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* Central Model Router */}
-          <section className="kp-ag-panel-sec">
-            <div className="kp-ag-sec-head">
-              <div className="kp-ag-sec-title">
-                <span>Model Router</span>
-                <span className="kp-ag-sec-pill">{modelRoutes.length}</span>
-              </div>
-              <button type="button" className="kp-ag-text-link" onClick={() => onNavigateView('governor')}>
-                Configure
-              </button>
-            </div>
-            {modelRoutes.length === 0 ? (
-              <p className="kp-empty-note">Configure planning and execution model routes in Governor.</p>
-            ) : (
-              <div className="kp-ag-flat-list">
-                {modelRoutes.slice(0, 4).map((route) => (
-                  <div key={route.id} className="kp-ag-flat-item">
-                    <div className="kp-ag-kv-row">
-                      <span className="kp-ag-truncate" style={{ color: 'var(--cc-text)', fontWeight: 500 }}>
-                        {route.name}
-                      </span>
-                      <span
-                        className="cc-mono"
-                        style={{
-                          fontSize: 10.5,
-                          color: route.enabled ? 'var(--cc-ok)' : 'var(--cc-text-3)',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {route.role}
-                      </span>
-                    </div>
-                    <div className="cc-mono kp-ag-truncate" style={{ fontSize: 10.5, color: 'var(--cc-text-3)' }}>
-                      {route.modelId}
-                    </div>
-                  </div>
                 ))}
               </div>
             )}
-          </section>
-
-          {/* Pending Governance Approvals Inline */}
-          {context.totalPendingApprovals > 0 && (
-            <section className="kp-ag-panel-sec">
-              <div className="kp-ag-sec-head">
-                <div className="kp-ag-sec-title">
-                  <ShieldCheck size={13} style={{ color: 'var(--cc-accent)' }} />
-                  <span>Pending Approvals</span>
-                  <span className="kp-ag-badge warn">{context.totalPendingApprovals}</span>
-                </div>
-              </div>
-              <div className="kp-ag-item-stack">
-                {context.pendingWorkflowApprovals.slice(0, 3).map((wf) => (
-                  <div key={wf.id} className="kp-ag-agent-tile live">
-                    <div style={{ fontSize: 12, fontWeight: 600 }}>{wf.title}</div>
-                    <div className="kp-meta-line">{wf.repositoryFullName}</div>
-                    {canApprove && (
-                      <div className="kp-inline-actions" style={{ marginTop: 4 }}>
-                        <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" disabled={busy} onClick={() => onAuthorizeWorkflow(wf.id, 'approved')}>
-                          <CheckCircle2 size={11} />
-                          <span>Approve</span>
-                        </button>
-                        <button type="button" className="cc-btn cc-btn-sm" disabled={busy} onClick={() => onAuthorizeWorkflow(wf.id, 'rejected')}>
-                          <XCircle size={11} />
-                          <span>Reject</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-                {context.pendingApprovals.slice(0, 3).map((ap) => (
-                  <div key={ap.id} className="kp-ag-agent-tile live">
-                    <div style={{ fontSize: 12, fontWeight: 600 }}>{ap.title}</div>
-                    <div className="kp-meta-line">
-                      <span>{ap.type.replaceAll('_', ' ')}</span>
-                      <span>·</span>
-                      <span style={{ color: 'var(--cc-accent)' }}>{ap.riskLevel} risk</span>
-                    </div>
-                    {canApprove && (
-                      <div className="kp-inline-actions" style={{ marginTop: 4 }}>
-                        <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" disabled={decidingId === ap.id} onClick={() => void handleDecideApproval(ap.id, 'approved')}>
-                          <CheckCircle2 size={11} />
-                          <span>Approve</span>
-                        </button>
-                        <button type="button" className="cc-btn cc-btn-sm" disabled={decidingId === ap.id} onClick={() => void handleDecideApproval(ap.id, 'rejected')}>
-                          <XCircle size={11} />
-                          <span>Reject</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+          </div>
         </div>
-      )}
-
-      {/* TAB 4: INTERACTIVE SKILLS, TOOL POLICY GATES & LIVE MCP REGISTRY */}
-      {activeTab === 'market' && (
-        <div className="kp-ag-right-scroll">
-          <section className="kp-ag-panel-sec">
-            <div className="kp-ag-sec-head">
-              <div className="kp-ag-sec-title">
-                <Store size={13} style={{ color: 'var(--cc-accent)' }} />
-                <span>Skills &amp; MCP Market</span>
-              </div>
-              <button type="button" className="kp-ag-text-link" onClick={onOpenMarket}>
-                Full Market
-              </button>
-            </div>
-
-            {/* Crisp 3-mode Market Sub-Switcher */}
-            <div className="kp-ag-subtabs" role="tablist" aria-label="Market sections">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={marketSub === 'skills'}
-                className={`kp-ag-subtab ${marketSub === 'skills' ? 'active' : ''}`}
-                onClick={() => setMarketSub('skills')}
-              >
-                <Sparkles size={11} />
-                <span>Skills ({skills.length})</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={marketSub === 'tools'}
-                className={`kp-ag-subtab ${marketSub === 'tools' ? 'active' : ''}`}
-                onClick={() => setMarketSub('tools')}
-              >
-                <Sliders size={11} />
-                <span>Tools ({capabilities.length})</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={marketSub === 'mcp'}
-                className={`kp-ag-subtab ${marketSub === 'mcp' ? 'active' : ''}`}
-                onClick={() => setMarketSub('mcp')}
-              >
-                <Plug size={11} />
-                <span>MCP</span>
-              </button>
-            </div>
-
-            {marketSub === 'skills' && (
-              <input
-                aria-label="Filter skills marketplace"
-                className="ag-search"
-                placeholder="Search skills, security, herdr…"
-                value={marketFilter}
-                onChange={(e) => setMarketFilter(e.target.value)}
-              />
-            )}
-          </section>
-
-          {marketSub === 'skills' && (
-            <>
-              <section className="kp-ag-panel-sec">
-                <div className="kp-ag-sec-head">
-                  <div className="kp-ag-sec-title">
-                    <span>Installed Skills</span>
-                    <span className="kp-ag-sec-pill">{filteredInstalledSkills.length}</span>
-                  </div>
-                </div>
-                {filteredInstalledSkills.length === 0 ? (
-                  <p className="kp-empty-note">Install skills below to equip vertical agents.</p>
-                ) : (
-                  <div className="kp-ag-flat-list">
-                    {filteredInstalledSkills.slice(0, 6).map((skill) => (
-                      <div key={skill.id} className="kp-ag-flat-item">
-                        <div className="kp-ag-kv-row">
-                          <span className="kp-ag-truncate" style={{ fontWeight: 600, color: 'var(--cc-text)' }}>
-                            {skill.name}
-                          </span>
-                          <span
-                            className="cc-mono"
-                            style={{
-                              fontSize: 10.5,
-                              color: skill.trustStatus === 'approved' ? 'var(--cc-ok)' : 'var(--cc-accent)',
-                            }}
-                          >
-                            {skill.trustStatus}
-                          </span>
-                        </div>
-                        <div className="kp-meta-line">
-                          <span className="cc-mono">{skill.slug}</span>
-                          <span>·</span>
-                          <span>{skill.category}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              <section className="kp-ag-panel-sec">
-                <div className="kp-ag-sec-head">
-                  <div className="kp-ag-sec-title">
-                    <span>Ready to Install</span>
-                    <span className="kp-ag-sec-pill">{filteredCuratedSkills.length}</span>
-                  </div>
-                </div>
-                {filteredCuratedSkills.length === 0 ? (
-                  <p className="kp-empty-note">All curated skills installed. Open Full Market to publish SKILL.md modules.</p>
-                ) : (
-                  <div className="kp-ag-flat-list">
-                    {filteredCuratedSkills.slice(0, 5).map((bp) => (
-                      <div key={bp.slug} className="kp-ag-flat-item">
-                        <div className="kp-ag-kv-row">
-                          <span style={{ fontWeight: 600, color: 'var(--cc-text)' }}>{bp.name}</span>
-                          <button
-                            type="button"
-                            className="kp-ag-install-btn"
-                            disabled={installingSlug === bp.slug || !canGovern}
-                            onClick={() => void handleInstallBlueprint(bp)}
-                          >
-                            <Download size={10} />
-                            <span>{installingSlug === bp.slug ? '…' : 'Install'}</span>
-                          </button>
-                        </div>
-                        <div className="kp-ag-flat-sub">{bp.description}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            </>
-          )}
-
-          {marketSub === 'tools' && (
-            <section className="kp-ag-panel-sec">
-              <div className="kp-ag-sec-head">
-                <div className="kp-ag-sec-title">
-                  <Cpu size={13} style={{ color: 'var(--kp-blue-bright)' }} />
-                  <span>Capability Tool Gates</span>
-                </div>
-                <button type="button" className="kp-ag-text-link" disabled={busy} onClick={onProbeCapabilities}>
-                  Probe
-                </button>
-              </div>
-              <div className="kp-ag-kv-list" style={{ marginBottom: 4 }}>
-                <div className="kp-ag-kv-row">
-                  <span>Live Engines</span>
-                  <span className="cc-mono">
-                    {latestCapabilities
-                      ? `${latestCapabilities.connectedCount}/${latestCapabilities.totalCount}`
-                      : `${connectedIntegrations.length} connected`}
-                  </span>
-                </div>
-                <div className="kp-ag-kv-row">
-                  <span>MCP Discovered Tools</span>
-                  <span className="cc-mono">{mcpIntegration?.discoveredTools?.length ?? 0}</span>
-                </div>
-              </div>
-              <div className="kp-ag-flat-list">
-                {capabilities.slice(0, 5).map((cap) => (
-                  <div key={cap.id} className="kp-ag-flat-item">
-                    <div className="kp-ag-kv-row">
-                      <span style={{ fontWeight: 600, color: 'var(--cc-text)' }}>{cap.providerName}</span>
-                      <span
-                        className="cc-mono"
-                        style={{
-                          fontSize: 10.5,
-                          color: cap.status === 'connected' ? 'var(--cc-ok)' : 'var(--cc-text-3)',
-                        }}
-                      >
-                        {cap.status}
-                      </span>
-                    </div>
-                    {cap.tools.slice(0, 3).map((tool) => {
-                      const key = `${cap.id}:${tool.name}`;
-                      return (
-                        <div key={tool.name} className="kp-ag-kv-row" style={{ marginTop: 3 }}>
-                          <span className="cc-mono kp-ag-truncate" style={{ fontSize: 10.5, color: 'var(--cc-text-2)' }}>
-                            {tool.name}
-                          </span>
-                          <button
-                            type="button"
-                            className={`kp-ag-policy-toggle ${tool.allowedByPolicy ? 'on' : 'off'}`}
-                            disabled={!canGovern || togglingToolKey === key}
-                            onClick={() => void handleToggleToolPolicy(cap.id, tool.name, !tool.allowedByPolicy)}
-                          >
-                            {tool.allowedByPolicy ? 'Allow' : 'Block'}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {marketSub === 'mcp' && (
-            <section className="kp-ag-panel-sec">
-              <form className="kp-inline-form" onSubmit={(e) => void handleSearchMcp(e)}>
-                <input
-                  aria-label="Search MCP server registry"
-                  className="cc-input"
-                  style={{ fontSize: 12 }}
-                  placeholder="Search MCP (github, postgres, sentry)…"
-                  value={mcpQuery}
-                  onChange={(e) => setMcpQuery(e.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="kp-gold-cta"
-                  style={{ padding: '0 10px', fontSize: 11.5 }}
-                  disabled={mcpSearching}
-                >
-                  <Search size={11} />
-                </button>
-              </form>
-              {mcpResults.length === 0 ? (
-                <p className="kp-empty-note">
-                  Search the live MCP Registry for remote tool servers or open Full Market to explore OpenVSX IDE extensions.
-                </p>
-              ) : (
-                <div className="kp-ag-flat-list">
-                  {mcpResults.slice(0, 6).map((entry) => (
-                    <div key={`${entry.name}-${entry.version}`} className="kp-ag-flat-item">
-                      <div className="kp-ag-kv-row">
-                        <span className="kp-ag-truncate" style={{ fontWeight: 600, color: 'var(--cc-text)' }}>
-                          {entry.name}
-                        </span>
-                        <span className="cc-mono" style={{ fontSize: 10, color: 'var(--cc-accent)' }}>
-                          v{entry.version}
-                        </span>
-                      </div>
-                      {entry.description && <div className="kp-ag-flat-sub">{entry.description}</div>}
-                    </div>
-                  ))}
-                </div>
-              )}
-              <button type="button" className="kp-ag-subtle-btn" onClick={onOpenMarket}>
-                <ExternalLink size={12} />
-                <span>Open Full Skills, MCP &amp; Plugins Store</span>
-              </button>
-            </section>
-          )}
-        </div>
-      )}
-
-      {/* TAB 5: PLUGINS & MCP LIVE TOGGLE DECK */}
-      {activeTab === 'plugins' && (
-        <div className="kp-ag-right-scroll">
-          <section className="kp-ag-panel-sec">
-            <div className="kp-ag-sec-head">
-              <div className="kp-ag-sec-title">
-                <Puzzle size={13} style={{ color: 'var(--cc-accent)' }} />
-                <span>Installed Plugins</span>
-                <span className="kp-ag-sec-pill">
-                  {storePlugins.filter((p) => p.enabled).length}/{storePlugins.length}
-                </span>
-              </div>
-              <button type="button" className="kp-ag-text-link" onClick={onOpenMarket}>
-                Manage Store
-              </button>
-            </div>
-
-            {storePlugins.length === 0 ? (
-              <p className="kp-empty-note">
-                No IDE/agent plugins installed yet. Open the Plugins &amp; Store catalog to install or create custom plugins.
-              </p>
-            ) : (
-              <div className="kp-ag-flat-list">
-                {storePlugins.map((plugin) => (
-                  <div key={plugin.id} className="kp-ag-flat-item">
-                    <div className="kp-ag-kv-row">
-                      <span className="kp-ag-truncate" style={{ fontWeight: 600, color: 'var(--cc-text)' }}>
-                        {plugin.name}
-                      </span>
-                      <button
-                        type="button"
-                        className={`kp-ag-policy-toggle ${plugin.enabled ? 'on' : 'off'}`}
-                        disabled={!canGovern || togglingPluginId === plugin.id}
-                        onClick={() => void handleTogglePluginItem(plugin)}
-                      >
-                        {togglingPluginId === plugin.id ? '…' : plugin.enabled ? 'Enabled' : 'Paused'}
-                      </button>
-                    </div>
-                    <div className="kp-meta-line">
-                      <span>{plugin.publisher}</span>
-                      <span>·</span>
-                      <span className="cc-mono">v{plugin.version}</span>
-                      <span>·</span>
-                      <span>{plugin.category}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="kp-ag-panel-sec">
-            <div className="kp-ag-sec-head">
-              <div className="kp-ag-sec-title">
-                <Plug size={13} style={{ color: 'var(--kp-blue-bright)' }} />
-                <span>MCP Servers</span>
-                <span className="kp-ag-sec-pill">
-                  {storeMcpServers.filter((s) => s.enabled).length}/{storeMcpServers.length}
-                </span>
-              </div>
-              <button type="button" className="kp-ag-text-link" onClick={() => onChangeTab('market')}>
-                Skills &amp; Registry
-              </button>
-            </div>
-
-            {storeMcpServers.length === 0 ? (
-              <p className="kp-empty-note">
-                No MCP servers installed yet. Add custom or curated MCP servers in Plugins &amp; Store.
-              </p>
-            ) : (
-              <div className="kp-ag-flat-list">
-                {storeMcpServers.map((srv) => (
-                  <div key={srv.id} className="kp-ag-flat-item">
-                    <div className="kp-ag-kv-row">
-                      <span className="kp-ag-truncate" style={{ fontWeight: 600, color: 'var(--cc-text)' }}>
-                        {srv.name}
-                      </span>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <button
-                          type="button"
-                          className="kp-ag-mini-btn"
-                          disabled={!canGovern || probingMcpId === srv.id}
-                          onClick={() => void handleProbeMcpItem(srv)}
-                          title="Probe live MCP tools"
-                        >
-                          {probingMcpId === srv.id ? '…' : 'Probe'}
-                        </button>
-                        <button
-                          type="button"
-                          className={`kp-ag-policy-toggle ${srv.enabled ? 'on' : 'off'}`}
-                          disabled={!canGovern || togglingMcpId === srv.id}
-                          onClick={() => void handleToggleMcpItem(srv)}
-                        >
-                          {togglingMcpId === srv.id ? '…' : srv.enabled ? 'On' : 'Off'}
-                        </button>
-                      </div>
-                    </div>
-                    <div className="kp-meta-line">
-                      <span className="cc-mono">{srv.transport}</span>
-                      <span>·</span>
-                      <span>{srv.tools.length} tools</span>
-                      <span>·</span>
-                      <span style={{ color: srv.status === 'connected' ? 'var(--cc-ok)' : srv.status === 'error' ? 'var(--cc-danger)' : 'var(--cc-text-3)' }}>
-                        {srv.status}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <button type="button" className="kp-ag-subtle-btn" onClick={onOpenMarket}>
-              <Plus size={12} />
-              <span>Add Plugins, Skills &amp; MCP Servers</span>
-            </button>
-          </section>
-        </div>
-      )}
-
-      {/* 2. Antigravity / Kepler Reference Pinned Bottom Approvals Footer Bar */}
-      {activeTab !== 'inspector' && (
-        <button
-          type="button"
-          className={`kp-ag-approvals-bar ${context.totalPendingApprovals > 0 ? 'has-pending' : ''}`}
-          onClick={() => {
-            if (context.totalPendingApprovals > 0) onChangeTab('brain');
-            else onNavigateView('approvals');
-          }}
-        >
-          <span className="kp-ag-row-left">
-            <ShieldCheck size={13} style={{ color: 'var(--cc-accent)' }} />
-            <span>Approvals</span>
-          </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            {context.totalPendingApprovals > 0 ? (
-              <span className="kp-ag-badge warn">{context.totalPendingApprovals} pending</span>
-            ) : (
-              <span className="kp-ag-conv-meta">All clear</span>
-            )}
-            <ChevronRight size={12} style={{ color: 'var(--cc-text-3)' }} />
-          </span>
-        </button>
       )}
     </aside>
   );

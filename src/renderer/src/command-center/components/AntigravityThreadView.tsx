@@ -1,4 +1,4 @@
-import { useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import {
   Bot,
   Brain,
@@ -10,6 +10,7 @@ import {
   Cpu,
   FileCode2,
   FileDiff,
+  FileText,
   GitBranch,
   History,
   Layers,
@@ -63,6 +64,7 @@ export interface AntigravityThreadViewProps {
   onRewindCheckpoint?: (checkpointId: string, truncateThread: boolean) => Promise<void>;
   onCheckpointCreated?: () => void;
   onOpenFile?: (filePath: string, line?: number) => void;
+  onOpenReview?: () => void;
   onDismissError?: () => void;
   onToast: (msg: string) => void;
 }
@@ -425,19 +427,18 @@ function ThinkingAndToolsAccordion({
         onClick={() => setExpanded((v) => !v)}
       >
         <div className="kp-ag-thought-left">
-          {running ? (
-            <Loader2 size={13} className="kp-spin" style={{ color: 'var(--cc-accent)' }} />
-          ) : (
-            <Sparkles size={13} style={{ color: 'var(--cc-accent)' }} />
-          )}
+          {running && <Loader2 size={12} className="kp-spin" style={{ color: 'var(--cc-accent)' }} />}
           <span>
             {running
-              ? 'Reasoning & inspecting workspace…'
-              : `Thought & ${tools.length} tool call${tools.length === 1 ? '' : 's'}`}
+              ? 'Working…'
+              : totalMs >= 1000
+                ? `Worked for ${Math.max(1, Math.round(totalMs / 1000))}s${tools.length > 0 ? ` · ${tools.length} step${tools.length === 1 ? '' : 's'}` : ''}`
+                : tools.length > 0
+                  ? `Thought · ${tools.length} tool call${tools.length === 1 ? '' : 's'}`
+                  : 'Thought'}
           </span>
-          {totalMs > 0 && <span className="cc-mono kp-ag-thought-ms">{totalMs}ms</span>}
+          {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </div>
-        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
       </button>
 
       {expanded && (
@@ -1140,15 +1141,75 @@ export function AntigravityThreadView({
   onRewindCheckpoint,
   onCheckpointCreated,
   onOpenFile,
+  onOpenReview,
   onDismissError,
   onToast,
 }: AntigravityThreadViewProps): ReactElement {
   const [webDrawerOpen, setWebDrawerOpen] = useState(false);
   const [gitDiffText, setGitDiffText] = useState<string>('');
   const [gitBranch, setGitBranch] = useState<string>('');
+  const [gitStat, setGitStat] = useState<{ files: number; added: number; removed: number } | null>(null);
   const [shellOutput, setShellOutput] = useState<string>('');
   const [runningCmd, setRunningCmd] = useState<string | null>(null);
   const [rewindingCpId, setRewindingCpId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .getWorkspaceGitDiff(projectId)
+      .then((res) => {
+        if (!active || !res.attached) {
+          if (active) setGitStat(null);
+          return;
+        }
+        const statusLines = (res.status || '')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        let added = 0;
+        let removed = 0;
+        for (const line of (res.diff || '').split('\n')) {
+          if (line.startsWith('+') && !line.startsWith('+++')) added += 1;
+          else if (line.startsWith('-') && !line.startsWith('---')) removed += 1;
+        }
+        if (statusLines.length > 0 || added > 0 || removed > 0) {
+          setGitStat({
+            files: statusLines.length || (added + removed > 0 ? 1 : 0),
+            added,
+            removed,
+          });
+        } else {
+          setGitStat(null);
+        }
+      })
+      .catch(() => {
+        if (active) setGitStat(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [projectId, turns.length, checkpoints.length]);
+
+  const artifactDiffStat = useMemo(() => {
+    const fileSet = new Set<string>();
+    let added = 0;
+    let removed = 0;
+    for (const turn of turns) {
+      for (const art of turn.artifacts) {
+        if (art.diffs) {
+          for (const d of art.diffs) {
+            fileSet.add(d.filePath);
+            added += d.after ? d.after.split('\n').length : 0;
+            removed += d.before ? d.before.split('\n').length : 0;
+          }
+        }
+      }
+    }
+    if (fileSet.size === 0) return null;
+    return { files: fileSet.size, added, removed };
+  }, [turns]);
+
+  const effectiveDiffStat = gitStat ?? artifactDiffStat;
 
   async function loadGitDiff(): Promise<void> {
     try {
@@ -1349,6 +1410,39 @@ export function AntigravityThreadView({
               </button>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Antigravity Signature "X files changed +A -D > [Review]" Summary Bar */}
+      {effectiveDiffStat && effectiveDiffStat.files > 0 && (
+        <div className="kp-ag-files-changed-bar" role="region" aria-label="Workspace file changes">
+          <button
+            type="button"
+            className="kp-ag-files-changed-left"
+            onClick={() => {
+              const next = !webDrawerOpen;
+              setWebDrawerOpen(next);
+              if (next) void loadGitDiff();
+            }}
+          >
+            <span className="kp-ag-files-count">
+              {effectiveDiffStat.files} file{effectiveDiffStat.files === 1 ? '' : 's'} changed
+            </span>
+            <span className="kp-ag-diff-plus cc-mono">+{effectiveDiffStat.added}</span>
+            <span className="kp-ag-diff-minus cc-mono">-{effectiveDiffStat.removed}</span>
+            <ChevronRight size={13} className="kp-ag-files-chev" aria-hidden="true" />
+          </button>
+
+          {onOpenReview && (
+            <button
+              type="button"
+              className="kp-ag-review-pill-btn"
+              onClick={onOpenReview}
+            >
+              <FileText size={13} aria-hidden="true" />
+              <span>Review</span>
+            </button>
+          )}
         </div>
       )}
 
