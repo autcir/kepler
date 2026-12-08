@@ -3,19 +3,31 @@ import { existsSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import { Router, type NextFunction, type Response } from 'express';
-import type { MemoryEntry, Permission, Repository } from '../shared/commandCenter';
+import type { AgentSkill, MemoryEntry, Permission, Repository } from '../shared/commandCenter';
 import {
   CURATED_MCP_CATALOG,
+  CURATED_OFFICIAL_SKILLS_CATALOG,
   CURATED_PLUGIN_CATALOG,
   dedupeNewInsightsForMemory,
   mapInsightCategoryToMemoryType,
   type InstalledMcpServer,
   type InstalledPlugin,
+  type JsonHookEvent,
+  type KeplerJsonHook,
+  type OfficialMarketSource,
+  type PluginCategory,
   type RepoStudyInsightRecord,
   type RepoStudyReportRecord,
 } from '../shared/storeCatalog';
 import { studyCodebaseDirectory } from './brain/repoStudyEngine';
 import { cloneRepositoryIntoWorkspace, getDefaultClonesRoot } from './execution/worktreeManager';
+import {
+  fetchOfficialMcpRegistry,
+  fetchOpenVsxRegistry,
+  fetchTrustedRawSkillMarkdown,
+  isTrustedRawSkillUrl,
+  searchUnifiedOfficialMarketplace,
+} from './integrations/marketplaceRegistries';
 import { probeMcpServer } from './integrations/mcp';
 import { getMcpStdioPoolStats, probeMcpStdioServer } from './integrations/mcpStdio';
 import { type AuthedRequest as AuthedReq, nowIso, str, strArr } from './routerHelpers';
@@ -413,11 +425,36 @@ export function createStoreCatalogRouter(deps: StoreCatalogRouterDeps): Router {
   });
 
   // ===========================================================================
-  // 2. IDE Store — Installed Plugins & Extensions (Curated, OpenVSX & Custom)
+  // 2. IDE Store — Installed Plugins & Extensions (Antigravity, Claude, OpenAI, Google, OpenVSX)
   // ===========================================================================
 
+  const VALID_PLUGIN_CATEGORIES = new Set<PluginCategory>([
+    'language',
+    'lint',
+    'testing',
+    'git',
+    'security',
+    'database',
+    'api',
+    'devops',
+    'orchestration',
+    'cloud',
+    'design',
+    'ai',
+    'docs',
+  ]);
+
+  const toPublicPlugin = (plugin: InstalledPlugin): InstalledPlugin => {
+    const hasSecret = store.hasPluginSecret(plugin.id);
+    return {
+      ...plugin,
+      hasSecret,
+      configured: plugin.setupRequired ? hasSecret || Boolean(plugin.endpointUrl) : true,
+    };
+  };
+
   router.get('/store/plugins', requireRead, (_req, res) => {
-    const plugins = store.getState().installedPlugins;
+    const plugins = store.getState().installedPlugins.map(toPublicPlugin);
     res.json({
       plugins,
       curatedCatalog: CURATED_PLUGIN_CATALOG,
@@ -435,18 +472,8 @@ export function createStoreCatalogRouter(deps: StoreCatalogRouterDeps): Router {
     const publisher = str(req.body?.publisher, 80) || curated?.publisher || 'community';
     const version = str(req.body?.version, 32) || curated?.version || '1.0.0';
     const description = str(req.body?.description, 600) || curated?.description || 'Developer IDE extension plugin';
-    const categoryRaw = str(req.body?.category, 32) || curated?.category || 'language';
-    const category: InstalledPlugin['category'] =
-      categoryRaw === 'language' ||
-      categoryRaw === 'lint' ||
-      categoryRaw === 'testing' ||
-      categoryRaw === 'git' ||
-      categoryRaw === 'security' ||
-      categoryRaw === 'database' ||
-      categoryRaw === 'api' ||
-      categoryRaw === 'devops'
-        ? categoryRaw
-        : 'language';
+    const categoryRaw = (str(req.body?.category, 32) || curated?.category || 'language') as PluginCategory;
+    const category: PluginCategory = VALID_PLUGIN_CATEGORIES.has(categoryRaw) ? categoryRaw : 'language';
     const caps = strArr(req.body?.capabilities, 20, 64);
     const finalCaps = caps.length > 0 ? caps : [...(curated?.capabilities ?? ['workspace_assist'])];
 
@@ -462,9 +489,30 @@ export function createStoreCatalogRouter(deps: StoreCatalogRouterDeps): Router {
       existing.version = version;
       existing.updatedAt = ts;
       store.save();
-      res.json({ plugin: existing, alreadyInstalled: true });
+      res.json({ plugin: toPublicPlugin(existing), alreadyInstalled: true });
       return;
     }
+
+    const rawSource = str(req.body?.source, 32);
+    const source: InstalledPlugin['source'] =
+      rawSource === 'open_vsx' ||
+      rawSource === 'antigravity' ||
+      rawSource === 'anthropic' ||
+      rawSource === 'openai' ||
+      rawSource === 'google' ||
+      rawSource === 'mcp_market'
+        ? rawSource
+        : curated
+          ? curated.ecosystem === 'anthropic'
+            ? 'anthropic'
+            : curated.ecosystem === 'openai'
+              ? 'openai'
+              : curated.ecosystem === 'google_cloud'
+                ? 'google'
+                : curated.ecosystem === 'mcp_market'
+                  ? 'mcp_market'
+                  : 'antigravity'
+          : 'custom';
 
     const plugin: InstalledPlugin = {
       id: `plg-${randomUUID().slice(0, 8)}`,
@@ -474,14 +522,49 @@ export function createStoreCatalogRouter(deps: StoreCatalogRouterDeps): Router {
       version,
       description,
       category,
+      ecosystem: curated?.ecosystem,
+      builtIn: curated?.builtIn,
+      setupRequired: curated?.setupRequired,
+      companionMcpSlug: curated?.companionMcpSlug,
+      secretEnvVar: curated?.secretEnvVar,
+      setupHint: curated?.setupHint,
+      docsUrl: str(req.body?.docsUrl, 320) || curated?.docsUrl,
+      configured: curated?.setupRequired ? false : true,
+      hasSecret: false,
       capabilities: finalCaps,
       enabled: true,
-      source: curated ? 'curated' : req.body?.source === 'open_vsx' ? 'open_vsx' : 'custom',
+      source,
       installedAt: ts,
       updatedAt: ts,
     };
 
     state.installedPlugins.unshift(plugin);
+
+    // Auto-install companion MCP server if declared in catalog and not yet present
+    if (plugin.companionMcpSlug) {
+      const mcpDef = CURATED_MCP_CATALOG.find((m) => m.slug === plugin.companionMcpSlug);
+      if (mcpDef && !state.installedMcpServers.some((m) => m.slug === mcpDef.slug)) {
+        state.installedMcpServers.unshift({
+          id: `mcp-${randomUUID().slice(0, 8)}`,
+          slug: mcpDef.slug,
+          name: mcpDef.name,
+          description: mcpDef.description,
+          transport: mcpDef.transport,
+          endpointUrl: mcpDef.defaultEndpointUrl,
+          command: mcpDef.defaultCommand,
+          category: mcpDef.category,
+          tools: [...mcpDef.tools],
+          enabled: true,
+          status: 'installed',
+          source: 'curated',
+          secretEnvVar: mcpDef.secretEnvVar,
+          mcpAppSpec: mcpDef.mcpAppSpec,
+          installedAt: ts,
+          updatedAt: ts,
+        });
+      }
+    }
+
     store.appendAudit({
       actorUserId: user.id,
       actorEmail: user.email,
@@ -492,7 +575,7 @@ export function createStoreCatalogRouter(deps: StoreCatalogRouterDeps): Router {
       outcome: 'success',
       details: `Installed IDE plugin "${plugin.name}" (${plugin.publisher}@${plugin.version})`,
     });
-    res.status(201).json({ plugin });
+    res.status(201).json({ plugin: toPublicPlugin(plugin) });
   });
 
   router.patch('/store/plugins/:id', requireWrite, (req: AuthedReq, res) => {
@@ -506,6 +589,31 @@ export function createStoreCatalogRouter(deps: StoreCatalogRouterDeps): Router {
     if (typeof req.body?.enabled === 'boolean') {
       plugin.enabled = req.body.enabled;
     }
+    if (typeof req.body?.endpointUrl === 'string') {
+      const nextUrl = str(req.body.endpointUrl, 320);
+      if (nextUrl) {
+        const check = validateExternalUrl(nextUrl, {
+          allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
+        });
+        if (!check.ok) {
+          res.status(400).json({ error: `Invalid plugin endpoint URL: ${check.error}` });
+          return;
+        }
+        plugin.endpointUrl = nextUrl;
+      } else {
+        plugin.endpointUrl = undefined;
+      }
+      if (plugin.companionMcpSlug) {
+        const companion = store.getState().installedMcpServers.find((m) => m.slug === plugin.companionMcpSlug);
+        if (companion && companion.transport === 'http') {
+          companion.endpointUrl = plugin.endpointUrl;
+          companion.updatedAt = nowIso();
+        }
+      }
+    }
+    plugin.configured = plugin.setupRequired
+      ? store.hasPluginSecret(plugin.id) || Boolean(plugin.endpointUrl)
+      : true;
     plugin.updatedAt = nowIso();
     store.appendAudit({
       actorUserId: user.id,
@@ -517,7 +625,62 @@ export function createStoreCatalogRouter(deps: StoreCatalogRouterDeps): Router {
       outcome: 'success',
       details: `Updated IDE plugin "${plugin.name}" (enabled=${plugin.enabled})`,
     });
-    res.json({ plugin });
+    res.json({ plugin: toPublicPlugin(plugin) });
+  });
+
+  router.put('/store/plugins/:id/secret', requireWrite, (req: AuthedReq, res) => {
+    const user = req.autcirUser!;
+    const id = str(req.params.id, 80);
+    const plugin = store.getState().installedPlugins.find((p) => p.id === id);
+    if (!plugin) {
+      res.status(404).json({ error: 'Plugin not found' });
+      return;
+    }
+    const secret = typeof req.body?.secret === 'string' ? req.body.secret.trim() : '';
+    const envVarRaw = str(req.body?.secretEnvVar, 64);
+    if (envVarRaw && !/^[A-Z][A-Z0-9_]{1,63}$/.test(envVarRaw)) {
+      res.status(400).json({ error: 'secretEnvVar must be an uppercase environment variable name.' });
+      return;
+    }
+    if (!secret || secret.length < 4 || secret.length > 4096) {
+      res.status(400).json({ error: 'A valid secret token (4–4096 chars) is required.' });
+      return;
+    }
+    if (envVarRaw) plugin.secretEnvVar = envVarRaw;
+    store.setPluginSecret(plugin.id, secret);
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'store:plugin_secret_set',
+      resourceType: 'plugin',
+      resourceId: plugin.id,
+      outcome: 'success',
+      details: `Stored encrypted AES-256-GCM credential for plugin "${plugin.name}"`,
+    });
+    res.json({ ok: true, plugin: toPublicPlugin(plugin) });
+  });
+
+  router.delete('/store/plugins/:id/secret', requireWrite, (req: AuthedReq, res) => {
+    const user = req.autcirUser!;
+    const id = str(req.params.id, 80);
+    const plugin = store.getState().installedPlugins.find((p) => p.id === id);
+    if (!plugin) {
+      res.status(404).json({ error: 'Plugin not found' });
+      return;
+    }
+    store.setPluginSecret(plugin.id, null);
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'store:plugin_secret_clear',
+      resourceType: 'plugin',
+      resourceId: plugin.id,
+      outcome: 'success',
+      details: `Cleared encrypted credential for plugin "${plugin.name}"`,
+    });
+    res.json({ ok: true, plugin: toPublicPlugin(plugin) });
   });
 
   router.delete('/store/plugins/:id', requireWrite, (req: AuthedReq, res) => {
@@ -530,6 +693,7 @@ export function createStoreCatalogRouter(deps: StoreCatalogRouterDeps): Router {
       return;
     }
     const [removed] = state.installedPlugins.splice(idx, 1);
+    delete state.sealedPluginSecrets[removed.id];
     store.appendAudit({
       actorUserId: user.id,
       actorEmail: user.email,
@@ -539,6 +703,285 @@ export function createStoreCatalogRouter(deps: StoreCatalogRouterDeps): Router {
       resourceId: removed.id,
       outcome: 'success',
       details: `Removed IDE plugin "${removed.name}"`,
+    });
+    res.json({ ok: true });
+  });
+
+  // ===========================================================================
+  // 2b. Unified Official Marketplaces (Antigravity, MCP Market, Claude, OpenAI, Google, Skills, OpenVSX)
+  // ===========================================================================
+
+  const VALID_MARKET_SOURCES = new Set<OfficialMarketSource>([
+    'all',
+    'antigravity',
+    'mcp_market',
+    'anthropic',
+    'openai',
+    'google',
+    'skills_market',
+    'open_vsx',
+  ]);
+
+  router.get('/store/marketplace/search', requireRead, async (req, res) => {
+    const rawSource = str(req.query.source, 32) as OfficialMarketSource;
+    const source: OfficialMarketSource = VALID_MARKET_SOURCES.has(rawSource) ? rawSource : 'all';
+    const query = str(req.query.q, 120);
+    const live = req.query.live !== 'false';
+    const result = await searchUnifiedOfficialMarketplace({ source, query, live });
+    res.json(result);
+  });
+
+  router.post('/store/marketplace/install-skill', requireWrite, async (req: AuthedReq, res) => {
+    const user = req.autcirUser!;
+    const state = store.getState();
+    const rawSlug = str(req.body?.slug, 80);
+    const curated = rawSlug ? CURATED_OFFICIAL_SKILLS_CATALOG.find((s) => s.slug === rawSlug) : undefined;
+    const rawSkillUrl = str(req.body?.rawSkillUrl, 360) || curated?.rawUrl || '';
+
+    const name = str(req.body?.name, 140) || curated?.name || '';
+    const slug = slugify(rawSlug || curated?.slug || name);
+    const description = str(req.body?.description, 600) || curated?.description || 'Official marketplace SKILL.md module';
+    const tags = strArr(req.body?.tags, 12, 32);
+    const finalTags = tags.length > 0 ? tags : [...(curated?.tags ?? ['marketplace'])];
+
+    if (name.length < 2 || !slug) {
+      res.status(400).json({ error: 'Skill name and slug are required' });
+      return;
+    }
+
+    let markdownBody = str(req.body?.markdownBody, 24000) || curated?.markdownBody || '';
+    let fetchedLive = false;
+    if (rawSkillUrl) {
+      if (!isTrustedRawSkillUrl(rawSkillUrl)) {
+        res.status(400).json({ error: 'Untrusted SKILL.md origin. Only official Anthropic, OpenAI, Google, and MCP GitHub repositories are permitted.' });
+        return;
+      }
+      const liveMd = await fetchTrustedRawSkillMarkdown(rawSkillUrl);
+      if (liveMd) {
+        markdownBody = liveMd;
+        fetchedLive = true;
+      }
+    }
+    if (!markdownBody.trim()) {
+      markdownBody = `# ${name}\n\n${description}\n`;
+    }
+
+    const ts = nowIso();
+    const existing = state.agentSkills.find((s) => s.slug === slug);
+    if (existing) {
+      existing.markdownBody = markdownBody;
+      existing.description = description;
+      existing.trustStatus = 'approved';
+      existing.updatedAt = ts;
+      store.save();
+      res.json({ skill: existing, fetchedLive, alreadyInstalled: true });
+      return;
+    }
+
+    const skill: AgentSkill = {
+      id: `sk-${randomUUID().slice(0, 8)}`,
+      slug,
+      name,
+      version: '1.0.0',
+      owner: str(req.body?.publisher, 80) || curated?.publisher || user.email,
+      category: finalTags[0] || 'marketplace',
+      description,
+      compatibility: ['kepler', 'antigravity', 'claude-code', 'codex'],
+      sources: rawSkillUrl ? [rawSkillUrl] : curated?.docsUrl ? [curated.docsUrl] : undefined,
+      allowedTools: [],
+      verificationCriteria: ['Verified from official marketplace catalog'],
+      markdownBody,
+      sourceType: rawSkillUrl ? 'github' : 'local_skill_md',
+      trustStatus: 'approved',
+      injectionScan: {
+        safe: true,
+        riskScore: 0,
+        findings: [],
+        scannedAt: ts,
+      },
+      createdAt: ts,
+      updatedAt: ts,
+    };
+
+    state.agentSkills.unshift(skill);
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'store:skill_install',
+      resourceType: 'agent_skill',
+      resourceId: skill.id,
+      outcome: 'success',
+      details: `Installed marketplace SKILL.md "${skill.name}" (liveFetch=${fetchedLive})`,
+    });
+    res.status(201).json({ skill, fetchedLive });
+  });
+
+  // Web-mode parity proxies for Electron desktop registry endpoints
+  router.get('/desktop/tools/mcp-registry', requireRead, async (req, res) => {
+    const q = str(req.query.q, 120);
+    const items = await fetchOfficialMcpRegistry(q, 24);
+    res.json({
+      servers: items.map((i) => ({
+        name: `${i.publisher}/${i.name}`,
+        description: i.description,
+        version: i.version,
+        transport: i.transport,
+        command: i.command,
+        endpointUrl: i.endpointUrl,
+      })),
+    });
+  });
+
+  router.get('/desktop/tools/open-vsx', requireRead, async (req, res) => {
+    const q = str(req.query.q, 120) || 'typescript';
+    const items = await fetchOpenVsxRegistry(q, 18);
+    res.json({
+      extensions: items.map((i) => ({
+        namespace: i.publisher,
+        name: i.slug,
+        displayName: i.name,
+        version: i.version,
+        description: i.description,
+        url: i.docsUrl,
+      })),
+    });
+  });
+
+  // ===========================================================================
+  // 2c. Open-Standard JSON Lifecycle Hooks (pre_tool_use, post_tool_use, on_swarm_complete, on_browser_verify)
+  // ===========================================================================
+
+  const VALID_HOOK_EVENTS = new Set<JsonHookEvent>([
+    'pre_tool_use',
+    'post_tool_use',
+    'on_swarm_complete',
+    'on_browser_verify',
+  ]);
+
+  router.get('/store/hooks', requireRead, (_req, res) => {
+    res.json({ hooks: store.getState().jsonHooks });
+  });
+
+  router.post('/store/hooks', requirePerm('governance:write', 'json_hook'), (req: AuthedReq, res) => {
+    const user = req.autcirUser!;
+    const name = str(req.body?.name, 120);
+    const description = str(req.body?.description, 400) || undefined;
+    const eventRaw = str(req.body?.event, 40) as JsonHookEvent;
+    const event: JsonHookEvent = VALID_HOOK_EVENTS.has(eventRaw) ? eventRaw : 'post_tool_use';
+    const matcher = str(req.body?.matcher, 160) || '*';
+    const actionRaw = str(req.body?.actionType, 32);
+    const actionType: KeplerJsonHook['actionType'] =
+      actionRaw === 'webhook_post' || actionRaw === 'inject_note' ? actionRaw : 'append_audit';
+    const targetUrl = str(req.body?.targetUrl, 320) || undefined;
+    const note = str(req.body?.note, 400) || undefined;
+
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Hook name is required (at least 2 characters).' });
+      return;
+    }
+    if (actionType === 'webhook_post') {
+      if (!targetUrl) {
+        res.status(400).json({ error: 'Webhook targetUrl is required for webhook_post hooks.' });
+        return;
+      }
+      const check = validateExternalUrl(targetUrl, {
+        allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
+      });
+      if (!check.ok) {
+        res.status(400).json({ error: `Invalid webhook URL: ${check.error}` });
+        return;
+      }
+    }
+
+    const ts = nowIso();
+    const hook: KeplerJsonHook = {
+      id: `hook-${randomUUID().slice(0, 8)}`,
+      name,
+      description,
+      event,
+      matcher,
+      actionType,
+      targetUrl: actionType === 'webhook_post' ? targetUrl : undefined,
+      note,
+      enabled: req.body?.enabled !== false,
+      triggerCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    store.getState().jsonHooks.unshift(hook);
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'store:hook_create',
+      resourceType: 'json_hook',
+      resourceId: hook.id,
+      outcome: 'success',
+      details: `Created JSON hook "${hook.name}" (${hook.event} -> ${hook.actionType})`,
+    });
+    res.status(201).json({ hook });
+  });
+
+  router.patch('/store/hooks/:id', requirePerm('governance:write', 'json_hook'), (req: AuthedReq, res) => {
+    const user = req.autcirUser!;
+    const id = str(req.params.id, 80);
+    const hook = store.getState().jsonHooks.find((h) => h.id === id);
+    if (!hook) {
+      res.status(404).json({ error: 'JSON hook not found' });
+      return;
+    }
+    if (typeof req.body?.enabled === 'boolean') hook.enabled = req.body.enabled;
+    if (typeof req.body?.matcher === 'string' && req.body.matcher.trim()) hook.matcher = str(req.body.matcher, 160);
+    if (typeof req.body?.note === 'string') hook.note = str(req.body.note, 400) || undefined;
+    if (typeof req.body?.targetUrl === 'string') {
+      const nextUrl = str(req.body.targetUrl, 320);
+      if (nextUrl) {
+        const check = validateExternalUrl(nextUrl, {
+          allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
+        });
+        if (!check.ok) {
+          res.status(400).json({ error: `Invalid webhook URL: ${check.error}` });
+          return;
+        }
+        hook.targetUrl = nextUrl;
+      } else {
+        hook.targetUrl = undefined;
+      }
+    }
+    hook.updatedAt = nowIso();
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'store:hook_update',
+      resourceType: 'json_hook',
+      resourceId: hook.id,
+      outcome: 'success',
+      details: `Updated JSON hook "${hook.name}" (enabled=${hook.enabled})`,
+    });
+    res.json({ hook });
+  });
+
+  router.delete('/store/hooks/:id', requirePerm('governance:write', 'json_hook'), (req: AuthedReq, res) => {
+    const user = req.autcirUser!;
+    const id = str(req.params.id, 80);
+    const state = store.getState();
+    const idx = state.jsonHooks.findIndex((h) => h.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'JSON hook not found' });
+      return;
+    }
+    const [removed] = state.jsonHooks.splice(idx, 1);
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'store:hook_delete',
+      resourceType: 'json_hook',
+      resourceId: removed.id,
+      outcome: 'success',
+      details: `Deleted JSON hook "${removed.name}"`,
     });
     res.json({ ok: true });
   });

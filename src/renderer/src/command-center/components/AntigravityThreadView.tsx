@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import {
+  AlertTriangle,
   Bot,
   Brain,
   Check,
@@ -16,7 +17,9 @@ import {
   Layers,
   Lightbulb,
   Loader2,
+  MessageSquare,
   MessageSquarePlus,
+  Network,
   Paperclip,
   Play,
   RefreshCw,
@@ -27,9 +30,14 @@ import {
   Terminal,
   Wrench,
   X,
+  XCircle,
 } from 'lucide-react';
 import type { Agent, EngineeringVertical, ModelRoute } from '../../../../shared/commandCenter';
-import { BUILTIN_DYNAMIC_MODELS } from '../../../../shared/storeCatalog';
+import {
+  BUILTIN_DYNAMIC_MODELS,
+  type SwarmBoardMessage,
+  type SwarmSubagentProgress,
+} from '../../../../shared/storeCatalog';
 import {
   api,
   type ClientBrainArtifact,
@@ -50,6 +58,8 @@ export interface AntigravityThreadViewProps {
   liveTools: ClientBrainToolTrace[];
   liveDelta: string;
   liveArtifacts: ClientBrainArtifact[];
+  liveSwarmSubagents?: SwarmSubagentProgress[];
+  liveSwarmMessages?: SwarmBoardMessage[];
   streamError: string | null;
   projectId?: string;
   agents?: Agent[];
@@ -1120,6 +1130,115 @@ function AssistantTurnActions({
   );
 }
 
+function SwarmCoordinatorPanel({
+  subagents,
+  messages,
+  running,
+}: {
+  subagents: SwarmSubagentProgress[];
+  messages: SwarmBoardMessage[];
+  running: boolean;
+}): ReactElement | null {
+  const [boardExpanded, setBoardExpanded] = useState(true);
+  if (subagents.length === 0 && messages.length === 0) return null;
+
+  const doneCount = subagents.filter((s) => s.status === 'completed').length;
+  const failedCount = subagents.filter((s) => s.status === 'failed').length;
+
+  return (
+    <section className="kp-ag-swarm-panel" aria-label="Swarm Coordinator and Shared Message Board">
+      <div className="kp-ag-swarm-head">
+        <div className="kp-ag-swarm-title">
+          {running ? (
+            <Loader2 size={13} className="kp-spin" style={{ color: 'var(--cc-accent)' }} />
+          ) : (
+            <Network size={13} style={{ color: 'var(--cc-accent)' }} />
+          )}
+          <strong>Swarm Coordinator</strong>
+          <span className="cc-mono kp-ag-sec-pill cc-num">
+            {doneCount}/{subagents.length} completed
+            {failedCount > 0 ? ` · ${failedCount} failed` : ''}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="kp-ag-subtle-btn"
+          onClick={() => setBoardExpanded((v) => !v)}
+        >
+          <MessageSquare size={11} aria-hidden="true" />
+          <span>Shared Board ({messages.length})</span>
+          {boardExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+        </button>
+      </div>
+
+      {subagents.length > 0 && (
+        <div className="kp-ag-swarm-grid">
+          {subagents.map((sub) => {
+            const verdictClass =
+              sub.verdict === 'PASS'
+                ? 'is-pass'
+                : sub.verdict === 'WARN'
+                  ? 'is-warn'
+                  : sub.verdict === 'NEEDS_REVIEW'
+                    ? 'is-review'
+                    : '';
+            return (
+              <div key={sub.id} className={`kp-ag-swarm-card is-${sub.status}`}>
+                <div className="kp-ag-swarm-card-top">
+                  <span className="kp-ag-swarm-card-ico" aria-hidden="true">
+                    {sub.status === 'running' ? (
+                      <Loader2 size={12} className="kp-spin" style={{ color: 'var(--cc-accent)' }} />
+                    ) : sub.status === 'completed' ? (
+                      <CheckCircle2 size={12} style={{ color: 'var(--cc-ok)' }} />
+                    ) : sub.status === 'failed' ? (
+                      <XCircle size={12} style={{ color: 'var(--cc-danger)' }} />
+                    ) : (
+                      <Bot size={12} style={{ color: 'var(--cc-text-3)' }} />
+                    )}
+                  </span>
+                  <strong className="kp-ag-truncate">{sub.title}</strong>
+                  <span className="cc-mono kp-ag-sec-pill">{sub.verticalCode}</span>
+                  {sub.verdict && (
+                    <span className={`cc-mono kp-ag-swarm-verdict ${verdictClass}`}>{sub.verdict}</span>
+                  )}
+                </div>
+                <p className="kp-ag-swarm-card-summary">{sub.summary || sub.role}</p>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {boardExpanded && messages.length > 0 && (
+        <div className="kp-ag-swarm-board" role="log" aria-label="Shared inter-agent message board">
+          {messages.map((msg) => (
+            <div key={msg.id} className={`kp-ag-swarm-msg is-${msg.kind}`}>
+              <div className="kp-ag-swarm-msg-head">
+                <span className="kp-ag-swarm-msg-from">{msg.author}</span>
+                {msg.verticalCode && (
+                  <span className="cc-mono kp-ag-sec-pill">{msg.verticalCode}</span>
+                )}
+                <span className={`cc-mono kp-ag-swarm-msg-kind is-${msg.kind}`}>
+                  {msg.kind === 'verdict' && <AlertTriangle size={10} aria-hidden="true" />}
+                  {msg.kind}
+                </span>
+                <span className="cc-mono cc-num kp-ag-swarm-msg-time">
+                  {new Date(msg.timestamp).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })}
+                </span>
+              </div>
+              <div className="kp-ag-swarm-msg-body">{msg.text}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function AntigravityThreadView({
   loading = false,
   turns,
@@ -1130,6 +1249,8 @@ export function AntigravityThreadView({
   liveTools,
   liveDelta,
   liveArtifacts,
+  liveSwarmSubagents = [],
+  liveSwarmMessages = [],
   streamError,
   projectId,
   agents = [],
@@ -1342,6 +1463,15 @@ export function AntigravityThreadView({
         );
       })}
 
+      {/* Completed Swarm Summary Board (remains visible after /swarm finishes until next turn) */}
+      {!streaming && (liveSwarmSubagents.length > 0 || liveSwarmMessages.length > 0) && (
+        <SwarmCoordinatorPanel
+          subagents={liveSwarmSubagents}
+          messages={liveSwarmMessages}
+          running={false}
+        />
+      )}
+
       {/* Active Live Streaming Turn */}
       {streaming && (
         <article className="kp-ag-turn assistant live">
@@ -1351,6 +1481,14 @@ export function AntigravityThreadView({
               <span>Kepler Central Brain</span>
               <span className="cc-mono kp-ag-badge live">Streaming</span>
             </div>
+
+            {(liveSwarmSubagents.length > 0 || liveSwarmMessages.length > 0) && (
+              <SwarmCoordinatorPanel
+                subagents={liveSwarmSubagents}
+                messages={liveSwarmMessages}
+                running
+              />
+            )}
 
             <ThinkingAndToolsAccordion thinking={liveThinking} tools={liveTools} running />
             {liveDelta && <SafeMarkdownBlocks text={liveDelta} onOpenFile={onOpenFile} />}

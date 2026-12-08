@@ -12,6 +12,7 @@ export interface CuratedMcpCatalogItem {
   category: 'code' | 'data' | 'browser' | 'ops' | 'docs' | 'memory';
   tools: string[];
   secretEnvVar?: string;
+  mcpAppSpec?: 'SEP-1865';
 }
 
 export interface InstalledMcpServer {
@@ -29,6 +30,7 @@ export interface InstalledMcpServer {
   source: 'curated' | 'registry' | 'custom';
   secretEnvVar?: string;
   hasSecret?: boolean;
+  mcpAppSpec?: 'SEP-1865';
   lastTestedAt?: string;
   lastError?: string;
   installedAt: string;
@@ -50,7 +52,25 @@ export type PluginCategory =
   | 'ai'
   | 'docs';
 
-export type PluginEcosystem = 'antigravity' | 'google_cloud' | 'cloud' | 'design' | 'devtools';
+export type PluginEcosystem =
+  | 'antigravity'
+  | 'anthropic'
+  | 'openai'
+  | 'google_cloud'
+  | 'mcp_market'
+  | 'cloud'
+  | 'design'
+  | 'devtools';
+
+export type OfficialMarketSource =
+  | 'all'
+  | 'antigravity'
+  | 'mcp_market'
+  | 'anthropic'
+  | 'openai'
+  | 'google'
+  | 'skills_market'
+  | 'open_vsx';
 
 export interface CuratedPluginCatalogItem {
   slug: string;
@@ -62,9 +82,11 @@ export interface CuratedPluginCatalogItem {
   ecosystem?: PluginEcosystem;
   builtIn?: boolean;
   setupRequired?: boolean;
+  defaultDisabled?: boolean;
   companionMcpSlug?: string;
   secretEnvVar?: string;
   setupHint?: string;
+  docsUrl?: string;
   capabilities: string[];
 }
 
@@ -82,14 +104,137 @@ export interface InstalledPlugin {
   companionMcpSlug?: string;
   secretEnvVar?: string;
   setupHint?: string;
+  docsUrl?: string;
   endpointUrl?: string;
   configured?: boolean;
   hasSecret?: boolean;
   capabilities: string[];
   enabled: boolean;
-  source: 'curated' | 'open_vsx' | 'custom';
+  source: 'curated' | 'open_vsx' | 'custom' | 'antigravity' | 'anthropic' | 'openai' | 'google' | 'mcp_market';
   installedAt: string;
   updatedAt: string;
+}
+
+export interface OfficialSkillCatalogItem {
+  slug: string;
+  name: string;
+  publisher: string;
+  source: 'antigravity' | 'anthropic' | 'openai' | 'google' | 'mcp_market';
+  description: string;
+  tags: string[];
+  rawUrl?: string;
+  docsUrl?: string;
+  markdownBody: string;
+}
+
+export interface LiveMarketplaceItem {
+  id: string;
+  kind: 'plugin' | 'mcp' | 'skill';
+  slug: string;
+  name: string;
+  publisher: string;
+  version: string;
+  description: string;
+  source: Exclude<OfficialMarketSource, 'all'>;
+  category: string;
+  liveFromRegistry: boolean;
+  builtIn?: boolean;
+  setupRequired?: boolean;
+  secretEnvVar?: string;
+  companionMcpSlug?: string;
+  transport?: 'http' | 'stdio';
+  command?: string;
+  endpointUrl?: string;
+  tools?: string[];
+  capabilities?: string[];
+  tags?: string[];
+  rawSkillUrl?: string;
+  markdownBody?: string;
+  docsUrl?: string;
+  mcpAppSpec?: 'SEP-1865';
+}
+
+export type JsonHookEvent =
+  | 'pre_tool_use'
+  | 'post_tool_use'
+  | 'on_swarm_complete'
+  | 'on_browser_verify';
+
+export interface KeplerJsonHook {
+  id: string;
+  name: string;
+  description?: string;
+  event: JsonHookEvent;
+  matcher: string;
+  actionType: 'append_audit' | 'inject_note' | 'webhook_post';
+  targetUrl?: string;
+  note?: string;
+  enabled: boolean;
+  lastTriggeredAt?: string;
+  triggerCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LiveBrowserInspectResult {
+  url: string;
+  finalUrl: string;
+  ok: boolean;
+  statusCode: number;
+  statusText: string;
+  latencyMs: number;
+  contentType: string;
+  title: string;
+  metaDescription: string;
+  canonicalUrl?: string;
+  robotsMeta?: string;
+  robotsTxtStatus?: number;
+  robotsTxtAllowsAll?: boolean;
+  iframeBlocked: boolean;
+  framePolicyHeader?: string;
+  headings: Array<{ level: 'h1' | 'h2' | 'h3'; text: string }>;
+  imageAudit: {
+    total: number;
+    missingAlt: number;
+    placeholderSuspects: string[];
+  };
+  linkCount: number;
+  scriptCount: number;
+  visibleTextPreview: string;
+  issues: Array<{ severity: 'error' | 'warn' | 'info'; message: string }>;
+  checkedAt: string;
+  chromeMcpAvailable?: boolean;
+}
+
+export interface ChromeDevToolsMcpStatus {
+  installed: boolean;
+  enabled: boolean;
+  command: string;
+  status: 'installed' | 'connected' | 'error' | 'missing';
+  tools: string[];
+  lastTestedAt?: string;
+  lastError?: string;
+}
+
+export interface SwarmSubagentProgress {
+  id: string;
+  title: string;
+  role: string;
+  verticalCode: string;
+  status: 'running' | 'completed' | 'failed';
+  verdict?: 'PASS' | 'WARN' | 'NEEDS_REVIEW';
+  summary?: string;
+  startedAt: string;
+  finishedAt?: string;
+}
+
+export interface SwarmBoardMessage {
+  id: string;
+  author: string;
+  verticalCode: string;
+  kind: 'coordinator' | 'claim' | 'finding' | 'handoff' | 'verdict';
+  text: string;
+  timestamp: string;
 }
 
 export interface RepoStudyInsightRecord {
@@ -153,6 +298,7 @@ export const CURATED_MCP_CATALOG: CuratedMcpCatalogItem[] = [
     defaultCommand: 'npx -y chrome-devtools-mcp@latest',
     category: 'browser',
     tools: ['navigate_page', 'take_snapshot', 'take_screenshot', 'list_console_messages', 'list_network_requests'],
+    mcpAppSpec: 'SEP-1865',
   },
   {
     slug: 'firebase-mcp',
@@ -514,6 +660,7 @@ export const CURATED_PLUGIN_CATALOG: CuratedPluginCatalogItem[] = [
     description: 'Build, test, and manage n8n automation workflows, webhook triggers, and multi-step integrations.',
     category: 'devops',
     ecosystem: 'devtools',
+    defaultDisabled: true,
     companionMcpSlug: 'n8n-mcp',
     secretEnvVar: 'N8N_API_KEY',
     setupHint: 'Set n8n endpoint URL and N8N_API_KEY to sync workflow drafts directly.',
@@ -701,6 +848,227 @@ export const CURATED_PLUGIN_CATALOG: CuratedPluginCatalogItem[] = [
     ecosystem: 'devtools',
     companionMcpSlug: 'playwright-mcp',
     capabilities: ['browser_qa', 'visual_diff'],
+  },
+  // Official Claude / Anthropic Ecosystem
+  {
+    slug: 'claude-code-mcp',
+    name: 'Claude Code Agent Bridge',
+    publisher: 'anthropic',
+    version: '1.4.0',
+    description: 'Official Anthropic Claude Code workflow conventions, CLAUDE.md memory sync, and agentic tool hooks.',
+    category: 'orchestration',
+    ecosystem: 'anthropic',
+    setupRequired: true,
+    secretEnvVar: 'ANTHROPIC_API_KEY',
+    setupHint: 'Add ANTHROPIC_API_KEY in AES-256-GCM vault to enable direct Anthropic Claude execution routes.',
+    docsUrl: 'https://docs.anthropic.com/en/docs/claude-code/overview',
+    capabilities: ['claude_md_sync', 'subagent_hooks', 'code_refactor'],
+  },
+  {
+    slug: 'anthropic-skills-pack',
+    name: 'Anthropic Official Skills Pack',
+    publisher: 'anthropic',
+    version: '1.2.0',
+    description: 'Curated SKILL.md pack from github.com/anthropics/skills for document processing, frontend design, and MCP building.',
+    category: 'ai',
+    ecosystem: 'anthropic',
+    docsUrl: 'https://github.com/anthropics/skills',
+    capabilities: ['skill_md_loader', 'mcp_builder', 'frontend_design'],
+  },
+  {
+    slug: 'claude-computer-use',
+    name: 'Claude Browser & Computer Use Guard',
+    publisher: 'anthropic',
+    version: '1.1.0',
+    description: 'Structured browser interaction guardrails, step verification, and visual diff checkpoints for web QA.',
+    category: 'testing',
+    ecosystem: 'anthropic',
+    companionMcpSlug: 'chrome-devtools-mcp',
+    docsUrl: 'https://docs.anthropic.com/en/docs/agents-and-tools/computer-use',
+    capabilities: ['visual_verification', 'safe_click_policy', 'dom_assert'],
+  },
+  // Official OpenAI Ecosystem
+  {
+    slug: 'openai-codex-agent',
+    name: 'OpenAI Codex CLI & Sandbox',
+    publisher: 'openai',
+    version: '1.3.0',
+    description: 'Official OpenAI Codex agent workflow, AGENTS.md contract enforcement, and structured patch verification.',
+    category: 'orchestration',
+    ecosystem: 'openai',
+    setupRequired: true,
+    secretEnvVar: 'OPENAI_API_KEY',
+    setupHint: 'Add OPENAI_API_KEY in AES-256-GCM vault to route specialist turns via OpenAI Codex / GPT models.',
+    docsUrl: 'https://github.com/openai/codex',
+    capabilities: ['agents_md_sync', 'patch_apply', 'test_driven_loop'],
+  },
+  {
+    slug: 'openai-agents-sdk',
+    name: 'OpenAI Agents SDK Patterns',
+    publisher: 'openai',
+    version: '1.1.5',
+    description: 'Multi-agent handoffs, guardrails, structured outputs, and tracing spans aligned with OpenAI Agents SDK.',
+    category: 'ai',
+    ecosystem: 'openai',
+    docsUrl: 'https://openai.github.io/openai-agents-python/',
+    capabilities: ['agent_handoffs', 'guardrail_hooks', 'trace_spans'],
+  },
+  {
+    slug: 'openai-skills-pack',
+    name: 'OpenAI Official Skills Pack',
+    publisher: 'openai',
+    version: '1.0.4',
+    description: 'Official SKILL.md collection from github.com/openai/skills covering API security, eval harnesses, and release checklists.',
+    category: 'docs',
+    ecosystem: 'openai',
+    docsUrl: 'https://github.com/openai/skills',
+    capabilities: ['skill_md_loader', 'eval_harness', 'release_audit'],
+  },
+  // Official MCP Market / SEP-1865 Apps
+  {
+    slug: 'mcp-apps-sep1865',
+    name: 'MCP Apps Runtime (SEP-1865)',
+    publisher: 'modelcontextprotocol',
+    version: '1.0.0',
+    description: 'Open-standard MCP Apps (SEP-1865) interactive tool UI protocol and registry server discovery.',
+    category: 'api',
+    ecosystem: 'mcp_market',
+    docsUrl: 'https://registry.modelcontextprotocol.io',
+    capabilities: ['mcp_sep1865', 'mcp_registry_search', 'tool_ui_cards'],
+  },
+];
+
+export const ANTIGRAVITY_DEFAULT_INSTALLED_SLUGS: readonly string[] = [
+  'aaa-ui-studio',
+  'chrome-devtools',
+  'cloudflare',
+  'elephant-goldfish-model',
+  'figma',
+  'firebase',
+  'gemini-api',
+  'google-cloud-developer',
+  'google-developer-knowledge',
+  'google-health-developer',
+  'mobbin',
+  'modern-web-guidance',
+  'n8n',
+  'stripe',
+  'swarm',
+];
+
+export const CURATED_OFFICIAL_SKILLS_CATALOG: OfficialSkillCatalogItem[] = [
+  {
+    slug: 'swarm-coordinator-playbook',
+    name: 'Swarm Coordinator & Message Board',
+    publisher: 'antigravity',
+    source: 'antigravity',
+    description: 'Decompose complex tasks into parallel worker & independent verifier subagents communicating via a shared Message Board.',
+    tags: ['swarm', 'parallel', 'verification', 'antigravity'],
+    docsUrl: 'https://antigravity.google/docs/swarm/',
+    markdownBody:
+      '# Swarm Coordinator Playbook\n\n1. Partition the objective into independent slices (Architecture/Implementation, TypeScript Review, Security Review, and Live Browser Verification when URLs or UI are involved).\n2. Publish clear task claims on the Shared Swarm Message Board before editing or auditing.\n3. Each specialist posts evidence-backed findings and a PASS/WARN/NEEDS_REVIEW verdict.\n4. Synthesize one cohesive Walkthrough resolving contradictions before presenting to the user.',
+  },
+  {
+    slug: 'chrome-devtools-live-qa',
+    name: 'Chrome DevTools Live Browser QA',
+    publisher: 'google',
+    source: 'google',
+    description: 'Verify live deployments via Chrome DevTools MCP & HTTP/DOM audit: status codes, SEO metadata, robots.txt, and image hygiene.',
+    tags: ['browser', 'chrome-devtools', 'seo', 'qa'],
+    docsUrl: 'https://antigravity.google/docs/browser/',
+    markdownBody:
+      '# Chrome DevTools Live Browser QA\n\n- Always verify HTTP status, final redirected URL, latency, `<title>`, meta description, and `/robots.txt`.\n- Flag missing image `alt` attributes or placeholder copy (`lorem`, `illustrazione`, `placeholder`).\n- When `X-Frame-Options` or CSP `frame-ancestors` blocks embedding, switch cleanly to the Live DOM Snapshot reader and Chrome DevTools MCP bridge.',
+  },
+  {
+    slug: 'anthropic-mcp-builder',
+    name: 'MCP Server Builder (Anthropic Official)',
+    publisher: 'anthropic',
+    source: 'anthropic',
+    description: 'Official Anthropic SKILL.md guide for designing reliable, schema-validated Model Context Protocol servers.',
+    tags: ['mcp', 'anthropic', 'typescript', 'tools'],
+    rawUrl: 'https://raw.githubusercontent.com/anthropics/skills/main/skills/mcp-builder/SKILL.md',
+    docsUrl: 'https://github.com/anthropics/skills',
+    markdownBody:
+      '# MCP Server Builder\n\n- Define concise, strongly typed JSON schemas for every MCP tool.\n- Return actionable error messages and structured payloads without leaking secrets.\n- Support both stdio (`npx`) and Streamable HTTP transports with strict SSRF and command validation.',
+  },
+  {
+    slug: 'anthropic-frontend-design',
+    name: 'Frontend Craftsmanship (Anthropic Official)',
+    publisher: 'anthropic',
+    source: 'anthropic',
+    description: 'Build distinctive, accessible, production-grade web interfaces free of generic boilerplate and visual clutter.',
+    tags: ['frontend', 'design', 'accessibility', 'anthropic'],
+    rawUrl: 'https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md',
+    docsUrl: 'https://github.com/anthropics/skills',
+    markdownBody:
+      '# Frontend Craftsmanship\n\n- Establish clear typographic hierarchy, consistent spacing tokens, and tabular numbers for telemetry.\n- Eliminate decorative badge clutter and dead buttons; every interactive control must trigger real state or API actions.\n- Validate contrast ratios and responsive behavior across desktop and narrow viewports.',
+  },
+  {
+    slug: 'anthropic-webapp-testing',
+    name: 'Webapp Testing & Verification (Anthropic Official)',
+    publisher: 'anthropic',
+    source: 'anthropic',
+    description: 'End-to-end verification playbook for local and production web applications using headless browser checks.',
+    tags: ['testing', 'browser', 'playwright', 'anthropic'],
+    rawUrl: 'https://raw.githubusercontent.com/anthropics/skills/main/skills/webapp-testing/SKILL.md',
+    docsUrl: 'https://github.com/anthropics/skills',
+    markdownBody:
+      '# Webapp Testing & Verification\n\n- Inspect rendered DOM, console errors, and failed network responses after every UI edit.\n- Exercise real user journeys (forms, drawers, navigation, API round-trips) before declaring completion.',
+  },
+  {
+    slug: 'openai-codex-patch-discipline',
+    name: 'Codex Patch & Test Discipline (OpenAI)',
+    publisher: 'openai',
+    source: 'openai',
+    description: 'Minimal surgical diffs, targeted unit test execution, and strict typecheck gates inspired by OpenAI Codex workflows.',
+    tags: ['openai', 'codex', 'testing', 'git'],
+    docsUrl: 'https://github.com/openai/skills',
+    markdownBody:
+      '# Codex Patch & Test Discipline\n\n- Read the exact target file before modifying code.\n- Keep diffs focused on the requested behavior; avoid unrelated refactors.\n- Run targeted Vitest suites, TypeScript compilation, and ESLint before handing off.',
+  },
+  {
+    slug: 'openai-security-best-practices',
+    name: 'API & Secret Security Hardening (OpenAI)',
+    publisher: 'openai',
+    source: 'openai',
+    description: 'Enforce server-side secret vaults, SSRF guards, parameterized queries, and RBAC across Express and Next.js routes.',
+    tags: ['openai', 'security', 'ssrf', 'rbac'],
+    docsUrl: 'https://github.com/openai/skills',
+    markdownBody:
+      '# API & Secret Security Hardening\n\n- Keep all third-party keys encrypted server-side; never expose raw secrets to browser clients.\n- Validate every outbound URL against private/metadata IP ranges and follow redirects safely.\n- Require explicit RBAC permission checks on all mutating routes.',
+  },
+  {
+    slug: 'google-gemini-api-patterns',
+    name: 'Gemini API & Structured Outputs (Google)',
+    publisher: 'google',
+    source: 'google',
+    description: 'Official Google `@google/genai` SDK patterns for streaming, function calling, vision, and grounded generation.',
+    tags: ['google', 'gemini', 'genai', 'streaming'],
+    docsUrl: 'https://ai.google.dev/gemini-api/docs',
+    markdownBody:
+      '# Gemini API Patterns\n\n- Initialize `GoogleGenAI` strictly on the server side with `process.env.GEMINI_API_KEY`.\n- Stream responses over SSE with clean tool-call loops and graceful fallback on rate limits.',
+  },
+  {
+    slug: 'google-firebase-rules-audit',
+    name: 'Firebase & Cloud Run Security Audit (Google)',
+    publisher: 'google',
+    source: 'google',
+    description: 'Verify Firestore security rules, least-privilege IAM bindings, and Cloud Run deployment readiness.',
+    tags: ['google', 'firebase', 'cloud-run', 'security'],
+    docsUrl: 'https://firebase.google.com/docs/rules',
+    markdownBody:
+      '# Firebase & Cloud Run Audit\n\n- Never ship open `allow read, write: if true` rules.\n- Enforce strict owner/role checks and schema validation on every document write.',
+  },
+  {
+    slug: 'mcp-market-sep1865-apps',
+    name: 'MCP Apps SEP-1865 Integration Guide',
+    publisher: 'modelcontextprotocol',
+    source: 'mcp_market',
+    description: 'Connect Official MCP Registry servers and SEP-1865 MCP Apps into agent toolchains cleanly.',
+    tags: ['mcp', 'sep-1865', 'registry', 'open-standard'],
+    docsUrl: 'https://registry.modelcontextprotocol.io',
+    markdownBody:
+      '# MCP Apps (SEP-1865) Integration\n\n- Discover official servers from `registry.modelcontextprotocol.io/v0.1/servers`.\n- Store transport secrets inside the encrypted vault and verify tool lists before enabling autonomous execution.',
   },
 ];
 

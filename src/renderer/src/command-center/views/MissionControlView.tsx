@@ -107,6 +107,8 @@ import type {
   InstalledMcpServer,
   InstalledPlugin,
   RepoStudyReportRecord,
+  SwarmBoardMessage,
+  SwarmSubagentProgress,
 } from '../../../../shared/storeCatalog';
 import type { MissionRuntimeBridge } from '../missionRuntimeTypes';
 import { ActiveWorkspaceCanvas } from '../components/ActiveWorkspaceCanvas';
@@ -341,6 +343,9 @@ export function MissionControlView({
   const [liveTools, setLiveTools] = useState<ClientBrainToolTrace[]>([]);
   const [liveDelta, setLiveDelta] = useState('');
   const [liveArtifacts, setLiveArtifacts] = useState<ClientBrainArtifact[]>([]);
+  const [liveSwarmSubagents, setLiveSwarmSubagents] = useState<SwarmSubagentProgress[]>([]);
+  const [liveSwarmMessages, setLiveSwarmMessages] = useState<SwarmBoardMessage[]>([]);
+  const [sideQuestionTrigger, setSideQuestionTrigger] = useState<{ text: string; rev: number } | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [storageStats, setStorageStats] = useState<{
@@ -766,6 +771,8 @@ export function MissionControlView({
         setLiveTools([]);
         setLiveDelta('');
         setLiveArtifacts([]);
+        setLiveSwarmSubagents([]);
+        setLiveSwarmMessages([]);
         setStreamError(null);
         setSelectedWorkflowId(null);
         setSelectedPlanId(null);
@@ -987,6 +994,8 @@ export function MissionControlView({
     setLiveTools([]);
     setLiveDelta('');
     setLiveArtifacts([]);
+    setLiveSwarmSubagents([]);
+    setLiveSwarmMessages([]);
     setStreamError(null);
     setComposerAttachments([]);
   }, []);
@@ -1001,7 +1010,23 @@ export function MissionControlView({
       return;
     }
 
-    // Native /browser command handling (mirrors Antigravity's /browser command directly)
+    // Native /btw command handling (opens Side Question in right sidebar without disrupting main thread)
+    const btwMatch = /^\/btw(?:\s+([\s\S]+))?$/i.exec(promptText);
+    if (btwMatch) {
+      const q = (btwMatch[1] || '').trim();
+      setDockPrompt('');
+      setBrowserOpen(false);
+      setRightOpen(true);
+      setRequestedPanelView('side_question');
+      setPanelViewRevision((v) => v + 1);
+      setSideQuestionTrigger({ text: q, rev: Date.now() });
+      return;
+    }
+
+    const activeRepo = repositories.find((r) => r.id === dockRepoId);
+    const activeProjectId = activePlan?.projectId ?? activeRepo?.projectId ?? (dockProjectId || projects[0]?.id);
+
+    // Native /browser command handling (mirrors Antigravity's /browser + live Chrome MCP / DOM Production Verifier)
     const browserCmdMatch = /^\/browser(?:\s+(\S+))?(?:\s+([\s\S]+))?$/i.exec(promptText);
     if (browserCmdMatch) {
       const rawArg = browserCmdMatch[1]?.trim();
@@ -1021,25 +1046,58 @@ export function MissionControlView({
       const remainingInstruction = targetUrl ? restText : [rawArg, restText].filter(Boolean).join(' ').trim();
       if (!remainingInstruction) {
         setDockPrompt('');
+        if (targetUrl) {
+          void api
+            .inspectBrowserUrl(targetUrl, { recordSubagent: true })
+            .then((res) => {
+              const r = res.inspection;
+              onToast(
+                `Live /browser verified ${r.finalUrl} (${r.statusCode}, ${r.issues.length} issue${r.issues.length === 1 ? '' : 's'})`,
+              );
+              void loadData();
+            })
+            .catch(() => undefined);
+        }
         return;
       }
-      // Continue dispatching browser verification instruction alongside live /browser preview
+
+      // Run live server-side verification so the agent receives grounded DOM, HTTP, and SEO audit context
+      let auditSummary = '';
+      if (targetUrl) {
+        try {
+          const inspected = await api.inspectBrowserUrl(targetUrl, {
+            recordSubagent: true,
+          });
+          const r = inspected.inspection;
+          auditSummary =
+            `\n[Live Browser Verifier Report: HTTP ${r.statusCode} · ${r.latencyMs}ms · title="${r.title || 'missing'}" · ` +
+            `h1=${r.headings.filter((h) => h.level === 'h1').length} · images=${r.imageAudit.total} (missing alt=${r.imageAudit.missingAlt}, placeholder suspects=${r.imageAudit.placeholderSuspects.length}) · ` +
+            `robots.txt=${r.robotsTxtStatus ?? 'n/a'} · iframeBlocked=${r.iframeBlocked}` +
+            (r.issues.length > 0 ? ` · issues: ${r.issues.slice(0, 6).map((i) => i.message).join('; ')}` : ' · zero issues') +
+            ']';
+          void loadData();
+        } catch {
+          // Proceed with browser panel open even if target could not be fetched server-side
+        }
+      }
+
       overridePrompt = targetUrl
-        ? `[Live /browser opened at ${targetUrl}] ${remainingInstruction}`
+        ? `[Live /browser opened at ${targetUrl}]${auditSummary} ${remainingInstruction}`
         : `[Live /browser opened] ${remainingInstruction}`;
     }
 
     const effectivePrompt = (overridePrompt ?? dockPrompt).trim();
+    const isSwarmTurn = /^\/swarm(?:\s|$)/i.test(effectivePrompt);
     const effectiveModelId = overrides?.modelId ?? selectedModelId;
     const effectiveRouteId = overrides && 'routeId' in overrides ? overrides.routeId : selectedRouteId;
     const effectiveAgentId = overrides && 'agentId' in overrides ? overrides.agentId : (selectedAgentId || undefined);
     const effectiveVerticalId = overrides?.verticalId ?? selectedVerticalId;
     setBusy(true);
     try {
-      const repo = repositories.find((r) => r.id === dockRepoId);
-      const projectId = activePlan?.projectId ?? repo?.projectId ?? (dockProjectId || projects[0]?.id);
+      const repo = activeRepo;
+      const projectId = activeProjectId;
 
-      if (composerMode === 'planning' || overrides) {
+      if (composerMode === 'planning' || overrides || isSwarmTurn) {
         const existingSessionId = activeStreamSessionId ?? activePlan?.sessionId ?? null;
         const existing = existingSessionId
           ? brainSessions.find((session) => session.id === existingSessionId)
@@ -1048,7 +1106,9 @@ export function MissionControlView({
           existing ??
           (
             await api.createBrainSession({
-              title: `${activeVertical?.code || 'AG'} · ${effectivePrompt.slice(0, 48)}`,
+              title: isSwarmTurn
+                ? `Swarm · ${effectivePrompt.replace(/^\/swarm\s*/i, '').slice(0, 46)}`
+                : `${activeVertical?.code || 'AG'} · ${effectivePrompt.slice(0, 48)}`,
               projectId,
             })
           ).session;
@@ -1065,6 +1125,8 @@ export function MissionControlView({
         setLiveTools([]);
         setLiveDelta('');
         setLiveArtifacts([]);
+        setLiveSwarmSubagents([]);
+        setLiveSwarmMessages([]);
         setStreaming(true);
 
         const optimisticUserTurn: ClientRichBrainTurn = {
@@ -1089,6 +1151,8 @@ export function MissionControlView({
         const controller = new AbortController();
         streamAbortRef.current = controller;
 
+        let lastSubagentRefresh = 0;
+
         await streamBrainTurn(
           {
             sessionId: session.id,
@@ -1106,6 +1170,7 @@ export function MissionControlView({
             activePluginIds: activePluginIds ?? undefined,
             includeBestPractices,
             swarmReview: composerMode === 'planning' && swarmReview,
+            swarmMode: isSwarmTurn,
             attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
           },
           {
@@ -1121,6 +1186,27 @@ export function MissionControlView({
                 return [...prev, trace];
               });
             },
+            onSwarmSubagent: (subagent) => {
+              setLiveSwarmSubagents((prev) => {
+                const idx = prev.findIndex((s) => s.id === subagent.id);
+                if (idx >= 0) {
+                  const next = [...prev];
+                  next[idx] = subagent;
+                  return next;
+                }
+                return [...prev, subagent];
+              });
+              const now = Date.now();
+              if (now - lastSubagentRefresh > 750) {
+                lastSubagentRefresh = now;
+                void loadData();
+              }
+            },
+            onSwarmMessage: (message) => {
+              setLiveSwarmMessages((prev) =>
+                prev.some((m) => m.id === message.id) ? prev : [...prev, message],
+              );
+            },
             onDelta: (text) => setLiveDelta((prev) => prev + text),
             onArtifact: (artifact) => {
               setLiveArtifacts((prev) => [...prev.filter((a) => a.id !== artifact.id), artifact]);
@@ -1131,6 +1217,10 @@ export function MissionControlView({
               setLiveTools([]);
               setLiveDelta('');
               setLiveArtifacts([]);
+              if (!isSwarmTurn) {
+                setLiveSwarmSubagents([]);
+                setLiveSwarmMessages([]);
+              }
               setStreaming(false);
               void Promise.all([
                 loadData(),
@@ -2854,6 +2944,8 @@ export function MissionControlView({
                         liveTools={liveTools}
                         liveDelta={liveDelta}
                         liveArtifacts={liveArtifacts}
+                        liveSwarmSubagents={liveSwarmSubagents}
+                        liveSwarmMessages={liveSwarmMessages}
                         streamError={streamError}
                         projectId={adaptiveContext.currentProject?.id}
                         agents={agents.length > 0 ? agents : herdrAgents}
@@ -3630,6 +3722,7 @@ export function MissionControlView({
             fullscreen={rightFullscreen}
             requestedPanelView={requestedPanelView}
             panelViewRevision={panelViewRevision}
+            sideQuestionTrigger={sideQuestionTrigger}
             context={adaptiveContext}
             verticals={verticals}
             herdrCatalog={herdrCatalog}
@@ -3695,7 +3788,10 @@ export function MissionControlView({
                 obscured={paletteOpen || (sidebarOpen && window.matchMedia('(max-width: 819px)').matches)}
                 sessionId={previewSession?.id}
                 baseCommitSha={previewSession?.baseCommitSha}
-                onEvidenceSaved={() => setBrowserEvidenceRevision((revision) => revision + 1)}
+                onEvidenceSaved={() => {
+                  setBrowserEvidenceRevision((revision) => revision + 1);
+                  void loadData();
+                }}
                 sessionLabel={canManage && previewSession?.state !== 'stopped' ? previewSession?.paneId : undefined}
                 onClose={() => {
                   setBrowserOpen(false);

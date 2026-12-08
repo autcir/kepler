@@ -51,10 +51,13 @@ import type {
   TelemetrySpan,
   UserPublic,
 } from '../shared/commandCenter';
-import type {
-  InstalledMcpServer,
-  InstalledPlugin,
-  RepoStudyReportRecord,
+import {
+  ANTIGRAVITY_DEFAULT_INSTALLED_SLUGS,
+  CURATED_PLUGIN_CATALOG,
+  type InstalledMcpServer,
+  type InstalledPlugin,
+  type KeplerJsonHook,
+  type RepoStudyReportRecord,
 } from '../shared/storeCatalog';
 import { createDefaultVerticals } from './brain/verticals';
 import { createSpecialistSkills } from './brain/specialistSkills';
@@ -136,12 +139,14 @@ export interface PersistedState {
   verticalCliBindings: Record<string, string>;
   sealedModelSecrets: Record<string, string>;
   sealedMcpSecrets: Record<string, string>;
+  sealedPluginSecrets: Record<string, string>;
   otlpConfig: {
     endpointUrl?: string;
     sealedAuthHeader?: string;
   };
   installedMcpServers: InstalledMcpServer[];
   installedPlugins: InstalledPlugin[];
+  jsonHooks: KeplerJsonHook[];
   repoStudyReports: RepoStudyReportRecord[];
   teamInvites: StoredTeamInvite[];
 }
@@ -229,6 +234,71 @@ function defaultIntegrations(): StoredIntegration[] {
       description: 'Prometheus/Grafana/Cloud telemetry ingestion via EROS Control Plane. Not yet implemented.',
       status: 'not_implemented',
       capabilities: ['adapter_contract_only'],
+    },
+  ];
+}
+
+function buildDefaultAntigravityPlugins(ts: string): InstalledPlugin[] {
+  const result: InstalledPlugin[] = [];
+  for (const slug of ANTIGRAVITY_DEFAULT_INSTALLED_SLUGS) {
+    const item = CURATED_PLUGIN_CATALOG.find((p) => p.slug === slug);
+    if (!item) continue;
+    const isDisabled = Boolean(item.defaultDisabled);
+    const hasEnvSecret = Boolean(item.secretEnvVar && process.env[item.secretEnvVar]?.trim());
+    result.push({
+      id: `plg-${item.slug}`,
+      slug: item.slug,
+      name: item.name,
+      publisher: item.publisher,
+      version: item.version,
+      description: item.description,
+      category: item.category,
+      ecosystem: item.ecosystem,
+      builtIn: item.builtIn,
+      setupRequired: item.setupRequired,
+      companionMcpSlug: item.companionMcpSlug,
+      secretEnvVar: item.secretEnvVar,
+      setupHint: item.setupHint,
+      docsUrl: item.docsUrl,
+      configured: item.setupRequired ? hasEnvSecret : true,
+      hasSecret: hasEnvSecret,
+      capabilities: [...item.capabilities],
+      enabled: !isDisabled,
+      source: item.ecosystem === 'google_cloud' ? 'google' : 'antigravity',
+      installedAt: ts,
+      updatedAt: ts,
+    });
+  }
+  return result;
+}
+
+function buildDefaultJsonHooks(ts: string): KeplerJsonHook[] {
+  return [
+    {
+      id: 'hook-swarm-audit',
+      name: 'Swarm Completion Audit',
+      description: 'Appends an immutable audit entry whenever a /swarm coordinator completes a parallel verification run.',
+      event: 'on_swarm_complete',
+      matcher: '*',
+      actionType: 'append_audit',
+      note: 'Record swarm specialist consensus verdict in hash-chained workspace audit log.',
+      enabled: true,
+      triggerCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    {
+      id: 'hook-browser-verify-guard',
+      name: 'Browser Verification Guard',
+      description: 'Logs live /browser production audit runs and surfaces SEO/image hygiene alerts into the mission trace.',
+      event: 'on_browser_verify',
+      matcher: 'https://*',
+      actionType: 'inject_note',
+      note: 'Verify HTTP 200, non-empty meta description, robots.txt policy, and zero placeholder images.',
+      enabled: true,
+      triggerCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
     },
   ];
 }
@@ -345,8 +415,25 @@ function createEmptyState(): PersistedState {
     },
     sealedModelSecrets: {},
     sealedMcpSecrets: {},
+    sealedPluginSecrets: {},
     otlpConfig: {},
     installedMcpServers: [
+      {
+        id: 'mcp-chrome-devtools-mcp',
+        slug: 'chrome-devtools-mcp',
+        name: 'Chrome DevTools MCP',
+        description: 'Official Chrome DevTools MCP server driving local Chrome (v144+) for /browser DOM inspection, console/network traces, and screenshots.',
+        transport: 'stdio',
+        command: 'npx -y chrome-devtools-mcp@latest',
+        category: 'browser',
+        tools: ['navigate_page', 'take_snapshot', 'take_screenshot', 'list_console_messages', 'list_network_requests'],
+        enabled: true,
+        status: 'installed',
+        source: 'curated',
+        mcpAppSpec: 'SEP-1865',
+        installedAt: ts,
+        updatedAt: ts,
+      },
       {
         id: 'mcp-filesystem-workspace',
         slug: 'filesystem-workspace',
@@ -377,37 +464,24 @@ function createEmptyState(): PersistedState {
         installedAt: ts,
         updatedAt: ts,
       },
-    ],
-    installedPlugins: [
       {
-        id: 'plg-typescript-strict-lsp',
-        slug: 'typescript-strict-lsp',
-        name: 'TypeScript Strict LSP',
-        publisher: 'kepler.dev',
-        version: '2.4.0',
-        description: 'Real-time type diagnostics, jump-to-definition, unused symbol hints, and strict-null verification for agents.',
-        category: 'language',
-        capabilities: ['typecheck', 'symbol_hover', 'refactor_imports'],
+        id: 'mcp-context7-docs-mcp',
+        slug: 'context7-docs-mcp',
+        name: 'Context7 Library Docs MCP',
+        description: 'Up-to-date framework and SDK reference docs injected directly into agent prompts.',
+        transport: 'http',
+        endpointUrl: 'https://mcp.context7.com/mcp',
+        category: 'docs',
+        tools: ['resolve_library_id', 'get_library_docs'],
         enabled: true,
-        source: 'curated',
-        installedAt: ts,
-        updatedAt: ts,
-      },
-      {
-        id: 'plg-security-sast-scanner',
-        slug: 'security-sast-scanner',
-        name: 'OWASP & Secret SAST Guard',
-        publisher: 'kepler.security',
-        version: '2.1.0',
-        description: 'Detects hardcoded secrets, SSRF sinks, path traversal, and unsafe HTML injection in generated diffs.',
-        category: 'security',
-        capabilities: ['secret_scan', 'ssrf_check', 'xss_audit'],
-        enabled: true,
+        status: 'installed',
         source: 'curated',
         installedAt: ts,
         updatedAt: ts,
       },
     ],
+    installedPlugins: buildDefaultAntigravityPlugins(ts),
+    jsonHooks: buildDefaultJsonHooks(ts),
     repoStudyReports: [],
     teamInvites: [],
   };
@@ -557,14 +631,30 @@ export class CommandCenterStore {
             parsed.sealedMcpSecrets && typeof parsed.sealedMcpSecrets === 'object'
               ? parsed.sealedMcpSecrets
               : {},
+          sealedPluginSecrets:
+            parsed.sealedPluginSecrets && typeof parsed.sealedPluginSecrets === 'object'
+              ? parsed.sealedPluginSecrets
+              : {},
           otlpConfig:
             parsed.otlpConfig && typeof parsed.otlpConfig === 'object' ? parsed.otlpConfig : {},
-          installedMcpServers: Array.isArray(parsed.installedMcpServers)
-            ? parsed.installedMcpServers
-            : base.installedMcpServers,
-          installedPlugins: Array.isArray(parsed.installedPlugins)
-            ? parsed.installedPlugins
-            : base.installedPlugins,
+          installedMcpServers: (() => {
+            const existing = Array.isArray(parsed.installedMcpServers) ? parsed.installedMcpServers : [];
+            if (existing.length === 0) return base.installedMcpServers;
+            const missingChrome = base.installedMcpServers.filter(
+              (def) => def.slug === 'chrome-devtools-mcp' && !existing.some((e) => e.slug === def.slug),
+            );
+            return [...missingChrome, ...existing];
+          })(),
+          installedPlugins: (() => {
+            const existing = Array.isArray(parsed.installedPlugins) ? parsed.installedPlugins : [];
+            if (existing.length === 0) return base.installedPlugins;
+            const existingSlugs = new Set(existing.map((p) => p.slug));
+            const missingDefaults = base.installedPlugins.filter((def) => !existingSlugs.has(def.slug));
+            return [...existing, ...missingDefaults];
+          })(),
+          jsonHooks: Array.isArray(parsed.jsonHooks) && parsed.jsonHooks.length > 0
+            ? parsed.jsonHooks
+            : base.jsonHooks,
           repoStudyReports: (() => {
             const fromWal = this.sqlite.listRepoStudyReportsWal<RepoStudyReportRecord>(30);
             if (fromWal.length > 0) return fromWal;
@@ -654,6 +744,7 @@ export class CommandCenterStore {
       integrations: this.state.integrations.map(({ sealedSecret: _sealed, ...integration }) => integration),
       sealedModelSecrets: {},
       sealedMcpSecrets: {},
+      sealedPluginSecrets: {},
       otlpConfig: { endpointUrl: this.state.otlpConfig.endpointUrl },
       teamInvites: this.state.teamInvites.map(({ tokenHash: _th, ...pub }) => pub),
     };
@@ -776,6 +867,53 @@ export class CommandCenterStore {
     if (srv) {
       srv.hasSecret = this.hasMcpServerSecret(serverId);
       srv.updatedAt = nowIso();
+    }
+    this.save();
+  }
+
+  // Encrypted Secret Vault for Installed Plugins (AES-256-GCM)
+  getPluginSecret(pluginId: string): string | null {
+    const sealed = this.state.sealedPluginSecrets[pluginId];
+    if (sealed) {
+      const unsealed = unsealSecret(sealed, `plugin:${pluginId}`);
+      if (unsealed) return unsealed;
+    }
+    const plg = this.state.installedPlugins.find((p) => p.id === pluginId);
+    if (plg?.secretEnvVar) {
+      const fromEnv = process.env[plg.secretEnvVar]?.trim();
+      if (fromEnv) return fromEnv;
+    }
+    return null;
+  }
+
+  hasPluginSecret(pluginId: string): boolean {
+    return Boolean(this.getPluginSecret(pluginId));
+  }
+
+  setPluginSecret(pluginId: string, secret: string | null): void {
+    if (secret && secret.trim()) {
+      this.state.sealedPluginSecrets[pluginId] = sealSecret(secret.trim(), `plugin:${pluginId}`);
+    } else {
+      delete this.state.sealedPluginSecrets[pluginId];
+    }
+    const plg = this.state.installedPlugins.find((p) => p.id === pluginId);
+    if (plg) {
+      const has = this.hasPluginSecret(pluginId);
+      plg.hasSecret = has;
+      plg.configured = plg.setupRequired ? has || Boolean(plg.endpointUrl) : true;
+      plg.updatedAt = nowIso();
+      if (plg.companionMcpSlug) {
+        const companion = this.state.installedMcpServers.find((m) => m.slug === plg.companionMcpSlug);
+        if (companion) {
+          if (secret && secret.trim()) {
+            this.state.sealedMcpSecrets[companion.id] = sealSecret(secret.trim(), `mcp_server:${companion.id}`);
+          } else {
+            delete this.state.sealedMcpSecrets[companion.id];
+          }
+          companion.hasSecret = this.hasMcpServerSecret(companion.id);
+          companion.updatedAt = nowIso();
+        }
+      }
     }
     this.save();
   }

@@ -1,11 +1,19 @@
 import type { N8nDraft, WorkflowSummary, WorkflowGraph, WorkflowNodeSpec, WorkflowRun } from "../../../shared/workflows";
 import type { DockerContainer, GitHubWorkspace, McpRegistryEntry, OpenVsxExtension, WorkspaceUpdateInfo } from '../../../shared/workspaceTools';
 import type {
+  ChromeDevToolsMcpStatus,
   CuratedMcpCatalogItem,
   CuratedPluginCatalogItem,
   InstalledMcpServer,
   InstalledPlugin,
+  JsonHookEvent,
+  KeplerJsonHook,
+  LiveBrowserInspectResult,
+  LiveMarketplaceItem,
+  OfficialMarketSource,
   RepoStudyReportRecord,
+  SwarmBoardMessage,
+  SwarmSubagentProgress,
 } from '../../../shared/storeCatalog';
 import type {
   Agent,
@@ -1250,19 +1258,93 @@ export const api = {
     description?: string;
     category?: InstalledPlugin['category'];
     capabilities?: string[];
-    source?: 'curated' | 'open_vsx' | 'custom';
+    source?: InstalledPlugin['source'];
+    docsUrl?: string;
   }) =>
     request<{ plugin: InstalledPlugin; alreadyInstalled?: boolean }>('/store/plugins', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateStorePlugin: (id: string, body: { enabled?: boolean }) =>
+  updateStorePlugin: (id: string, body: { enabled?: boolean; endpointUrl?: string }) =>
     request<{ plugin: InstalledPlugin }>(`/store/plugins/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  setStorePluginSecret: (id: string, body: { secret: string; secretEnvVar?: string }) =>
+    request<{ ok: boolean; plugin: InstalledPlugin }>(`/store/plugins/${encodeURIComponent(id)}/secret`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  clearStorePluginSecret: (id: string) =>
+    request<{ ok: boolean; plugin: InstalledPlugin }>(`/store/plugins/${encodeURIComponent(id)}/secret`, {
+      method: 'DELETE',
+    }),
   deleteStorePlugin: (id: string) =>
     request<{ ok: boolean }>(`/store/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  searchOfficialMarketplace: (params: { source?: OfficialMarketSource; q?: string; live?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params.source) qs.set('source', params.source);
+    if (params.q) qs.set('q', params.q);
+    if (params.live === false) qs.set('live', 'false');
+    return request<{
+      source: OfficialMarketSource;
+      query: string;
+      liveRegistryReachable: boolean;
+      items: LiveMarketplaceItem[];
+    }>(`/store/marketplace/search?${qs.toString()}`);
+  },
+  installMarketplaceSkill: (body: {
+    slug: string;
+    name: string;
+    publisher?: string;
+    description?: string;
+    tags?: string[];
+    rawSkillUrl?: string;
+    markdownBody?: string;
+  }) =>
+    request<{ skill: AgentSkill; fetchedLive: boolean; alreadyInstalled?: boolean }>('/store/marketplace/install-skill', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getStoreHooks: () => request<{ hooks: KeplerJsonHook[] }>('/store/hooks'),
+  createStoreHook: (body: {
+    name: string;
+    description?: string;
+    event: JsonHookEvent;
+    matcher?: string;
+    actionType: KeplerJsonHook['actionType'];
+    targetUrl?: string;
+    note?: string;
+    enabled?: boolean;
+  }) =>
+    request<{ hook: KeplerJsonHook }>('/store/hooks', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateStoreHook: (
+    id: string,
+    body: { enabled?: boolean; matcher?: string; note?: string; targetUrl?: string },
+  ) =>
+    request<{ hook: KeplerJsonHook }>(`/store/hooks/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteStoreHook: (id: string) =>
+    request<{ ok: boolean }>(`/store/hooks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  inspectBrowserUrl: (url: string, options?: { recordSubagent?: boolean }) =>
+    request<{
+      ok: boolean;
+      inspection: LiveBrowserInspectResult;
+      chromeMcp: ChromeDevToolsMcpStatus;
+      subagentSessionId?: string;
+    }>('/browser/inspect', {
+      method: 'POST',
+      body: JSON.stringify({ url, recordSubagent: options?.recordSubagent !== false }),
+    }),
+  getChromeMcpStatus: () => request<{ chromeMcp: ChromeDevToolsMcpStatus }>('/browser/chrome-mcp-status'),
 
   getRepoStudyReports: () => request<{ reports: RepoStudyReportRecord[] }>('/brain/repo-study'),
   runRepoStudy: (body: {
@@ -1395,6 +1477,8 @@ export interface StreamBrainHandlers {
   onStart?: (data: { userTurnId: string; assistantTurnId: string; sessionId: string }) => void;
   onThinking?: (text: string) => void;
   onToolCall?: (trace: ClientBrainToolTrace) => void;
+  onSwarmSubagent?: (subagent: SwarmSubagentProgress) => void;
+  onSwarmMessage?: (message: SwarmBoardMessage) => void;
   onDelta?: (text: string) => void;
   onArtifact?: (artifact: ClientBrainArtifact) => void;
   onDone?: (turn: ClientRichBrainTurn) => void;
@@ -1449,6 +1533,7 @@ export async function streamBrainTurn(
     includeBestPractices?: boolean;
     mode?: 'plan' | 'execute';
     swarmReview?: boolean;
+    swarmMode?: boolean;
     attachments?: ClientBrainAttachment[];
   },
   handlers: StreamBrainHandlers,
@@ -1490,6 +1575,10 @@ export async function streamBrainTurn(
         handlers.onThinking?.(parsed.text);
       } else if (event === 'tool_call') {
         handlers.onToolCall?.(parsed as unknown as ClientBrainToolTrace);
+      } else if (event === 'swarm_subagent') {
+        handlers.onSwarmSubagent?.(parsed as unknown as SwarmSubagentProgress);
+      } else if (event === 'swarm_message') {
+        handlers.onSwarmMessage?.(parsed as unknown as SwarmBoardMessage);
       } else if (event === 'delta' && typeof parsed.text === 'string') {
         handlers.onDelta?.(parsed.text);
       } else if (event === 'artifact') {

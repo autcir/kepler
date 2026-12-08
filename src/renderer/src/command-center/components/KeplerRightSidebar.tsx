@@ -104,6 +104,7 @@ export interface KeplerRightSidebarProps {
   fullscreen?: boolean;
   requestedPanelView?: RightPanelView;
   panelViewRevision?: number;
+  sideQuestionTrigger?: { text: string; rev: number } | null;
   inspectorContent: ReactNode;
   browserContent: ReactNode;
   setWorkflowPropertiesHost: (el: HTMLDivElement | null) => void;
@@ -188,6 +189,7 @@ export function KeplerRightSidebar({
   fullscreen: controlledFullscreen,
   requestedPanelView,
   panelViewRevision,
+  sideQuestionTrigger,
   inspectorContent,
   browserContent,
   setWorkflowPropertiesHost,
@@ -340,6 +342,17 @@ export function KeplerRightSidebar({
       sideQAbortRef.current?.abort();
     };
   }, []);
+
+  const lastSideQRevRef = useRef<number>(0);
+  useEffect(() => {
+    if (!sideQuestionTrigger || sideQuestionTrigger.rev === lastSideQRevRef.current) return;
+    lastSideQRevRef.current = sideQuestionTrigger.rev;
+    if (sideQuestionTrigger.text.trim()) {
+      void askSideQuestion(sideQuestionTrigger.text);
+    } else {
+      setPanelView('side_question');
+    }
+  }, [sideQuestionTrigger]);
 
   async function askSideQuestion(questionText: string): Promise<void> {
     const trimmed = questionText.trim();

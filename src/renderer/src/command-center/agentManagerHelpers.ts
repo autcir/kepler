@@ -45,7 +45,7 @@ export interface SlashWorkflowItem {
   title: string;
   description: string;
   mode: 'planning' | 'fast' | 'action';
-  actionId?: 'swarm' | 'spawn_squad' | 'probe' | 'mandate' | 'open_browser';
+  actionId?: 'swarm' | 'spawn_squad' | 'probe' | 'mandate' | 'open_browser' | 'btw';
   verticalId?: string;
   templatePrompt?: string;
 }
@@ -81,11 +81,27 @@ export interface PlanArtifactSection {
 export const SLASH_WORKFLOWS: SlashWorkflowItem[] = [
   {
     command: '/swarm',
-    title: 'Swarm Multi-Agent Fan-Out & Critic',
-    description: 'Orchestrate parallel Architect, Security, and QA Swarm specialists with consensus walkthrough',
+    title: 'Swarm Coordinator & Shared Message Board',
+    description: 'Launch parallel independent specialists + Live Browser Verifier communicating via the Swarm Message Board',
     mode: 'planning',
     actionId: 'swarm',
     templatePrompt: '/swarm ',
+  },
+  {
+    command: '/browser',
+    title: 'Live Browser Production Verifier & Chrome MCP',
+    description: 'Open /browser, run live HTTP/DOM/SEO/robots.txt verification, and bridge Chrome DevTools MCP',
+    mode: 'action',
+    actionId: 'open_browser',
+    templatePrompt: '/browser ',
+  },
+  {
+    command: '/btw',
+    title: 'Side Question (Non-Blocking)',
+    description: 'Ask a quick side question in the Right Sidebar without interrupting the active mission thread',
+    mode: 'fast',
+    actionId: 'btw',
+    templatePrompt: '/btw ',
   },
   {
     command: '/plan',
@@ -94,13 +110,6 @@ export const SLASH_WORKFLOWS: SlashWorkflowItem[] = [
     mode: 'planning',
     templatePrompt:
       'Design and implement an end-to-end feature across backend API, frontend UI, database migration, and automated regression tests.',
-  },
-  {
-    command: '/browser',
-    title: 'Open & Inspect Live URL in Browser',
-    description: 'Launch the embedded Kepler Browser for live preview, DOM inspection, and Click-to-Fix',
-    mode: 'action',
-    actionId: 'open_browser',
   },
   {
     command: '/squad',

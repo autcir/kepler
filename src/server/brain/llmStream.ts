@@ -34,6 +34,8 @@ import { redactSecrets, validateAndResolveExternalUrl } from '../security';
 import { realtimeBus } from '../realtimeBus';
 import { applyDiffWithCheckpoint } from '../execution/worktreeManager';
 import { collectWorkspaceFiles, resolveConfinedRepoPath, searchWorkspaceCodebase } from '../execution/workspaceFs';
+import { inspectLiveBrowserUrl, recordBrowserVerifierSubagent } from '../execution/browserVerifier';
+import { runParallelSwarmOrchestration } from './swarmOrchestrator';
 
 /**
  * Compacts long Brain conversation histories into a structured digest of earlier turns
@@ -104,6 +106,7 @@ export interface BrainStreamRequestInput {
   includeBestPractices?: boolean;
   mode?: 'plan' | 'execute';
   swarmReview?: boolean;
+  swarmMode?: boolean;
   attachments?: BrainStreamAttachment[];
 }
 
@@ -429,6 +432,17 @@ const TOOL_SPECS: CanonicalToolSpec[] = [
       },
     },
   },
+  {
+    name: 'inspect_live_url',
+    description: 'Run the SSRF-hardened Live Browser Production Verifier against a live URL (HTTP status, latency, SEO title/meta, robots.txt, headings, image alt & placeholder hygiene, and iframe policy).',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Target live URL to verify (e.g. https://example.com).' },
+      },
+      required: ['url'],
+    },
+  },
 ];
 
 const WORKSPACE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = TOOL_SPECS.map((t) => ({
@@ -623,6 +637,52 @@ export async function executeAgentTool(
       summary: `${rules.length} rules, ${docs.length} docs`,
       output: { rules, docs },
     };
+  }
+
+  if (toolName === 'inspect_live_url') {
+    const rawUrl = typeof rawArgs.url === 'string' ? rawArgs.url.trim() : '';
+    if (!rawUrl) {
+      return {
+        ok: false,
+        label: 'Live Browser Verifier',
+        summary: 'Missing target URL',
+        output: { error: 'A valid url parameter is required.' },
+      };
+    }
+    try {
+      const result = await inspectLiveBrowserUrl(rawUrl, {
+        allowLoopback: process.env.KEPLER_ALLOW_HOST_WORKSPACE !== 'false',
+        store,
+      });
+      recordBrowserVerifierSubagent(store, result, 'central-brain');
+      return {
+        ok: result.ok,
+        label: `Live Browser ${result.finalUrl.slice(0, 48)}`,
+        summary: `HTTP ${result.statusCode} (${result.latencyMs}ms) · ${result.issues.length} issue(s)`,
+        output: {
+          finalUrl: result.finalUrl,
+          statusCode: result.statusCode,
+          latencyMs: result.latencyMs,
+          title: result.title,
+          metaDescription: result.metaDescription,
+          robotsTxtStatus: result.robotsTxtStatus,
+          robotsTxtAllowsAll: result.robotsTxtAllowsAll,
+          iframeBlocked: result.iframeBlocked,
+          imageAudit: result.imageAudit,
+          headings: result.headings.slice(0, 12),
+          issues: result.issues,
+          visibleTextPreview: result.visibleTextPreview.slice(0, 1200),
+        },
+      };
+    } catch (err) {
+      const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+      return {
+        ok: false,
+        label: `Live Browser ${rawUrl.slice(0, 40)}`,
+        summary: msg.slice(0, 90),
+        output: { error: msg },
+      };
+    }
   }
 
   if (toolName === 'call_mcp_tool') {
@@ -1661,7 +1721,7 @@ export async function runStreamingBrainTurn(
     dynamicContextBlock,
     `Workspace Context:\n${workspaceSummary}`,
     `Tool Usage:`,
-    `- You have real workspace tools: list_workspace_files, read_workspace_file, search_codebase, git_status_and_diff, propose_file_edit, create_file, apply_patch, run_workspace_check, run_tests, query_brain_memory, discover_mcp_tools, call_mcp_tool.`,
+    `- You have real workspace tools: list_workspace_files, read_workspace_file, search_codebase, git_status_and_diff, propose_file_edit, create_file, apply_patch, run_workspace_check, run_tests, query_brain_memory, inspect_live_url, discover_mcp_tools, call_mcp_tool.`,
     `- You can also orchestrate sub-agents & verticalized CLIs: spawn_subagent, herdr_spawn_vertical_agent, herdr_send_prompt, herdr_read_pane, herdr_wait_or_status, herdr_collect_git_evidence.`,
     `- Whenever the user asks about files, bugs, architecture, git changes, or code edits, ALWAYS inspect the codebase first using tools instead of guessing.`,
     `- Prefer propose_file_edit for user review, or apply_patch / create_file + run_tests when autonomously implementing approved changes.`,
@@ -1712,8 +1772,30 @@ export async function runStreamingBrainTurn(
   };
 
   try {
-    // 1. Primary Gemini provider with multi-round agentic tools + streaming (unless user selected an external Model Route)
-    if (geminiClient && !preferExternalRouteFirst) {
+    const isParallelSwarm = Boolean(input.swarmMode) || /^\/swarm\b/i.test(input.prompt.trim());
+    if (isParallelSwarm) {
+      const swarmRes = await runParallelSwarmOrchestration({
+        store,
+        prompt: input.prompt,
+        actorEmail,
+        localRoot,
+        modelId: selectedGeminiModel,
+        allowLoopback: process.env.KEPLER_ALLOW_HOST_WORKSPACE !== 'false',
+        onThinking: (text) => sendSse(res, 'thinking', { text }),
+        onSubagentUpdate: (progress) => sendSse(res, 'swarm_subagent', progress),
+        onBoardMessage: (message) => sendSse(res, 'swarm_message', message),
+        onDelta: (chunk) => sendSse(res, 'delta', { text: chunk }),
+        onArtifact: (artifact) => emitArtifact(artifact),
+      });
+      fullResponse = swarmRes.markdown;
+      usedModel = swarmRes.modelUsed;
+      usedProvider = 'gemini';
+      thinkingTrace = `Swarm Coordinator completed ${swarmRes.subagents.length} parallel specialist(s) with ${swarmRes.boardMessages.length} Shared Message Board entries.`;
+      handled = true;
+    }
+
+    // 1. Primary Gemini provider with multi-round agentic tools + streaming (unless handled by /swarm or external route)
+    if (!handled && geminiClient && !preferExternalRouteFirst) {
       try {
         usedModel = selectedGeminiModel;
         usedProvider = 'gemini';

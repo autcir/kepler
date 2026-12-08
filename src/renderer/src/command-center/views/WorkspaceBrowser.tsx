@@ -1,29 +1,39 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactElement } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  CheckCircle2,
   ChevronLeft,
   Crosshair,
   ExternalLink,
+  FileSearch,
   Globe2,
   Lock,
   Maximize2,
   Minimize2,
   Monitor,
   PanelRightClose,
+  Plug,
   RotateCw,
   ScanSearch,
   Send,
+  ShieldCheck,
   Smartphone,
   Square,
   Tablet,
   X,
 } from 'lucide-react';
 import type {
+  ChromeDevToolsMcpStatus,
+  LiveBrowserInspectResult,
+} from '../../../../shared/storeCatalog';
+import type {
   BrowserReviewEvidence,
   WorkspaceBrowserBridge,
   WorkspaceBrowserState,
 } from '../../../../shared/workspaceBrowser';
+import { api } from '../apiClient';
 
 interface Props {
   width: number;
@@ -43,6 +53,7 @@ interface Props {
 }
 
 type ViewportPreset = 'desktop' | 'tablet' | 'mobile';
+type WebRenderMode = 'iframe' | 'snapshot';
 
 const initialState: WorkspaceBrowserState = {
   url: '',
@@ -55,7 +66,11 @@ const initialState: WorkspaceBrowserState = {
 function sanitizePreviewUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/i.test(trimmed)
+      ? `http://${trimmed}`
+      : `https://${trimmed}`;
   try {
     const parsed = new URL(candidate);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
@@ -109,11 +124,14 @@ export function WorkspaceBrowser({
     const safe = initialUrl ? sanitizePreviewUrl(initialUrl) : null;
     return safe ? [safe] : [];
   });
-  const [webHistoryIdx, setWebHistoryIdx] = useState<number>(() => (initialUrl && sanitizePreviewUrl(initialUrl) ? 0 : -1));
+  const [webHistoryIdx, setWebHistoryIdx] = useState<number>(() =>
+    initialUrl && sanitizePreviewUrl(initialUrl) ? 0 : -1,
+  );
   const webUrl = webHistoryIdx >= 0 ? webHistory[webHistoryIdx] ?? '' : '';
 
   const [webFrameKey, setWebFrameKey] = useState(0);
   const [webLoading, setWebLoading] = useState(false);
+  const [renderMode, setRenderMode] = useState<WebRenderMode>('iframe');
   const [viewportPreset, setViewportPreset] = useState<ViewportPreset>('desktop');
   const [state, setState] = useState(initialState);
   const [statusNote, setStatusNote] = useState('');
@@ -126,12 +144,54 @@ export function WorkspaceBrowser({
   const [fixTargetHint, setFixTargetHint] = useState('');
   const [fixNote, setFixNote] = useState('');
 
+  // Live Browser Production Verifier + Chrome DevTools MCP bridge
+  const [inspecting, setInspecting] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [audit, setAudit] = useState<LiveBrowserInspectResult | null>(null);
+  const [chromeMcp, setChromeMcp] = useState<ChromeDevToolsMcpStatus | null>(null);
+
   const canEnableAgent = isLocalhostUrl(state.url);
   const activeUrl = browser ? state.url : webUrl;
-  const isBusyLoading = browser ? opening || state.loading : webLoading;
+  const isBusyLoading = browser ? opening || state.loading : webLoading || inspecting;
 
   function report(reason: unknown) {
     setStatusNote(reason instanceof Error ? reason.message : String(reason));
+  }
+
+  useEffect(() => {
+    void api
+      .getChromeMcpStatus()
+      .then((res) => setChromeMcp(res.chromeMcp))
+      .catch(() => undefined);
+  }, []);
+
+  async function runLiveVerify(targetUrl: string, recordSubagent = true): Promise<void> {
+    const safe = sanitizePreviewUrl(targetUrl);
+    if (!safe) {
+      setStatusNote('Enter a valid http:// or https:// URL.');
+      return;
+    }
+    setInspecting(true);
+    setStatusNote(`Running Live Browser Production Verifier on ${safe}…`);
+    try {
+      const res = await api.inspectBrowserUrl(safe, { recordSubagent });
+      setAudit(res.inspection);
+      setChromeMcp(res.chromeMcp);
+      setAuditOpen(true);
+      if (!browser && res.inspection.iframeBlocked) {
+        setRenderMode('snapshot');
+      }
+      setStatusNote(
+        `Verified HTTP ${res.inspection.statusCode} (${res.inspection.latencyMs}ms) · ${res.inspection.issues.length} audit note(s).`,
+      );
+      if (recordSubagent) {
+        onEvidenceSaved();
+      }
+    } catch (err) {
+      report(err);
+    } finally {
+      setInspecting(false);
+    }
   }
 
   function pushWebUrl(targetUrl: string) {
@@ -142,6 +202,7 @@ export function WorkspaceBrowser({
     }
     setStatusNote('');
     setAddress(safe);
+    setRenderMode('iframe');
     setWebLoading(true);
     setWebHistory((prev) => {
       const sliced = webHistoryIdx >= 0 ? prev.slice(0, webHistoryIdx + 1) : [];
@@ -153,6 +214,7 @@ export function WorkspaceBrowser({
       return next;
     });
     setWebFrameKey((k) => k + 1);
+    void runLiveVerify(safe, false);
   }
 
   async function openTargetUrl(targetUrl: string) {
@@ -170,6 +232,7 @@ export function WorkspaceBrowser({
     setOpening(true);
     try {
       await browser.navigate(safe);
+      void runLiveVerify(safe, false);
     } catch (reason) {
       report(reason);
     } finally {
@@ -220,30 +283,31 @@ export function WorkspaceBrowser({
       observer.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [browser, obscured, clickToFixOpen, isFullscreen]);
+  }, [browser, obscured, clickToFixOpen, auditOpen, isFullscreen]);
 
   useEffect(() => {
     if (!initialUrl) return;
+    const safe = sanitizePreviewUrl(initialUrl);
+    if (!safe) return;
     if (!browser) {
-      const safe = sanitizePreviewUrl(initialUrl);
-      if (safe) {
-        setAddress(safe);
-        setWebLoading(true);
-        setWebHistory((prev) => {
-          if (prev[webHistoryIdx] === safe) return prev;
-          const next = [...prev.slice(0, Math.max(0, webHistoryIdx + 1)), safe];
-          setWebHistoryIdx(next.length - 1);
-          return next;
-        });
-        setWebFrameKey((k) => k + 1);
-      }
+      setAddress(safe);
+      setRenderMode('iframe');
+      setWebLoading(true);
+      setWebHistory((prev) => {
+        if (prev[webHistoryIdx] === safe) return prev;
+        const next = [...prev.slice(0, Math.max(0, webHistoryIdx + 1)), safe];
+        setWebHistoryIdx(next.length - 1);
+        return next;
+      });
+      setWebFrameKey((k) => k + 1);
+      void runLiveVerify(safe, false);
       return;
     }
-    const safe = sanitizePreviewUrl(initialUrl) ?? initialUrl;
     setAddress(safe);
     void browser.navigate(safe).catch((err: unknown) =>
       setStatusNote(err instanceof Error ? err.message : String(err)),
     );
+    void runLiveVerify(safe, false);
   }, [browser, initialUrl, initialUrlSeq]);
 
   useEffect(() => {
@@ -262,7 +326,7 @@ export function WorkspaceBrowser({
     try {
       const doc = frame.contentDocument;
       if (!doc) {
-        setStatusNote('Cross-origin preview blocks direct DOM read — describe the target element below.');
+        setStatusNote('Cross-origin preview blocks direct DOM read — use Live Verify or describe element below.');
         setClickToFixOpen(true);
         return;
       }
@@ -297,9 +361,24 @@ export function WorkspaceBrowser({
       setClickToFixOpen(true);
       setStatusNote(`Inspected ${tag}${idPart}${clsList} (${win?.innerWidth ?? 0}x${win?.innerHeight ?? 0}).`);
     } catch {
-      setStatusNote('Cross-origin preview blocks direct DOM inspection — describe the element manually below.');
+      setStatusNote('Cross-origin preview blocks direct DOM inspection — use Live Verify or describe element below.');
       setClickToFixOpen(true);
     }
+  }
+
+  function sendAuditToComposer() {
+    if (!audit) return;
+    const summary = [
+      `[Live Browser Production Verifier Audit] ${audit.finalUrl}`,
+      `HTTP ${audit.statusCode} (${audit.latencyMs}ms) · Title: "${audit.title || 'missing'}"`,
+      `Meta Description: ${audit.metaDescription ? 'present' : 'missing'} · robots.txt: HTTP ${audit.robotsTxtStatus ?? 'n/a'}`,
+      `Images: ${audit.imageAudit.total} total (${audit.imageAudit.missingAlt} missing alt, ${audit.imageAudit.placeholderSuspects.length} placeholder suspect(s))`,
+      audit.issues.length > 0
+        ? `Findings:\n${audit.issues.map((i) => `- [${i.severity.toUpperCase()}] ${i.message}`).join('\n')}`
+        : 'Findings: 0 issues detected.',
+    ].join('\n');
+    onUseSelection({ url: audit.finalUrl, text: summary });
+    setStatusNote('Live Browser audit attached to Agent Composer.');
   }
 
   const canWebBack = !browser && webHistoryIdx > 0;
@@ -313,7 +392,7 @@ export function WorkspaceBrowser({
 
   return (
     <div className="kp-ag-browser" role="region" aria-label="Kepler Embedded Browser">
-      {/* Antigravity Unified Browser Chrome Bar */}
+      {/* Unified Browser Chrome Bar */}
       <div className="kp-ag-browser-bar">
         <div className="kp-ag-browser-nav">
           {onBackToLauncher && (
@@ -381,6 +460,7 @@ export function WorkspaceBrowser({
                 else {
                   setWebLoading(true);
                   setWebFrameKey((k) => k + 1);
+                  void runLiveVerify(webUrl, false);
                 }
               }
             }}
@@ -401,7 +481,7 @@ export function WorkspaceBrowser({
             type="text"
             autoComplete="off"
             spellCheck={false}
-            placeholder="Search or enter a URL"
+            placeholder="Enter URL (e.g. https://example.com or localhost:3000)"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
           />
@@ -418,7 +498,43 @@ export function WorkspaceBrowser({
         </form>
 
         <div className="kp-ag-browser-tools">
-          {!browser && (
+          <button
+            type="button"
+            className={`kp-ag-micro-action ${auditOpen ? 'active' : ''}`}
+            disabled={inspecting || (!activeUrl && !address.trim())}
+            title="Run Live Browser Production Verifier (HTTP, SEO, robots.txt, image hygiene)"
+            onClick={() => void runLiveVerify(activeUrl || address, true)}
+          >
+            <ShieldCheck size={12} aria-hidden="true" />
+            <span>{inspecting ? 'Verifying…' : 'Live Verify'}</span>
+          </button>
+
+          {!browser && webUrl && (
+            <div className="kp-ag-viewport-group" role="group" aria-label="Render mode">
+              <button
+                type="button"
+                className={`ag-icon-btn kp-ag-browser-btn ${renderMode === 'iframe' ? 'active' : ''}`}
+                title="Embedded Iframe"
+                aria-label="Iframe view"
+                aria-pressed={renderMode === 'iframe'}
+                onClick={() => setRenderMode('iframe')}
+              >
+                <Globe2 size={13} />
+              </button>
+              <button
+                type="button"
+                className={`ag-icon-btn kp-ag-browser-btn ${renderMode === 'snapshot' ? 'active' : ''}`}
+                title="Live DOM Snapshot (works when site sets X-Frame-Options: DENY)"
+                aria-label="Live DOM Snapshot view"
+                aria-pressed={renderMode === 'snapshot'}
+                onClick={() => setRenderMode('snapshot')}
+              >
+                <FileSearch size={13} />
+              </button>
+            </div>
+          )}
+
+          {!browser && renderMode === 'iframe' && (
             <div className="kp-ag-viewport-group" role="group" aria-label="Preview viewport size">
               <button
                 type="button"
@@ -520,7 +636,7 @@ export function WorkspaceBrowser({
                 <Globe2 size={22} aria-hidden="true" />
               </div>
               <h3>Kepler Browser</h3>
-              <p>Enter a URL above or launch a local target for live QA, MCP tools, and before/after visual evidence.</p>
+              <p>Enter a URL above or launch a local target for Live Browser Verification, Chrome DevTools MCP, and visual QA.</p>
               <div className="kp-ag-browser-presets">
                 {quickPresets.map((p) => (
                   <button
@@ -539,31 +655,81 @@ export function WorkspaceBrowser({
       ) : (
         <div className="kp-ag-browser-stage" data-preset={viewportPreset}>
           {webUrl ? (
-            <div className={`kp-ag-browser-frame-shell preset-${viewportPreset}`}>
-              {viewportPreset !== 'desktop' && (
-                <div className="kp-ag-frame-ruler cc-mono">
-                  <span>{viewportPreset === 'mobile' ? 'Mobile · 390px' : 'Tablet · 768px'}</span>
-                  <span>{new URL(webUrl).host}</span>
+            renderMode === 'snapshot' && audit ? (
+              <div className="kp-ag-dom-snapshot">
+                <div className="kp-ag-dom-snap-head">
+                  <div>
+                    <div className="kp-ag-dom-snap-title">{audit.title || audit.finalUrl}</div>
+                    <div className="kp-ag-dom-snap-url cc-mono">{audit.finalUrl}</div>
+                  </div>
+                  <div className="kp-ag-dom-snap-metrics cc-mono cc-num">
+                    <span className={audit.ok ? 'ok' : 'err'}>HTTP {audit.statusCode}</span>
+                    <span>{audit.latencyMs}ms</span>
+                    <span>{audit.imageAudit.total} imgs</span>
+                    <span>{audit.linkCount} links</span>
+                  </div>
                 </div>
-              )}
-              <iframe
-                ref={iframeRef}
-                key={`${webUrl}-${webFrameKey}`}
-                src={webUrl}
-                title="Kepler Embedded Live Browser"
-                className="kp-ag-browser-iframe"
-                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-                referrerPolicy="no-referrer"
-                onLoad={() => setWebLoading(false)}
-              />
-            </div>
+                {audit.iframeBlocked && (
+                  <div className="kp-ag-dom-snap-banner">
+                    <AlertTriangle size={13} aria-hidden="true" />
+                    <span>
+                      Target host restricts iframe embedding ({audit.framePolicyHeader || 'X-Frame-Options'}). Displaying Live DOM Snapshot &amp; SEO/Accessibility telemetry.
+                    </span>
+                  </div>
+                )}
+                {audit.metaDescription && (
+                  <div className="kp-ag-dom-snap-block">
+                    <div className="kp-ag-dom-snap-label">Meta Description</div>
+                    <p>{audit.metaDescription}</p>
+                  </div>
+                )}
+                {audit.headings.length > 0 && (
+                  <div className="kp-ag-dom-snap-block">
+                    <div className="kp-ag-dom-snap-label">Document Headings ({audit.headings.length})</div>
+                    <ul className="kp-ag-dom-headings">
+                      {audit.headings.slice(0, 14).map((h, idx) => (
+                        <li key={`${h.level}-${idx}`} data-level={h.level}>
+                          <span className="cc-mono">{h.level.toUpperCase()}</span>
+                          <span>{h.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <div className="kp-ag-dom-snap-block">
+                  <div className="kp-ag-dom-snap-label">Rendered Text Snapshot</div>
+                  <pre className="kp-ag-dom-snap-pre">{audit.visibleTextPreview || '(Empty text body)'}</pre>
+                </div>
+              </div>
+            ) : (
+              <div className={`kp-ag-browser-frame-shell preset-${viewportPreset}`}>
+                {viewportPreset !== 'desktop' && (
+                  <div className="kp-ag-frame-ruler cc-mono">
+                    <span>{viewportPreset === 'mobile' ? 'Mobile · 390px' : 'Tablet · 768px'}</span>
+                    <span>{new URL(webUrl).host}</span>
+                  </div>
+                )}
+                <iframe
+                  ref={iframeRef}
+                  key={`${webUrl}-${webFrameKey}`}
+                  src={webUrl}
+                  title="Kepler Embedded Live Browser"
+                  className="kp-ag-browser-iframe"
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+                  referrerPolicy="no-referrer"
+                  onLoad={() => setWebLoading(false)}
+                />
+              </div>
+            )
           ) : (
             <div className="kp-ag-browser-empty">
               <div className="kp-ag-browser-empty-ico">
                 <Globe2 size={22} aria-hidden="true" />
               </div>
               <h3>Kepler Browser</h3>
-              <p>Inspect any running preview server or embeddable URL with responsive breakpoints and Click-to-Fix.</p>
+              <p>
+                Inspect any local dev server or production URL with Live Browser Verifier, DOM Snapshot fallback, and Chrome DevTools MCP.
+              </p>
               <div className="kp-ag-browser-presets">
                 {quickPresets.map((p) => (
                   <button
@@ -579,6 +745,54 @@ export function WorkspaceBrowser({
             </div>
           )}
         </div>
+      )}
+
+      {/* Collapsible Live Browser Production Verifier Audit Drawer */}
+      {auditOpen && audit && (
+        <section className="kp-ag-browser-audit" aria-label="Live Browser Verifier audit">
+          <div className="kp-ag-browser-audit-head">
+            <div className="kp-ag-browser-audit-title">
+              {audit.ok ? (
+                <CheckCircle2 size={13} className="ok" aria-hidden="true" />
+              ) : (
+                <AlertTriangle size={13} className="err" aria-hidden="true" />
+              )}
+              <span>Live Browser Verifier</span>
+              <span className="cc-mono cc-num">HTTP {audit.statusCode} · {audit.latencyMs}ms</span>
+              <span className="cc-mono">robots.txt: {audit.robotsTxtStatus ?? 'n/a'}</span>
+            </div>
+            <div className="kp-ag-browser-audit-actions">
+              <button type="button" className="kp-ag-micro-action" onClick={sendAuditToComposer}>
+                <Send size={11} aria-hidden="true" />
+                <span>Send Audit</span>
+              </button>
+              <button
+                type="button"
+                className="ag-icon-btn kp-ag-browser-btn"
+                aria-label="Close audit drawer"
+                onClick={() => setAuditOpen(false)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          </div>
+          <div className="kp-ag-browser-audit-body">
+            {audit.issues.length === 0 ? (
+              <div className="kp-ag-browser-audit-ok">
+                All baseline checks passed (Title, Meta Description, Images alt text, zero placeholders).
+              </div>
+            ) : (
+              <ul className="kp-ag-browser-audit-issues">
+                {audit.issues.map((issue, idx) => (
+                  <li key={idx} data-severity={issue.severity}>
+                    <span className="cc-mono">{issue.severity.toUpperCase()}</span>
+                    <span>{issue.message}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
       )}
 
       {/* Compact Agent / QA Footer Strip */}
@@ -713,9 +927,25 @@ export function WorkspaceBrowser({
                   <Crosshair size={12} />
                   <span>{clickToFixOpen ? 'Hide Annotator' : 'Annotate Fix'}</span>
                 </button>
+                {audit && (
+                  <button
+                    type="button"
+                    className={`kp-ag-micro-action ${auditOpen ? 'active' : ''}`}
+                    onClick={() => setAuditOpen((v) => !v)}
+                  >
+                    <ShieldCheck size={12} />
+                    <span>{auditOpen ? 'Hide Audit' : `Audit (${audit.issues.length})`}</span>
+                  </button>
+                )}
               </div>
               <span className="kp-ag-browser-status" role="status">
-                {statusNote || (webUrl ? 'Live preview ready' : 'Enter a URL or select a localhost preset')}
+                {chromeMcp?.installed && (
+                  <span className="kp-ag-chrome-mcp-tag cc-mono" title={chromeMcp.command}>
+                    <Plug size={11} aria-hidden="true" />
+                    <span>Chrome MCP ({chromeMcp.status})</span>
+                  </span>
+                )}
+                <span>{statusNote || (webUrl ? 'Live preview ready' : 'Enter a URL or localhost preset')}</span>
               </span>
             </div>
 

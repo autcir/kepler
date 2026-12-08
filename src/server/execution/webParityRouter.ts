@@ -25,6 +25,11 @@ import {
 } from './worktreeManager';
 import { collectWorkspaceFiles, resolveConfinedRepoPath, searchWorkspaceCodebase } from './workspaceFs';
 import { webPtyManager } from './webPtyManager';
+import {
+  getChromeDevToolsMcpStatus,
+  inspectLiveBrowserUrl,
+  recordBrowserVerifierSubagent,
+} from './browserVerifier';
 
 const execFileAsync = promisify(execFile);
 
@@ -279,6 +284,7 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
         includeBestPractices: req.body?.includeBestPractices !== false,
         mode: req.body?.mode === 'execute' ? 'execute' : 'plan',
         swarmReview: Boolean(req.body?.swarmReview),
+        swarmMode: Boolean(req.body?.swarmMode),
         attachments,
       },
       user.email,
@@ -1494,6 +1500,53 @@ export function createWebParityRouter(deps: WebParityDeps): Router {
       });
     },
   );
+
+  // ===========================================================================
+  // 12. Live /browser Production Verifier & Chrome DevTools MCP Bridge
+  // ===========================================================================
+
+  router.get('/browser/chrome-mcp-status', requireRead, (_req: AuthedReq, res: Response) => {
+    res.json({ chromeMcp: getChromeDevToolsMcpStatus(store) });
+  });
+
+  router.post('/browser/inspect', requireRead, async (req: AuthedReq, res: Response) => {
+    const user = req.autcirUser!;
+    const rawUrl = str(req.body?.url, 600);
+    if (!rawUrl) {
+      res.status(400).json({ error: 'Target URL is required.' });
+      return;
+    }
+    const recordSubagent = req.body?.recordSubagent !== false;
+    try {
+      const inspection = await inspectLiveBrowserUrl(rawUrl, {
+        allowLoopback: allowHostWorkspace,
+        store,
+      });
+      const subagentSession = recordSubagent
+        ? recordBrowserVerifierSubagent(store, inspection, user.email)
+        : undefined;
+      store.appendAudit({
+        actorUserId: user.id,
+        actorEmail: user.email,
+        actorRole: user.role,
+        action: 'browser:inspect',
+        resourceType: 'browser_audit',
+        resourceId: subagentSession?.id || inspection.finalUrl.slice(0, 64),
+        outcome: inspection.ok ? 'success' : 'error',
+        details: `Verified ${inspection.finalUrl} -> HTTP ${inspection.statusCode} (${inspection.latencyMs}ms, ${inspection.issues.length} issue(s))`,
+      });
+      res.json({
+        ok: true,
+        inspection,
+        chromeMcp: getChromeDevToolsMcpStatus(store),
+        subagentSessionId: subagentSession?.id,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: redactSecrets(err instanceof Error ? err.message : 'Live browser verification failed.'),
+      });
+    }
+  });
 
   return router;
 }

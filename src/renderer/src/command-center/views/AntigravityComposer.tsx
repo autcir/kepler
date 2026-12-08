@@ -23,8 +23,10 @@ import {
   Layers,
   LayoutGrid,
   Lock,
+  MessageSquare,
   Mic,
   MicOff,
+  Network,
   Paperclip,
   Plug,
   Plus,
@@ -399,10 +401,48 @@ export function AntigravityComposer({
   const trigger = useMemo(() => detectComposerTrigger(dockPrompt), [dockPrompt]);
   const triggerSignature = trigger ? `${trigger.kind}:${trigger.startIndex}:${trigger.query}` : null;
 
-  const slashItems = useMemo(
-    () => (trigger?.kind === '/' ? filterSlashWorkflows(trigger.query) : []),
-    [trigger],
-  );
+  const slashItems = useMemo(() => {
+    if (trigger?.kind !== '/') return [];
+    const base = filterSlashWorkflows(trigger.query);
+    const q = trigger.query.trim().toLowerCase();
+    const skillCommands: SlashWorkflowItem[] = approvedSkills
+      .filter((s) => !q || s.slug.toLowerCase().includes(q) || s.name.toLowerCase().includes(q) || 'skill'.includes(q))
+      .slice(0, 5)
+      .map((s) => ({
+        command: `/skill:${s.slug}`,
+        title: s.name,
+        description: `Approved SKILL.md · ${s.description.slice(0, 72)}`,
+        mode: 'planning' as const,
+        templatePrompt: `@skill:${s.slug} `,
+      }));
+    return [...base, ...skillCommands].slice(0, 12);
+  }, [trigger, approvedSkills]);
+
+  const activeSlashMode = useMemo<null | { kind: 'swarm' | 'browser' | 'btw'; title: string; subtitle: string }>(() => {
+    const trimmed = dockPrompt.trim();
+    if (/^\/swarm(?:\s|$)/i.test(trimmed)) {
+      return {
+        kind: 'swarm',
+        title: 'Swarm Coordinator Active',
+        subtitle: 'Spawns parallel specialists + Shared Message Board + Live Browser Verifier',
+      };
+    }
+    if (/^\/browser(?:\s|$)/i.test(trimmed)) {
+      return {
+        kind: 'browser',
+        title: 'Live /browser Verifier',
+        subtitle: 'Opens embedded preview, Chrome DevTools MCP bridge & live DOM/SEO audit',
+      };
+    }
+    if (/^\/btw(?:\s|$)/i.test(trimmed)) {
+      return {
+        kind: 'btw',
+        title: 'Side Question (/btw)',
+        subtitle: 'Runs in the right panel without disrupting the main conversation thread',
+      };
+    }
+    return null;
+  }, [dockPrompt]);
 
   const mentionItems = useMemo(() => {
     if (trigger?.kind !== '@') return [];
@@ -459,6 +499,11 @@ export function AntigravityComposer({
     setDismissedTrigger(null);
     setOpenPopover(null);
     if (wf.mode === 'action') {
+      if (wf.actionId === 'btw') {
+        onChangePrompt('/btw ');
+        textareaRef.current?.focus();
+        return;
+      }
       onChangePrompt('');
       if (wf.actionId === 'spawn_squad') void onSpawnSquad();
       else if (wf.actionId === 'probe') void onProbeCapabilities();
@@ -651,6 +696,24 @@ export function AntigravityComposer({
               </span>
             </span>
           </button>
+          <button
+            type="button"
+            className="ag-popover-item"
+            onClick={() => {
+              setOpenPopover(null);
+              onChangeMode('planning');
+              onChangePrompt('/swarm ');
+              textareaRef.current?.focus();
+            }}
+          >
+            <span className="ag-popover-item-left">
+              <Network size={14} style={{ color: 'var(--cc-accent)' }} />
+              <span>
+                <strong>Launch /swarm Parallel Agents</strong>
+                <span className="ag-popover-sub">Coordinated multi-specialist team + Shared Message Board</span>
+              </span>
+            </span>
+          </button>
           {onOpenBrowser && (
             <button
               type="button"
@@ -664,7 +727,7 @@ export function AntigravityComposer({
                 <Globe size={14} style={{ color: 'var(--cc-accent)' }} />
                 <span>
                   <strong>Open /browser Preview</strong>
-                  <span className="ag-popover-sub">Inspect live app URL, DOM, and Click-to-Fix</span>
+                  <span className="ag-popover-sub">Inspect live app URL, Chrome MCP, DOM Snapshot &amp; Click-to-Fix</span>
                 </span>
               </span>
             </button>
@@ -1240,6 +1303,22 @@ export function AntigravityComposer({
           e.target.value = '';
         }}
       />
+
+      {activeSlashMode && (
+        <div className={`kp-ag-composer-mode-banner is-${activeSlashMode.kind}`} role="status">
+          <span className="kp-ag-composer-mode-ico">
+            {activeSlashMode.kind === 'swarm' ? (
+              <Network size={12} aria-hidden="true" />
+            ) : activeSlashMode.kind === 'browser' ? (
+              <Globe size={12} aria-hidden="true" />
+            ) : (
+              <MessageSquare size={12} aria-hidden="true" />
+            )}
+          </span>
+          <strong>{activeSlashMode.title}</strong>
+          <span className="kp-ag-composer-mode-sub">{activeSlashMode.subtitle}</span>
+        </div>
+      )}
 
       <textarea
         ref={textareaRef}
