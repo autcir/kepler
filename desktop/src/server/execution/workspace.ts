@@ -6,7 +6,9 @@ import { join, resolve } from 'node:path';
 import type { ExecutionWorkspace, Repository } from '../../shared/commandCenter';
 import { redactSecrets } from '../security';
 
-const WORKTREE_ROOT = join(tmpdir(), 'autcir-worktrees');
+// A private root per process: a shared /tmp/autcir-worktrees belongs to whoever created it first, and a
+// second user (or a second run on the same machine) cannot write into it.
+const WORKTREE_ROOT = join(tmpdir(), `autcir-worktrees-${process.getuid?.() ?? 'user'}-${process.pid}`);
 
 function sanitizeSlug(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32) || 'task';
