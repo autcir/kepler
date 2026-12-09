@@ -83,6 +83,36 @@ jobs:
       - name: Build
         run: pnpm build
 
+  desktop:
+    name: Desktop app
+    runs-on: [self-hosted, soliso, autcir, kepler]
+    timeout-minutes: 25
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm exec vitest run
+
+      - name: Web build
+        run: pnpm build
+
+      - name: Electron build
+        run: pnpm build:electron
+
   postgres:
     name: PostgreSQL end to end (M3 + K12-K20)
     runs-on: [self-hosted, soliso, autcir, kepler]
