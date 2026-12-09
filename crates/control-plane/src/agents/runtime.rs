@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
+use kepler_agent_adapters::{adapter_for, AdapterError, AgentAdapter, InvocationRequest};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::models::{AgentRegistration, CLAUDE_CODE_RUNTIME, CODEX_RUNTIME};
+use super::models::AgentRegistration;
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct Invocation {
@@ -44,142 +45,80 @@ pub trait AgentRuntime: Send + Sync {
     ) -> Result<Invocation, RuntimeError>;
 }
 
-pub struct ClaudeCodeRuntime;
+struct AdapterBackedRuntime {
+    adapter: Box<dyn AgentAdapter>,
+}
 
-pub struct CodexRuntime;
+impl AgentRuntime for AdapterBackedRuntime {
+    fn id(&self) -> &'static str {
+        self.adapter.runtime_id()
+    }
+
+    fn validate(&self, registration: &AgentRegistration) -> Result<(), RuntimeError> {
+        if registration.runtime != self.id() {
+            return Err(RuntimeError::RuntimeMismatch {
+                expected: self.id(),
+                found: registration.runtime.clone(),
+            });
+        }
+        self.adapter
+            .validate_common(&registration.command, &registration.args)
+            .map_err(map_adapter_error)
+    }
+
+    fn build_invocation(
+        &self,
+        registration: &AgentRegistration,
+        prompt: &str,
+    ) -> Result<Invocation, RuntimeError> {
+        self.validate(registration)?;
+        if prompt.trim().is_empty() {
+            return Err(RuntimeError::EmptyPrompt);
+        }
+
+        let inv = self
+            .adapter
+            .build_invocation(&InvocationRequest {
+                command: registration.command.clone(),
+                base_args: registration.args.clone(),
+                env: registration.env.clone(),
+                allowed_tools: registration.allowed_tools.clone(),
+                disallowed_tools: registration.disallowed_tools.clone(),
+                model: registration.model.clone(),
+                prompt: prompt.to_string(),
+                working_directory: None,
+            })
+            .map_err(map_adapter_error)?;
+
+        Ok(Invocation {
+            program: inv.program,
+            args: inv.args,
+            env: inv.env,
+            working_directory: inv.working_directory,
+        })
+    }
+}
 
 pub fn runtime_for(runtime: &str) -> Result<Box<dyn AgentRuntime>, RuntimeError> {
-    match runtime {
-        CLAUDE_CODE_RUNTIME => Ok(Box::new(ClaudeCodeRuntime)),
-        CODEX_RUNTIME => Ok(Box::new(CodexRuntime)),
-        other => Err(RuntimeError::UnsupportedRuntime(other.to_string())),
-    }
+    let adapter = adapter_for(runtime).map_err(map_adapter_error)?;
+    Ok(Box::new(AdapterBackedRuntime { adapter }))
 }
 
-fn validate_common(registration: &AgentRegistration, prompt: &str) -> Result<(), RuntimeError> {
-    if registration.command.trim().is_empty() {
-        return Err(RuntimeError::EmptyCommand);
-    }
-
-    if registration.command.contains('\0') {
-        return Err(RuntimeError::InvalidCommand);
-    }
-
-    if registration
-        .args
-        .iter()
-        .any(|argument| argument.contains('\0'))
-    {
-        return Err(RuntimeError::InvalidArgument);
-    }
-
-    if prompt.trim().is_empty() {
-        return Err(RuntimeError::EmptyPrompt);
-    }
-
-    Ok(())
-}
-
-impl AgentRuntime for ClaudeCodeRuntime {
-    fn id(&self) -> &'static str {
-        CLAUDE_CODE_RUNTIME
-    }
-
-    fn validate(&self, registration: &AgentRegistration) -> Result<(), RuntimeError> {
-        if registration.runtime != self.id() {
-            return Err(RuntimeError::RuntimeMismatch {
-                expected: self.id(),
-                found: registration.runtime.clone(),
-            });
-        }
-
-        validate_common(registration, "prompt")
-    }
-
-    fn build_invocation(
-        &self,
-        registration: &AgentRegistration,
-        prompt: &str,
-    ) -> Result<Invocation, RuntimeError> {
-        self.validate(registration)?;
-
-        let mut args = registration.args.clone();
-        args.push("-p".into());
-        args.push(prompt.into());
-        args.push("--permission-mode".into());
-        args.push("default".into());
-
-        if !registration.allowed_tools.is_empty() {
-            args.push("--allowedTools".into());
-            args.push(registration.allowed_tools.join(","));
-        }
-
-        if !registration.disallowed_tools.is_empty() {
-            args.push("--disallowedTools".into());
-            args.push(registration.disallowed_tools.join(","));
-        }
-
-        if let Some(model) = &registration.model {
-            args.push("--model".into());
-            args.push(model.clone());
-        }
-
-        Ok(Invocation {
-            program: registration.command.clone(),
-            args,
-            env: registration.env.clone(),
-            working_directory: None,
-        })
-    }
-}
-
-impl AgentRuntime for CodexRuntime {
-    fn id(&self) -> &'static str {
-        CODEX_RUNTIME
-    }
-
-    fn validate(&self, registration: &AgentRegistration) -> Result<(), RuntimeError> {
-        if registration.runtime != self.id() {
-            return Err(RuntimeError::RuntimeMismatch {
-                expected: self.id(),
-                found: registration.runtime.clone(),
-            });
-        }
-
-        validate_common(registration, "prompt")
-    }
-
-    fn build_invocation(
-        &self,
-        registration: &AgentRegistration,
-        prompt: &str,
-    ) -> Result<Invocation, RuntimeError> {
-        self.validate(registration)?;
-
-        let mut args = registration.args.clone();
-        args.push("exec".into());
-        args.push("--sandbox".into());
-        args.push("workspace-write".into());
-        args.push("--json".into());
-        args.push(prompt.into());
-
-        if let Some(model) = &registration.model {
-            args.push("--model".into());
-            args.push(model.clone());
-        }
-
-        Ok(Invocation {
-            program: registration.command.clone(),
-            args,
-            env: registration.env.clone(),
-            working_directory: None,
-        })
+fn map_adapter_error(err: AdapterError) -> RuntimeError {
+    match err {
+        AdapterError::UnsupportedRuntime(other) => RuntimeError::UnsupportedRuntime(other),
+        AdapterError::EmptyCommand => RuntimeError::EmptyCommand,
+        AdapterError::InvalidCommand => RuntimeError::InvalidCommand,
+        AdapterError::InvalidArgument => RuntimeError::InvalidArgument,
+        AdapterError::EmptyPrompt => RuntimeError::EmptyPrompt,
+        other => RuntimeError::UnsupportedRuntime(other.to_string()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::models::{CLAUDE_CODE_RUNTIME, CODEX_RUNTIME};
     use uuid::Uuid;
 
     fn registration(runtime: &str, command: &str) -> AgentRegistration {
@@ -204,7 +143,8 @@ mod tests {
     #[test]
     fn claude_adapter_builds_hardened_invocation() {
         let registration = registration(CLAUDE_CODE_RUNTIME, "claude");
-        let invocation = ClaudeCodeRuntime
+        let runtime = runtime_for(CLAUDE_CODE_RUNTIME).unwrap();
+        let invocation = runtime
             .build_invocation(&registration, "Implement the endpoint")
             .unwrap();
 
@@ -217,7 +157,8 @@ mod tests {
     #[test]
     fn codex_adapter_builds_sandboxed_invocation() {
         let registration = registration(CODEX_RUNTIME, "codex");
-        let invocation = CodexRuntime
+        let runtime = runtime_for(CODEX_RUNTIME).unwrap();
+        let invocation = runtime
             .build_invocation(&registration, "Implement the endpoint")
             .unwrap();
 
@@ -229,9 +170,10 @@ mod tests {
     #[test]
     fn rejects_runtime_mismatch() {
         let registration = registration(CODEX_RUNTIME, "codex");
+        let runtime = runtime_for(CLAUDE_CODE_RUNTIME).unwrap();
 
         assert!(matches!(
-            ClaudeCodeRuntime.validate(&registration),
+            runtime.validate(&registration),
             Err(RuntimeError::RuntimeMismatch { .. })
         ));
     }
@@ -239,9 +181,10 @@ mod tests {
     #[test]
     fn rejects_empty_command() {
         let registration = registration(CLAUDE_CODE_RUNTIME, "");
+        let runtime = runtime_for(CLAUDE_CODE_RUNTIME).unwrap();
 
         assert!(matches!(
-            ClaudeCodeRuntime.validate(&registration),
+            runtime.validate(&registration),
             Err(RuntimeError::EmptyCommand)
         ));
     }
@@ -250,6 +193,9 @@ mod tests {
     fn resolves_supported_runtimes() {
         assert!(runtime_for(CLAUDE_CODE_RUNTIME).is_ok());
         assert!(runtime_for(CODEX_RUNTIME).is_ok());
+        assert!(runtime_for("gemini_cli").is_ok());
+        assert!(runtime_for("opencode").is_ok());
+        assert!(runtime_for("generic_cli").is_ok());
         assert!(runtime_for("unknown").is_err());
     }
 }

@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# End-to-end verification for K12-K20 against a real PostgreSQL 16.
+#
+# It starts its own kepler-api on KEPLER_TEST_PORT (default 18081) and drives
+# every engine over HTTP with a real account and tenant:
+#   K12  knowledge index/query/explain/impact
+#   K13  skills import (unreviewed) -> review -> contextual selection
+#   K15  research experiment baseline/candidate/keep + approval gate
+#   K16  deep research evidence ledger
+#   K17  creative brief -> Visual QA gate -> approval
+#   K18  automations (daily-self-evolve seed, run, pause)
+#   K20  cross-repository impact with tenant isolation
+#
+# Usage: DATABASE_URL=postgres://kepler:kepler@127.0.0.1:5433/kepler ./scripts/verify-k12-k20.sh
+set -euo pipefail
+
+DB_URL="${DATABASE_URL:-postgres://kepler:kepler@127.0.0.1:5433/kepler}"
+API_PORT="${KEPLER_TEST_PORT:-18081}"
+API_URL="http://127.0.0.1:${API_PORT}"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/kepler-k12-k20.XXXXXX")"
+API_PID=""
+
+cleanup() {
+  if [ -n "${API_PID}" ] && kill -0 "${API_PID}" 2>/dev/null; then
+    kill "${API_PID}" 2>/dev/null || true
+    wait "${API_PID}" 2>/dev/null || true
+  fi
+  rm -rf "${WORK}"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+json() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
+
+echo "=== 1. Building binaries ==="
+CARGO_BUILD_JOBS=2 cargo build -q -p kepler-control-plane --bin kepler-api
+
+echo "=== 2. Starting kepler-api against PostgreSQL ==="
+DATABASE_URL="${DB_URL}" KEPLER_HOST="127.0.0.1" KEPLER_PORT="${API_PORT}" \
+  KEPLER_CORS_ORIGIN="http://localhost:3000" \
+  ./target/debug/kepler-api >"${WORK}/api.log" 2>&1 &
+API_PID=$!
+for _ in $(seq 1 80); do
+  if curl -fsS "${API_URL}/health" >/dev/null 2>&1; then
+    break
+  fi
+  if ! kill -0 "${API_PID}" 2>/dev/null; then
+    cat "${WORK}/api.log" >&2
+    fail "kepler-api exited before becoming healthy"
+  fi
+  sleep 0.25
+done
+curl -fsS "${API_URL}/health" >/dev/null || { cat "${WORK}/api.log" >&2; fail "kepler-api not healthy"; }
+
+ts="$(date +%s)-${RANDOM}"
+register() {
+  curl -fsS -X POST "${API_URL}/api/v1/auth/register" -H 'content-type: application/json' \
+    -d "{\"email\":\"$1-${ts}@example.com\",\"password\":\"kepler-test-pass\"}" | json '["token"]'
+}
+token_a="$(register k12a)"
+token_b="$(register k12b)"
+[ -n "${token_a}" ] && [ -n "${token_b}" ] || fail "registration returned no token"
+
+echo "=== 3. K12: knowledge graph index / query / explain / impact ==="
+repo="${WORK}/repo"
+mkdir -p "${repo}"
+cat >"${repo}/a.ts" <<'EOF'
+import { helper } from './b';
+export function main() { return helper(); }
+EOF
+cat >"${repo}/b.ts" <<'EOF'
+export function helper() { return 42; }
+EOF
+
+index_resp="$(curl -fsS -X POST "${API_URL}/api/v1/knowledge/index" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d "{\"name\":\"fixture-repo\",\"root_path\":\"${repo}\"}")"
+repo_id="$(printf '%s' "${index_resp}" | json '["repository"]["id"]')"
+printf '%s' "${index_resp}" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["repository"]["status"] == "indexed", d
+assert d["repository"]["files_indexed"] == 2, d["repository"]["files_indexed"]
+assert d["nodes_count"] >= 3, d["nodes_count"]
+assert d["edges_count"] >= 2, d["edges_count"]
+assert d["cycles"] == [], d["cycles"]
+print("K12 index OK:", d["nodes_count"], "nodes,", d["edges_count"], "edges")
+'
+
+query_hits="$(curl -fsS -H "authorization: Bearer ${token_a}" "${API_URL}/api/v1/knowledge/query?q=helper")"
+printf '%s' "${query_hits}" | python3 -c '
+import json, sys
+nodes = json.load(sys.stdin)
+assert any(n["name"] == "helper" for n in nodes), nodes
+print("K12 query OK")
+'
+
+explain="$(curl -fsS -H "authorization: Bearer ${token_a}" "${API_URL}/api/v1/knowledge/explain?symbol=helper")"
+printf '%s' "${explain}" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["definitions"], d
+assert any(e["confidence_kind"] in ("extracted", "inferred") for e in d["incoming"] + d["outgoing"]), d
+assert any(e["confidence_kind"] == "extracted" for e in d["incoming"] + d["outgoing"]), d
+print("K12 explain OK:", len(d["definitions"]), "definitions")
+'
+
+impact="$(curl -fsS -X POST "${API_URL}/api/v1/knowledge/impact" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d "{\"repository_id\":\"${repo_id}\",\"changed_files\":[\"b.ts\"]}")"
+printf '%s' "${impact}" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert "a.ts" in d["impacted_files"], d
+assert d["impacted_nodes_count"] >= 1, d
+print("K12 impact OK:", d["impacted_files"])
+'
+
+echo "=== 4. K13: skills import -> review -> contextual selection ==="
+import_body="$(python3 - <<'PY'
+import json
+md = """---
+name: demo-skill
+description: Prove the skills registry end to end
+---
+# Demo Skill
+
+Run the verification.
+"""
+print(json.dumps({"markdown": md, "author": "kepler-e2e", "license": "MIT",
+                  "source_repo": "autcir/kepler", "source_commit": "e2e"}))
+PY
+)"
+imported="$(curl -fsS -X POST "${API_URL}/api/v1/skills/import" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' -d "${import_body}")"
+skill_id="$(printf '%s' "${imported}" | json '["id"]')"
+printf '%s' "${imported}" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["review_status"] == "unreviewed", d
+assert d["enabled"] is False, d
+assert len(d["content_sha256"]) == 64, d
+print("K13 import OK (unreviewed, sha256 recorded)")
+'
+
+pre_review="$(curl -fsS -X POST "${API_URL}/api/v1/skills/select" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d '{"task_query":"demo","target_cli":"claude_code"}')"
+[ "${pre_review}" = "[]" ] || fail "unreviewed skill must not be selectable: ${pre_review}"
+
+curl -fsS -o /dev/null -X POST "${API_URL}/api/v1/skills/${skill_id}/review" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d '{"approved":true,"enabled":true,"allow_scripts":false}'
+
+selected="$(curl -fsS -X POST "${API_URL}/api/v1/skills/select" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d '{"task_query":"demo verification","target_cli":"claude_code"}')"
+printf '%s' "${selected}" | python3 -c '
+import json, sys
+skills = json.load(sys.stdin)
+assert any(s["slug"] == "demo-skill" for s in skills), skills
+assert any(s["adaptation"]["mode"] == "native_file" for s in skills), skills
+print("K13 review + contextual selection OK")
+'
+prompt_context="$(curl -fsS -X POST "${API_URL}/api/v1/skills/select" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d '{"task_query":"demo","target_cli":"codex"}')"
+printf '%s' "${prompt_context}" | python3 -c '
+import json, sys
+skills = json.load(sys.stdin)
+assert any(s["adaptation"]["mode"] == "prompt_context" for s in skills), skills
+print("K13 multi-CLI adaptation OK (native_file + prompt_context)")
+'
+
+echo "=== 5. K15: research experiment baseline -> candidate -> keep + approval gate ==="
+bench="${WORK}/bench"
+mkdir -p "${bench}"
+printf '#!/bin/sh\necho "latency=42"\nexit 0\n' >"${bench}/bench.sh"
+chmod +x "${bench}/bench.sh"
+
+baseline="$(curl -fsS -X POST "${API_URL}/api/v1/research/experiments/run" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d "{\"title\":\"latency probe\",\"hypothesis\":\"sh is fast\",\"metric_name\":\"latency\",\"direction\":\"minimize\",\"working_directory\":\"${bench}\",\"program\":\"sh\",\"args\":[\"bench.sh\"]}")"
+baseline_id="$(printf '%s' "${baseline}" | json '["id"]')"
+printf '%s' "${baseline}" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["tests_passed"] is True, d
+assert d["candidate_value"] == 42.0, d
+assert d["decision"] == "baseline_recorded", d
+print("K15 baseline OK")
+'
+
+candidate="$(curl -fsS -X POST "${API_URL}/api/v1/research/experiments/run" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d "{\"title\":\"latency probe 2\",\"hypothesis\":\"baseline 100\",\"metric_name\":\"latency\",\"direction\":\"minimize\",\"working_directory\":\"${bench}\",\"program\":\"sh\",\"args\":[\"bench.sh\"],\"baseline_value\":100}")"
+candidate_id="$(printf '%s' "${candidate}" | json '["id"]')"
+printf '%s' "${candidate}" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["decision"] == "keep", d
+print("K15 candidate keep OK")
+'
+
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${API_URL}/api/v1/research/experiments/${candidate_id}/approve" \
+  -H "authorization: Bearer ${token_a}")"
+[ "${code}" = "204" ] || fail "expected 204 approving a keep experiment, got ${code}"
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${API_URL}/api/v1/research/experiments/${baseline_id}/approve" \
+  -H "authorization: Bearer ${token_a}")"
+[ "${code}" = "422" ] || fail "expected 422 approving a baseline_recorded experiment, got ${code}"
+echo "K15 approval gate OK (keep -> 204, baseline_recorded -> 422)"
+
+echo "=== 6. K16: deep research evidence ledger ==="
+report="$(curl -fsS -X POST "${API_URL}/api/v1/research/reports" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d '{"topic":"Tree-sitter indexing","questions":["Which languages?"],"sources":[{"url":"https://example.org/spec","excerpt":"4 languages"}],"claims":[{"statement":"4 languages","source_url":"https://example.org/spec","status":"verified"}]}')"
+printf '%s' "${report}" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["topic"] == "Tree-sitter indexing", d
+assert len(d["sources"]) == 1, d
+assert d["claims"][0]["status"] == "verified", d
+print("K16 report OK (sources + verified claim persisted)")
+'
+listed="$(curl -fsS -H "authorization: Bearer ${token_a}" "${API_URL}/api/v1/research/reports")"
+printf '%s' "${listed}" | python3 -c '
+import json, sys
+assert any(r["topic"] == "Tree-sitter indexing" for r in json.load(sys.stdin)), "report missing from list"
+print("K16 report listing OK")
+'
+
+echo "=== 7. K17: creative brief -> Visual QA gate -> approval ==="
+brief="$(curl -fsS -X POST "${API_URL}/api/v1/creative/briefs" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d '{"title":"Lab dashboard","art_direction":"calm, dark, dense","target_routes":["/agents","/lab"]}')"
+brief_id="$(printf '%s' "${brief}" | json '["id"]')"
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "${API_URL}/api/v1/creative/briefs/${brief_id}/approve" \
+  -H "authorization: Bearer ${token_a}")"
+[ "${code}" = "422" ] || fail "expected 422 approving a brief without QA, got ${code}"
+curl -fsS -X POST "${API_URL}/api/v1/creative/briefs/${brief_id}/qa" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d '{"desktop_overflow":false,"mobile_overflow":false,"console_errors":0,"http_errors":0}' \
+  | json '["passed"]' | grep -qx True || fail "QA did not pass with clean metrics"
+approved="$(curl -fsS -X POST "${API_URL}/api/v1/creative/briefs/${brief_id}/approve" \
+  -H "authorization: Bearer ${token_a}")"
+printf '%s' "${approved}" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["passed"] is True and d["stage"] == "approved", d
+print("K17 brief -> 422 before QA -> QA pass -> approved OK")
+'
+
+echo "=== 8. K18: automations seed, run and pause ==="
+autos="$(curl -fsS -H "authorization: Bearer ${token_a}" "${API_URL}/api/v1/automations")"
+printf '%s' "${autos}" | python3 -c '
+import json, sys
+items = {a["name"]: a for a in json.load(sys.stdin)}
+assert "daily-self-evolve" in items, items
+assert items["daily-self-evolve"]["cron_expression"] == "0 3 * * *", items
+print("K18 daily-self-evolve seeded OK")
+'
+auto_id="$(printf '%s' "${autos}" | python3 -c 'import json,sys;print([a["id"] for a in json.load(sys.stdin) if a["name"]=="daily-self-evolve"][0])')"
+ran="$(curl -fsS -X POST "${API_URL}/api/v1/automations/${auto_id}/run" -H "authorization: Bearer ${token_a}")"
+printf '%s' "${ran}" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["last_status"] == "triggered", d
+assert d["last_run_at"], d
+print("K18 trigger OK (last_status=triggered)")
+'
+paused="$(curl -fsS -X PATCH "${API_URL}/api/v1/automations/${auto_id}" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' -d '{"enabled":false}')"
+printf '%s' "${paused}" | python3 -c '
+import json, sys
+assert json.load(sys.stdin)["enabled"] is False
+print("K18 pause OK")
+'
+
+echo "=== 9. K20: cross-repository impact with tenant isolation ==="
+cross="$(curl -fsS -X POST "${API_URL}/api/v1/knowledge/cross-repo-impact" \
+  -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' \
+  -d '{"symbol_or_package":"helper"}')"
+printf '%s' "${cross}" | python3 -c '
+import json, sys
+items = json.load(sys.stdin)
+assert any(i["repository_name"] == "fixture-repo" for i in items), items
+assert any(n["name"] == "helper" for i in items for n in i["matching_nodes"]), items
+print("K20 cross-repo impact OK")
+'
+cross_b="$(curl -fsS -X POST "${API_URL}/api/v1/knowledge/cross-repo-impact" \
+  -H "authorization: Bearer ${token_b}" -H 'content-type: application/json' \
+  -d '{"symbol_or_package":"helper"}')"
+[ "${cross_b}" = "[]" ] || fail "tenant B must not see tenant A knowledge: ${cross_b}"
+echo "K20 tenant isolation OK (other tenant sees [])"
+
+echo "ALL K12-K20 POSTGRESQL END-TO-END CHECKS PASSED"

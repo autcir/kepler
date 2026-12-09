@@ -1,137 +1,85 @@
 # Kepler
 
-Kepler is an open-source command center for engineering with autonomous agents. A Rust control
-plane owns projects, runs, task graphs, evidence and the organization brain. A React workspace puts
-that data in front of the people who review the work.
+**Autonomous Engineering Environment** — Rust-first control plane, universal multi-CLI agent runtime, AST knowledge graph, skills registry, and reproducible experiment lab.
 
-> **Status: day-zero foundation.** Authentication, projects, runs and the task board work end to
-> end against PostgreSQL. The Brain, workflows and agent execution are exposed by the API and land
-> in the UI through the [roadmap](ROADMAP.md).
-
-## Why Kepler
-
-Agent tools usually optimise for a single chat. Kepler optimises for the work around it: which
-project, which run, which task, which agent, which evidence. The API is the source of truth. The UI
-is one client of that API, not a second backend.
-
-- **Rust-first.** One control plane in Axum, SQLx and PostgreSQL. No Node domain server.
-- **Contract-driven.** The OpenAPI document is generated from the Rust handlers and checked in CI.
-- **Multi-tenant by design.** Users belong to organizations; every project query is scoped.
-- **Evidence over claims.** Tasks, runs and evidence are durable records, not chat messages.
-- **Local-first.** Docker Compose runs the database, API and web client on one machine.
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
 ## Architecture
 
-```text
-Browser
-  │
-  ├── React + Vite client (web/)
-  │        │
-  │        └── /api/v1/*  (same origin in Docker, Vite proxy in development)
-  │
-  └── Kepler control plane (crates/control-plane)
-           │
-           ├── Axum HTTP API + bearer sessions + RBAC
-           ├── SQLx stores and migrations
-           └── PostgreSQL 16
-```
+Kepler unifies three components into one local-first engineering system:
 
-The web container is nginx: it serves the built SPA and proxies `/api/` to the API container. The
-same build works behind any reverse proxy. There is no hidden Node backend.
+| Layer | Repository / Crate | Responsibility |
+|---|---|---|
+| **Desktop & Web UI** | `kepler_ui_good` (Electron + React 19) & `web/` | Command Center, Agents Hub, Central Brain, Workspace Editor, Terminal |
+| **Control Plane** | `crates/control-plane` (Axum 0.8 + SQLx) | Auth/RBAC, Tenancy, PostgreSQL 16, OpenAPI (`/api/v1`), SSE `Last-Event-ID`, Automations |
+| **Terminal Engine** | `crates/terminal-engine` | PTY (`portable-pty`) & pipe sessions, 1 MiB ring buffer, resize, signal/kill |
+| **Agent Discovery** | `crates/agent-discovery` | `PATH` scanning, `--version` probing, 3-state capability matrix (`supported`/`unsupported`/`unknown`) |
+| **Agent Adapters & Runtime** | `crates/agent-adapters`, `crates/agent-runtime` | Native, protocol, and `generic_cli` adapters; env secret sanitization; kill switch |
+| **Knowledge Engine (K12/K20)** | `crates/knowledge-engine` | Rust/TS/JS/Python/SQL Tree-sitter AST, `petgraph` dependency/impact/cycle analysis, `extracted` vs `inferred` edges |
+| **Skills Engine (K13)** | `crates/skills-engine` | `SKILL.md` parser, SHA-256 provenance, review gates, script sandbox, contextual multi-CLI adaptation |
+| **Research & Creative (K15–K18)** | `crates/research-engine`, `crates/creative-engine` | Baseline/candidate experiments, keep/discard gates, deep research evidence ledger, creative briefs |
+| **CLI** | `apps/cli` (`kepler`) | `kepler agents discover` and `kepler agents run` |
 
-## What works today
+## Quick Start
 
-| Area | State |
-|---|---|
-| Register, login, logout, current user | Live |
-| Organizations, memberships and roles | Live |
-| Projects: list, create, tenant scoping | Live |
-| Runs: create, list, read, task creation | Live |
-| Task board: pending, running, blocked, done | Live |
-| Project tree with agents and event counts | Live |
-| Brain: decisions, lessons, organization entries | API ready, UI next |
-| Workflows: claim, complete, fail, pause, approve | API ready, UI next |
-| OpenAPI contract and smoke test | Live |
-| Agent registry and invocation preview | API ready, worker runtime next |
+### Prerequisites
 
-## Quick start
+- Rust `1.83+` (`cargo`, `rustfmt`, `clippy`)
+- Node.js `22+` and `pnpm`
+- Docker (for PostgreSQL 16)
 
-Requirements: Docker with Compose. Nothing else.
+### 1. Start PostgreSQL & Control Plane
 
 ```bash
-cp .env.example .env
-docker compose up --build
+make db
+DATABASE_URL="postgres://kepler:kepler@127.0.0.1:5433/kepler" make api
 ```
 
-Open <http://localhost:3000> and create the first account. The database is published on
-`127.0.0.1:5433` by default so it does not collide with another local PostgreSQL.
-
-## Local development
-
-Requirements:
-
-- Rust 1.83 or newer
-- Node.js 22 or newer
-- pnpm 12
-- Docker, for PostgreSQL
+### 2. Discover & Run Local Coding CLIs
 
 ```bash
-cp .env.example .env
-docker compose up -d db
-
-export DATABASE_URL=postgres://kepler:kepler@127.0.0.1:5433/kepler
-make api          # terminal 1: http://127.0.0.1:8080
-make web          # terminal 2: http://localhost:3000
+cargo run -q -p kepler-cli -- agents discover
+cargo run -q -p kepler-cli -- agents run --runtime generic_cli --command sh --arg -c --prompt "echo hello"
 ```
 
-Vite proxies `/api` and `/health` to the API, so the browser uses one origin in development too.
-
-Useful targets:
+### 3. Run the Web Workspace
 
 ```bash
-make contract       # regenerate contracts/openapi.json
-make contract-check # fail when the checked-in contract is stale
-make check          # format, clippy, tests, typecheck, build, contract drift
-make smoke          # API smoke test against a running server
+pnpm install
+make web
 ```
 
-## Repository layout
+### 4. Electron Desktop Sidecar (`kepler_ui_good`)
 
-```text
-crates/control-plane/   Axum API, domain stores, migrations and OpenAPI export
-web/                    React 19 + Vite workspace and Kepler design tokens
-contracts/              Generated OpenAPI document
-migrations/             PostgreSQL schema, owned by the control plane
-docs/                   Architecture, decisions and the ablation record
-scripts/                Smoke test and repository automation
-```
+`kepler-api` supports sidecar mode on loopback (`KEPLER_PORT=0`) with per-launch `KEPLER_DESKTOP_CREDENTIAL` protection (`POST /api/v1/desktop/session`), printing `KEPLER_LISTENING_PORT=<port>` to stdout for Electron `src/main/rustSidecar.ts`.
 
-## Quality gates
+## Scheduled Automations & `~/.agents/`
 
-Every change must pass:
+Kepler ships with a PostgreSQL-backed automation scheduler (`migrations/0012_create_automations.sql`) and `/api/v1/automations`:
+
+- Automatically seeds `daily-self-evolve` (`0 3 * * *`) per organization (can be paused, edited, or triggered on demand via `POST /api/v1/automations/{id}/run`).
+- Scans `~/.agents/skills/*/SKILL.md` via `POST /api/v1/automations/scan-local` into `skills_registry` with SHA-256 provenance and `unreviewed` default safety status.
+
+## Verification Gates
 
 ```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-pnpm typecheck
-pnpm build
-make contract-check
+make check          # fmt, clippy (-D warnings), cargo test --workspace, tsc, vite build, contract-check
+./scripts/verify-m3.sh        # Clean PostgreSQL 16 end-to-end verification (Auth, SSE Last-Event-ID, Recovery, Kill Switch)
+./scripts/verify-k12-k20.sh   # Clean PostgreSQL 16 end-to-end verification of the K12-K20 engines
 ```
 
-The API smoke test runs against a real PostgreSQL in CI: register, create a project, create a run,
-add a task and read the project tree.
+Both verify scripts start their own `kepler-api` on `KEPLER_TEST_PORT` (default 18080 and 18081) and need a reachable PostgreSQL 16 through `DATABASE_URL` (default `postgres://kepler:kepler@127.0.0.1:5433/kepler`).
 
-## Documentation
+CI runs on the self-hosted `soliso-autcir-kepler` runner, because the GitHub-hosted runners on this account are blocked by a billing lock. The runner keeps the fork guard: a fork's pull request never executes on the machine. See [ROADMAP.md](ROADMAP.md) for how it is set up.
 
-- [Roadmap](ROADMAP.md)
-- [Architecture](ARCHITECTURE.md)
-- [API conventions](docs/architecture/API.md)
-- [Two-repository ablation](docs/ablations/0001-two-repositories.md)
-- [Decision records](docs/decisions/)
-- [Contributing](CONTRIBUTING.md)
-- [Security](SECURITY.md)
+## Documentation & Decisions
+
+- [ROADMAP.md](ROADMAP.md) — Consolidated M0–M3 & K12–K20 status
+- [docs/architecture/M0-forensic-audit.md](docs/architecture/M0-forensic-audit.md) — Forensic audit of Kepler & Herd
+- [docs/architecture/api-compatibility-matrix.md](docs/architecture/api-compatibility-matrix.md) — `kepler_ui_good` ↔ Rust route matrix
+- [docs/decisions/0006-kepler-consolidation-and-k12-k20.md](docs/decisions/0006-kepler-consolidation-and-k12-k20.md) — Consolidation ADR
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — Open-source attributions and licenses
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Released under the [Apache License 2.0](LICENSE).

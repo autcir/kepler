@@ -186,10 +186,49 @@ pub async fn me(
     }))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/desktop/session",
+    tag = "auth",
+    responses(
+        (status = 200, description = "Desktop sidecar session created", body = AuthResponse),
+        (status = 403, description = "Invalid desktop credential", body = ApiError)
+    )
+)]
+pub async fn desktop_session(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<AuthResponse>, ApiError> {
+    let expected = std::env::var("KEPLER_DESKTOP_CREDENTIAL").ok();
+    let provided = headers
+        .get("x-kepler-desktop-credential")
+        .or_else(|| headers.get("x-vdo-desktop"))
+        .and_then(|value| value.to_str().ok());
+
+    match (expected.as_deref(), provided) {
+        (Some(exp), Some(prov)) if !exp.is_empty() && exp == prov => {}
+        _ => return Err(ApiError::forbidden("Invalid desktop sidecar credential")),
+    }
+
+    let (context, token) = state
+        .auth
+        .issue_desktop_session()
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(AuthResponse {
+        user: context.user,
+        organization: context.organization,
+        role: context.role.as_str().to_string(),
+        token,
+    }))
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/auth/register", post(register))
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/me", get(me))
+        .route("/api/v1/desktop/session", post(desktop_session))
 }

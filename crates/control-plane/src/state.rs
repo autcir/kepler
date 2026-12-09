@@ -1,11 +1,16 @@
+use kepler_agent_runtime::AgentRuntimeManager;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
     agents::AgentStore,
     auth::AuthStore,
+    automations::AutomationStore,
     brain::BrainStore,
     domain::{CreateProjectRequest, Project},
+    knowledge::KnowledgeStore,
+    research::ResearchStore,
+    skills::SkillsStore,
     swarm::SwarmStore,
     workflow::WorkflowStore,
 };
@@ -14,6 +19,11 @@ use crate::{
 pub struct AppState {
     pub db: PgPool,
     pub agents: AgentStore,
+    pub runtime: AgentRuntimeManager,
+    pub knowledge: KnowledgeStore,
+    pub skills: SkillsStore,
+    pub research: ResearchStore,
+    pub automations: AutomationStore,
     pub swarm: SwarmStore,
     pub workflows: WorkflowStore,
     pub brain: BrainStore,
@@ -25,9 +35,25 @@ impl AppState {
         let pool = PgPool::connect(database_url).await?;
         sqlx::migrate!("../../migrations").run(&pool).await?;
 
+        let agents = AgentStore::new(pool.clone());
+        match agents.recover_orphaned_sessions().await {
+            Ok(count) if count > 0 => {
+                tracing::info!(count, "recovered orphaned agent sessions on startup");
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(%error, "failed to recover orphaned agent sessions");
+            }
+        }
+
         Ok(Self {
             db: pool.clone(),
-            agents: AgentStore::new(pool.clone()),
+            agents,
+            runtime: AgentRuntimeManager::new(),
+            knowledge: KnowledgeStore::new(pool.clone()),
+            skills: SkillsStore::new(pool.clone()),
+            research: ResearchStore::new(pool.clone()),
+            automations: AutomationStore::new(pool.clone()),
             swarm: SwarmStore::new(pool.clone()),
             workflows: WorkflowStore::new(pool.clone()),
             brain: BrainStore::new(pool.clone()),

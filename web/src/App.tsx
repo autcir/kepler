@@ -2,6 +2,7 @@ import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { Brand } from './components/Brand';
 import { Shell } from './components/Shell';
 import { useRoute } from './router';
+import { AgentsPage } from './pages/AgentsPage';
 import { AuthPage } from './pages/AuthPage';
 import { BrainPage } from './pages/BrainPage';
 import { NotFoundPage } from './pages/NotFoundPage';
@@ -19,6 +20,8 @@ function Router() {
       return <ProjectPage key={route.projectId} projectId={route.projectId} />;
     case 'run':
       return <RunPage key={route.runId} runId={route.runId} />;
+    case 'agents':
+      return <AgentsPage />;
     case 'brain':
       return <BrainPage />;
     default:

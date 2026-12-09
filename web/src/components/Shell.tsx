@@ -57,6 +57,14 @@ export function Shell({ children }: { children: ReactNode }) {
           </button>
           <button
             type="button"
+            className={`k-nav__item${active === 'agents' ? ' is-active' : ''}`}
+            onClick={() => navigate('/agents')}
+          >
+            <ProjectsIcon size={17} />
+            <span>Agents</span>
+          </button>
+          <button
+            type="button"
             className={`k-nav__item${active === 'brain' ? ' is-active' : ''}`}
             onClick={() => navigate('/brain')}
           >

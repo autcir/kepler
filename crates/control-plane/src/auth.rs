@@ -230,6 +230,47 @@ impl AuthStore {
 
         Ok(result.rows_affected() > 0)
     }
+
+    pub async fn issue_desktop_session(&self) -> anyhow::Result<(AuthContext, String)> {
+        let email = "local-owner@kepler.local";
+        let existing: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(email)
+            .fetch_optional(&self.pool)
+            .await?;
+
+        let user_id = match existing {
+            Some(id) => id,
+            None => {
+                let random_pw = generate_token();
+                let (user, _) = self.register(email, &random_pw).await?;
+                user.id
+            }
+        };
+
+        let token = generate_token();
+        let token_hash = hash_token(&token);
+        let session_id = Uuid::new_v4();
+        let now = Utc::now();
+        let expires_at = now + Duration::days(7);
+
+        sqlx::query(
+            "INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(session_id)
+        .bind(user_id)
+        .bind(&token_hash)
+        .bind(expires_at)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+
+        let context = self
+            .authenticate(&token)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("failed to resolve desktop session"))?;
+
+        Ok((context, token))
+    }
 }
 
 fn hash_password(password: &str) -> anyhow::Result<String> {

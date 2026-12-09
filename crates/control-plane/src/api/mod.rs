@@ -14,7 +14,10 @@ use axum::{
     Router,
 };
 
-use crate::{agents, brain, orchestrator, state::AppState, swarm, workflow};
+use crate::{
+    agents, automations, brain, creative, knowledge, orchestrator, research, skills,
+    state::AppState, swarm, workflow,
+};
 
 static CORS_ORIGIN: OnceLock<HeaderValue> = OnceLock::new();
 
@@ -61,6 +64,11 @@ pub fn router() -> Router<AppState> {
         .merge(swarm::api::router())
         .merge(workflow::api::router())
         .merge(brain::api::router())
+        .merge(knowledge::router())
+        .merge(skills::router())
+        .merge(research::router())
+        .merge(creative::router())
+        .merge(automations::router())
         .merge(orchestrator::api::router())
         .merge(agents::api::router())
         .merge(auth::router())

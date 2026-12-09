@@ -125,6 +125,407 @@
         }
       }
     },
+    "/api/v1/agents/discover": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "discover_agents",
+        "responses": {
+          "200": {
+            "description": "Discovered CLI agents",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryReportDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/sessions": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "list_agent_sessions",
+        "responses": {
+          "200": {
+            "description": "Agent sessions retrieved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSessionRecord"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "spawn_agent_session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpawnAgentSessionPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Agent session started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/sessions/kill-switch": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "kill_switch_sessions",
+        "responses": {
+          "200": {
+            "description": "All running sessions terminated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KillSwitchResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/sessions/{session_id}": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "get_agent_session",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "Agent session identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Agent session detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "terminate_session",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "Agent session identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session terminated"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/sessions/{session_id}/input": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "send_session_input",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "Agent session identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendSessionInputPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Input delivered"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Session not found or not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/sessions/{session_id}/interrupt": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "interrupt_session",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "Agent session identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session interrupted"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/sessions/{session_id}/stream": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "stream_session_output",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "Agent session identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE stream of agent output with Last-Event-ID replay"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agents/{agent_id}": {
       "get": {
         "tags": [
@@ -515,6 +916,486 @@
         }
       }
     },
+    "/api/v1/automations": {
+      "get": {
+        "tags": [
+          "automations"
+        ],
+        "operationId": "list_automations",
+        "responses": {
+          "200": {
+            "description": "Automations list including daily-self-evolve",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AutomationRecord"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "automations"
+        ],
+        "operationId": "create_automation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAutomationPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Automation created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomationRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automations/scan-local": {
+      "post": {
+        "tags": [
+          "automations"
+        ],
+        "operationId": "scan_local_agents",
+        "responses": {
+          "200": {
+            "description": "Local ~/.agents skills imported into registry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanLocalAgentsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automations/{automation_id}": {
+      "patch": {
+        "tags": [
+          "automations"
+        ],
+        "operationId": "update_automation",
+        "parameters": [
+          {
+            "name": "automation_id",
+            "in": "path",
+            "description": "Automation identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAutomationPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Automation updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomationRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Automation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automations/{automation_id}/run": {
+      "post": {
+        "tags": [
+          "automations"
+        ],
+        "operationId": "trigger_automation",
+        "parameters": [
+          {
+            "name": "automation_id",
+            "in": "path",
+            "description": "Automation identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Automation triggered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomationRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Automation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/creative/briefs": {
+      "get": {
+        "tags": [
+          "creative"
+        ],
+        "operationId": "list_briefs",
+        "responses": {
+          "200": {
+            "description": "Creative briefs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CreativeBriefDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "creative"
+        ],
+        "operationId": "create_brief",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBriefPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Creative brief created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreativeBriefDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/creative/briefs/{brief_id}/approve": {
+      "post": {
+        "tags": [
+          "creative"
+        ],
+        "operationId": "approve_brief",
+        "parameters": [
+          {
+            "name": "brief_id",
+            "in": "path",
+            "description": "Creative brief identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Creative brief approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualQaResultDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "QA missing or failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/creative/briefs/{brief_id}/qa": {
+      "post": {
+        "tags": [
+          "creative"
+        ],
+        "operationId": "record_brief_qa",
+        "parameters": [
+          {
+            "name": "brief_id",
+            "in": "path",
+            "description": "Creative brief identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordQaPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Visual QA recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualQaResultDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Brief not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/decisions/{decision_id}": {
       "patch": {
         "tags": [
@@ -576,6 +1457,308 @@
           },
           "422": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/desktop/session": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "desktop_session",
+        "responses": {
+          "200": {
+            "description": "Desktop sidecar session created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Invalid desktop credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/cross-repo-impact": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "operationId": "cross_repo_impact",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrossRepoImpactPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Cross-repository impact across tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CrossRepoImpactItem"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/explain": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "operationId": "explain_symbol",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Symbol explanation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplainSymbolResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/impact": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "operationId": "impact_analysis",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImpactAnalysisPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Impact analysis report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImpactAnalysisResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Repository not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/index": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "operationId": "index_repo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexRepositoryPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Repository indexed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexRepositoryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/query": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "operationId": "query_graph",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching knowledge nodes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/KnowledgeNodeDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/repositories": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "operationId": "list_repos",
+        "responses": {
+          "200": {
+            "description": "Indexed repositories",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/KnowledgeRepositoryRecord"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
             "content": {
               "application/json": {
                 "schema": {
@@ -1725,6 +2908,235 @@
         }
       }
     },
+    "/api/v1/research/experiments": {
+      "get": {
+        "tags": [
+          "research"
+        ],
+        "operationId": "list_experiments",
+        "responses": {
+          "200": {
+            "description": "Research experiments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ExperimentRecordDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/experiments/run": {
+      "post": {
+        "tags": [
+          "research"
+        ],
+        "operationId": "run_experiment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunExperimentPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Experiment executed and evaluated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentRecordDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/experiments/{experiment_id}/approve": {
+      "post": {
+        "tags": [
+          "research"
+        ],
+        "operationId": "approve_experiment",
+        "parameters": [
+          {
+            "name": "experiment_id",
+            "in": "path",
+            "description": "Experiment identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Experiment candidate approved"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Experiment cannot be approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/reports": {
+      "get": {
+        "tags": [
+          "research"
+        ],
+        "operationId": "list_reports",
+        "responses": {
+          "200": {
+            "description": "Deep research reports",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeepResearchReportDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "research"
+        ],
+        "operationId": "create_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDeepResearchPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deep research report persisted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeepResearchReportDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/runs": {
       "get": {
         "tags": [
@@ -2138,6 +3550,207 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/skills": {
+      "get": {
+        "tags": [
+          "skills"
+        ],
+        "operationId": "list_skills",
+        "responses": {
+          "200": {
+            "description": "Skills in organization registry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/skills/import": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "operationId": "import_skill",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportSkillPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Skill imported as unreviewed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/skills/select": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "operationId": "select_skills",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectSkillsPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Contextually selected and adapted skills",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AdaptedSkillDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/skills/{skill_id}/review": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "operationId": "review_skill",
+        "parameters": [
+          {
+            "name": "skill_id",
+            "in": "path",
+            "description": "Skill identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewSkillPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Skill review updated"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Skill not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -3105,6 +4718,54 @@
   },
   "components": {
     "schemas": {
+      "AdaptedSkillDto": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name",
+          "adaptation"
+        ],
+        "properties": {
+          "adaptation": {},
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
+      "AgentCapabilitiesDto": {
+        "type": "object",
+        "required": [
+          "non_interactive",
+          "pty",
+          "json_stream",
+          "resume",
+          "tool_policy",
+          "verified"
+        ],
+        "properties": {
+          "json_stream": {
+            "type": "string"
+          },
+          "non_interactive": {
+            "type": "string"
+          },
+          "pty": {
+            "type": "string"
+          },
+          "resume": {
+            "type": "string"
+          },
+          "tool_policy": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        }
+      },
       "AgentNode": {
         "type": "object",
         "required": [
@@ -3210,6 +4871,167 @@
           }
         }
       },
+      "AgentSessionDetail": {
+        "type": "object",
+        "required": [
+          "session",
+          "output_history",
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionEventRecord"
+            }
+          },
+          "output_history": {
+            "type": "string"
+          },
+          "session": {
+            "$ref": "#/components/schemas/AgentSessionRecord"
+          }
+        }
+      },
+      "AgentSessionEventRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "session_id",
+          "stream",
+          "kind",
+          "payload",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "payload": {},
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stream": {
+            "type": "string"
+          }
+        }
+      },
+      "AgentSessionRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "organization_id",
+          "runtime",
+          "program",
+          "args",
+          "status",
+          "created_at",
+          "last_heartbeat_at"
+        ],
+        "properties": {
+          "agent_registration_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_heartbeat_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "native_session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "program": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "runtime": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "working_directory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ApiError": {
         "type": "object",
         "required": [
@@ -3256,6 +5078,84 @@
           },
           "user": {
             "$ref": "#/components/schemas/User"
+          }
+        }
+      },
+      "AutomationRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "organization_id",
+          "name",
+          "kind",
+          "cron_expression",
+          "target_runtime",
+          "prompt",
+          "enabled",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cron_expression": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "last_run_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "skill_slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_runtime": {
+            "type": "string"
+          },
+          "working_directory": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -3370,6 +5270,85 @@
           }
         }
       },
+      "CreateAutomationPayload": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "cron_expression",
+          "prompt"
+        ],
+        "properties": {
+          "cron_expression": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "skill_slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_runtime": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "working_directory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CreateBriefPayload": {
+        "type": "object",
+        "required": [
+          "title",
+          "art_direction"
+        ],
+        "properties": {
+          "art_direction": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target_routes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "CreateDecisionPayload": {
         "type": "object",
         "required": [
@@ -3396,6 +5375,38 @@
             "type": "string"
           },
           "title": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateDeepResearchPayload": {
+        "type": "object",
+        "required": [
+          "topic"
+        ],
+        "properties": {
+          "claims": {
+            "type": "array",
+            "items": {}
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {}
+          },
+          "topic": {
             "type": "string"
           }
         }
@@ -3657,6 +5668,88 @@
           }
         }
       },
+      "CreativeBriefDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organization_id",
+          "title",
+          "art_direction",
+          "target_routes",
+          "stage",
+          "created_at"
+        ],
+        "properties": {
+          "art_direction": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "target_routes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "CrossRepoImpactItem": {
+        "type": "object",
+        "required": [
+          "repository_id",
+          "repository_name",
+          "matching_nodes"
+        ],
+        "properties": {
+          "matching_nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeNodeDto"
+            }
+          },
+          "repository_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repository_name": {
+            "type": "string"
+          }
+        }
+      },
+      "CrossRepoImpactPayload": {
+        "type": "object",
+        "required": [
+          "symbol_or_package"
+        ],
+        "properties": {
+          "symbol_or_package": {
+            "type": "string"
+          }
+        }
+      },
       "CurrentUserResponse": {
         "type": "object",
         "required": [
@@ -3737,6 +5830,140 @@
           }
         }
       },
+      "DeepResearchReportDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organization_id",
+          "topic",
+          "questions",
+          "sources",
+          "claims",
+          "created_at"
+        ],
+        "properties": {
+          "claims": {},
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sources": {},
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "DiscoveredAgentDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "display_name",
+          "binary_name",
+          "executable_path",
+          "version_probed",
+          "adapter_tier",
+          "status",
+          "capabilities"
+        ],
+        "properties": {
+          "adapter_tier": {
+            "type": "string"
+          },
+          "binary_name": {
+            "type": "string"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/AgentCapabilitiesDto"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "executable_path": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version_probed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DiscoveryReportDto": {
+        "type": "object",
+        "required": [
+          "scanned_at",
+          "agents",
+          "summary"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredAgentDto"
+            }
+          },
+          "scanned_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/DiscoverySummaryDto"
+          }
+        }
+      },
+      "DiscoverySummaryDto": {
+        "type": "object",
+        "required": [
+          "executables_found",
+          "verified_integrations",
+          "generic_adapters"
+        ],
+        "properties": {
+          "executables_found": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "generic_adapters": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "verified_integrations": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "EvidenceRecord": {
         "type": "object",
         "required": [
@@ -3797,6 +6024,114 @@
           }
         }
       },
+      "ExperimentRecordDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "organization_id",
+          "title",
+          "hypothesis",
+          "metric_name",
+          "direction",
+          "tests_passed",
+          "decision",
+          "duration_ms",
+          "stdout_excerpt",
+          "created_at"
+        ],
+        "properties": {
+          "baseline_value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "candidate_value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "decision": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hypothesis": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "metric_name": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "stdout_excerpt": {
+            "type": "string"
+          },
+          "tests_passed": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ExplainSymbolResponse": {
+        "type": "object",
+        "required": [
+          "symbol",
+          "definitions",
+          "incoming",
+          "outgoing"
+        ],
+        "properties": {
+          "definitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeNodeDto"
+            }
+          },
+          "incoming": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeEdgeDto"
+            }
+          },
+          "outgoing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeEdgeDto"
+            }
+          },
+          "symbol": {
+            "type": "string"
+          }
+        }
+      },
       "FailWorkflowPayload": {
         "type": "object",
         "required": [
@@ -3826,6 +6161,140 @@
           },
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "ImpactAnalysisPayload": {
+        "type": "object",
+        "required": [
+          "repository_id",
+          "changed_files"
+        ],
+        "properties": {
+          "changed_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "repository_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ImpactAnalysisResponse": {
+        "type": "object",
+        "required": [
+          "repository_id",
+          "changed_files",
+          "impacted_files",
+          "impacted_nodes_count"
+        ],
+        "properties": {
+          "changed_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "impacted_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "impacted_nodes_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "repository_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ImportSkillPayload": {
+        "type": "object",
+        "required": [
+          "markdown",
+          "author",
+          "license"
+        ],
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "source_commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "IndexRepositoryPayload": {
+        "type": "object",
+        "required": [
+          "name",
+          "root_path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "root_path": {
+            "type": "string"
+          }
+        }
+      },
+      "IndexRepositoryResponse": {
+        "type": "object",
+        "required": [
+          "repository",
+          "nodes_count",
+          "edges_count",
+          "cycles"
+        ],
+        "properties": {
+          "cycles": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "edges_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "nodes_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "repository": {
+            "$ref": "#/components/schemas/KnowledgeRepositoryRecord"
           }
         }
       },
@@ -3889,6 +6358,173 @@
         ],
         "properties": {
           "prompt": {
+            "type": "string"
+          }
+        }
+      },
+      "KillSwitchResponse": {
+        "type": "object",
+        "required": [
+          "terminated_session_ids"
+        ],
+        "properties": {
+          "terminated_session_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "KnowledgeEdgeDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "repository_id",
+          "source_key",
+          "target_key",
+          "relation",
+          "confidence_kind",
+          "confidence_score",
+          "evidence_file",
+          "evidence_line"
+        ],
+        "properties": {
+          "confidence_kind": {
+            "type": "string"
+          },
+          "confidence_score": {
+            "type": "number",
+            "format": "float"
+          },
+          "evidence_file": {
+            "type": "string"
+          },
+          "evidence_line": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "relation": {
+            "type": "string"
+          },
+          "repository_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source_key": {
+            "type": "string"
+          },
+          "target_key": {
+            "type": "string"
+          }
+        }
+      },
+      "KnowledgeNodeDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "repository_id",
+          "key",
+          "kind",
+          "name",
+          "file_path",
+          "start_line",
+          "end_line",
+          "language"
+        ],
+        "properties": {
+          "commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "end_line": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "file_path": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repository_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "start_line": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "KnowledgeRepositoryRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "organization_id",
+          "name",
+          "root_path",
+          "files_indexed",
+          "status",
+          "indexed_at"
+        ],
+        "properties": {
+          "files_indexed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "indexed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "root_path": {
+            "type": "string"
+          },
+          "status": {
             "type": "string"
           }
         }
@@ -4335,6 +6971,31 @@
           }
         }
       },
+      "RecordQaPayload": {
+        "type": "object",
+        "required": [
+          "desktop_overflow",
+          "mobile_overflow",
+          "console_errors",
+          "http_errors"
+        ],
+        "properties": {
+          "console_errors": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "desktop_overflow": {
+            "type": "boolean"
+          },
+          "http_errors": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mobile_overflow": {
+            "type": "boolean"
+          }
+        }
+      },
       "RegisterPayload": {
         "type": "object",
         "required": [
@@ -4347,6 +7008,24 @@
           },
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "ReviewSkillPayload": {
+        "type": "object",
+        "required": [
+          "approved",
+          "enabled"
+        ],
+        "properties": {
+          "allow_scripts": {
+            "type": "boolean"
+          },
+          "approved": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
           }
         }
       },
@@ -4391,6 +7070,65 @@
           }
         }
       },
+      "RunExperimentPayload": {
+        "type": "object",
+        "required": [
+          "title",
+          "hypothesis",
+          "metric_name",
+          "direction",
+          "working_directory",
+          "program"
+        ],
+        "properties": {
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "baseline_value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "hypothesis": {
+            "type": "string"
+          },
+          "max_duration_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "metric_name": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "working_directory": {
+            "type": "string"
+          }
+        }
+      },
       "RunNode": {
         "type": "object",
         "required": [
@@ -4419,10 +7157,201 @@
           }
         }
       },
+      "ScanLocalAgentsResponse": {
+        "type": "object",
+        "required": [
+          "scanned_dirs",
+          "imported_skills_count",
+          "skill_slugs"
+        ],
+        "properties": {
+          "imported_skills_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "scanned_dirs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skill_slugs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "SearchMemoryParams": {
         "type": "object",
         "properties": {
           "q": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SelectSkillsPayload": {
+        "type": "object",
+        "required": [
+          "task_query",
+          "target_cli"
+        ],
+        "properties": {
+          "max_skills": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "target_cli": {
+            "type": "string"
+          },
+          "task_query": {
+            "type": "string"
+          }
+        }
+      },
+      "SendSessionInputPayload": {
+        "type": "object",
+        "required": [
+          "input"
+        ],
+        "properties": {
+          "input": {
+            "type": "string"
+          }
+        }
+      },
+      "SkillDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "description",
+          "version",
+          "content_sha256",
+          "compatible_clis",
+          "review_status",
+          "enabled",
+          "created_at"
+        ],
+        "properties": {
+          "compatible_clis": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "content_sha256": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "review_status": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "SpawnAgentSessionPayload": {
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "runtime": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "timeout_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "use_pty": {
+            "type": "boolean"
+          },
+          "working_directory": {
             "type": [
               "string",
               "null"
@@ -4589,6 +7518,29 @@
           }
         }
       },
+      "UpdateAutomationPayload": {
+        "type": "object",
+        "properties": {
+          "cron_expression": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "prompt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "UpdateDecisionPayload": {
         "type": "object",
         "required": [
@@ -4691,6 +7643,26 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "VisualQaResultDto": {
+        "type": "object",
+        "required": [
+          "brief_id",
+          "passed",
+          "stage"
+        ],
+        "properties": {
+          "brief_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "stage": {
+            "type": "string"
           }
         }
       },

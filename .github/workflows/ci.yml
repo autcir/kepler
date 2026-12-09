@@ -1,3 +1,13 @@
+# Checks every push to main and every pull request on autcir/kepler.
+#
+# The GitHub-hosted runners on this account are blocked by a billing lock, so the jobs run on the
+# self-hosted runner "soliso-autcir-kepler" (labels: self-hosted, soliso, autcir, kepler), which
+# already carries cargo, node, pnpm, docker and psql. A persistent target directory lives outside
+# the checkout so a Rust build is not thrown away on every `git clean`.
+#
+# A self-hosted runner must never execute a fork's code: it keeps the machine's credentials and
+# its docker socket. Every job therefore runs only for pushes and for pull requests opened from a
+# branch inside this repository.
 name: CI
 
 on:
@@ -12,21 +22,25 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: '2'
+
 jobs:
   rust:
     name: Rust control plane
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: [self-hosted, soliso, autcir, kepler]
+    timeout-minutes: 30
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
+      - name: Toolchain
+        run: |
+          cargo --version
+          rustc --version
+          cargo fmt --version
+          cargo clippy --version
 
       - name: Format
         run: cargo fmt --all --check
@@ -39,24 +53,22 @@ jobs:
 
       - name: Contract is current
         run: |
-          cargo run -q -p kepler-control-plane --bin export-openapi > /tmp/openapi.json
-          diff -u contracts/openapi.json /tmp/openapi.json
+          cargo run -q -p kepler-control-plane --bin export-openapi > "${RUNNER_TEMP}/openapi.json"
+          diff -u contracts/openapi.json "${RUNNER_TEMP}/openapi.json"
 
   web:
     name: Web client
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: [self-hosted, soliso, autcir, kepler]
+    timeout-minutes: 15
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v4
 
+      # The lockfile is written by pnpm 12 (its two YAML documents are pnpm's own layout), and the
+      # pnpm on this runner is 9, which refuses it. Pin the version from package.json.
       - uses: pnpm/action-setup@v4
         with:
           version: 12.26.0
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -67,51 +79,61 @@ jobs:
       - name: Build
         run: pnpm build
 
-  smoke:
-    name: API smoke test
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  postgres:
+    name: PostgreSQL end to end (M3 + K12-K20)
+    runs-on: [self-hosted, soliso, autcir, kepler]
+    timeout-minutes: 40
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # 55440 keeps clear of the databases soliso already serves.
     services:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_USER: kepler
+          POSTGRES_PASSWORD: kepler
           POSTGRES_DB: kepler
         ports:
-          - 5432:5432
+          - 55440:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d kepler"
+          --health-cmd "pg_isready -U kepler -d kepler"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 12
     env:
-      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/kepler
-      KEPLER_HOST: 127.0.0.1
-      KEPLER_PORT: '8080'
+      DATABASE_URL: postgres://kepler:kepler@127.0.0.1:55440/kepler
+      KEPLER_TEST_PORT: '18080'
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the API once
+        run: cargo build -p kepler-control-plane --bin kepler-api -p kepler-cli --bin kepler
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
+      - name: M3 runtime gate
+        run: ./scripts/verify-m3.sh
 
-      - name: Build
-        run: cargo build -p kepler-control-plane --bin kepler-api
+      - name: K12-K20 engines gate
+        env:
+          KEPLER_TEST_PORT: '18081'
+        run: ./scripts/verify-k12-k20.sh
 
-      - name: Run
+      - name: Smoke test
+        env:
+          KEPLER_HOST: 127.0.0.1
+          KEPLER_PORT: '18082'
+          API_URL: http://127.0.0.1:18082
         run: |
           set -euo pipefail
-          ./target/debug/kepler-api > /tmp/kepler-api.log 2>&1 &
+          ./target/debug/kepler-api > "${RUNNER_TEMP}/kepler-api.log" 2>&1 &
           api_pid=$!
           trap 'kill "$api_pid" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8080/health > /dev/null; then
+          for _ in $(seq 1 40); do
+            if curl -fsS "${API_URL}/health" > /dev/null; then
               break
             fi
             sleep 1
           done
-          ./scripts/smoke-api.sh
-          cat /tmp/kepler-api.log
+          if ! bash ./scripts/smoke-api.sh; then
+            echo "--- kepler-api.log ---" >&2
+            cat "${RUNNER_TEMP}/kepler-api.log" >&2
+            exit 1
+          fi
