@@ -132,5 +132,8 @@ jobs:
             fi
             sleep 1
           done
-          ./scripts/smoke-api.sh
-          tail -20 "${RUNNER_TEMP}/kepler-api.log"
+          if ! bash ./scripts/smoke-api.sh; then
+            echo "--- kepler-api.log ---" >&2
+            cat "${RUNNER_TEMP}/kepler-api.log" >&2
+            exit 1
+          fi
