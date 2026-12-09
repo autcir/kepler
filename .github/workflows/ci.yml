@@ -64,6 +64,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The lockfile is written by pnpm 12 (its two YAML documents are pnpm's own layout), and the
+      # pnpm on this runner is 9, which refuses it. Pin the version from package.json.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
       - name: Install
         run: pnpm install --frozen-lockfile
 
