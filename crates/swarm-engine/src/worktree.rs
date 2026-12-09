@@ -62,13 +62,24 @@ impl WorktreeManager {
         let path_arg = path.to_string_lossy().to_string();
         git(
             &self.repo,
-            &["worktree", "add", "-b", branch.as_str(), path_arg.as_str(), base],
+            &[
+                "worktree",
+                "add",
+                "-b",
+                branch.as_str(),
+                path_arg.as_str(),
+                base,
+            ],
         )
         .await?;
         Ok(Worktree { branch, path })
     }
 
-    pub async fn remove(&self, worktree: &Worktree, delete_branch: bool) -> Result<(), WorktreeError> {
+    pub async fn remove(
+        &self,
+        worktree: &Worktree,
+        delete_branch: bool,
+    ) -> Result<(), WorktreeError> {
         let path_arg = worktree.path.to_string_lossy().to_string();
         git(
             &self.repo,
@@ -197,7 +208,10 @@ mod tests {
         let manager = WorktreeManager::new(&repo, &root);
         let swarm = Uuid::new_v4();
 
-        let a = manager.create(swarm, "task-a", "HEAD").await.expect("create a");
+        let a = manager
+            .create(swarm, "task-a", "HEAD")
+            .await
+            .expect("create a");
         let before = manager.head(&a).await.expect("head");
         std::fs::write(a.path.join("a.txt"), "alpha\n").expect("write a");
         assert!(manager.commit_all(&a, "a").await.expect("commit a"));
@@ -207,7 +221,10 @@ mod tests {
             vec!["a.txt".to_string()]
         );
 
-        let b = manager.create(swarm, "task-b", "HEAD").await.expect("create b");
+        let b = manager
+            .create(swarm, "task-b", "HEAD")
+            .await
+            .expect("create b");
         manager.merge(&b, &a.branch).await.expect("merge a into b");
         assert!(b.path.join("a.txt").exists());
 
@@ -225,12 +242,24 @@ mod tests {
         let manager = WorktreeManager::new(&repo, &root);
         let swarm = Uuid::new_v4();
 
-        let left = manager.create(swarm, "left", "HEAD").await.expect("create left");
-        let right = manager.create(swarm, "right", "HEAD").await.expect("create right");
+        let left = manager
+            .create(swarm, "left", "HEAD")
+            .await
+            .expect("create left");
+        let right = manager
+            .create(swarm, "right", "HEAD")
+            .await
+            .expect("create right");
         std::fs::write(left.path.join("README.md"), "left\n").expect("write left");
         std::fs::write(right.path.join("README.md"), "right\n").expect("write right");
-        manager.commit_all(&left, "left").await.expect("commit left");
-        manager.commit_all(&right, "right").await.expect("commit right");
+        manager
+            .commit_all(&left, "left")
+            .await
+            .expect("commit left");
+        manager
+            .commit_all(&right, "right")
+            .await
+            .expect("commit right");
 
         let error = manager
             .merge(&left, &right.branch)
@@ -238,7 +267,9 @@ mod tests {
             .expect_err("must conflict");
         assert!(matches!(error, WorktreeError::MergeConflict { .. }));
 
-        let status = git(&left.path, &["status", "--porcelain"]).await.expect("status");
+        let status = git(&left.path, &["status", "--porcelain"])
+            .await
+            .expect("status");
         assert!(status.trim().is_empty(), "worktree must be clean: {status}");
 
         let _ = std::fs::remove_dir_all(&repo);

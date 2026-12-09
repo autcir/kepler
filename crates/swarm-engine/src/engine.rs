@@ -372,7 +372,11 @@ impl SwarmEngine {
     ) -> Result<(), SwarmError> {
         let worktree = self
             .worktrees
-            .create(swarm_id, &format!("task-{}", task.id), &self.config.base_ref)
+            .create(
+                swarm_id,
+                &format!("task-{}", task.id),
+                &self.config.base_ref,
+            )
             .await?;
         report.branch = Some(worktree.branch.clone());
         report.worktree_path = Some(worktree.path.clone());

@@ -985,6 +985,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kepler-swarm-engine"
+version = "0.1.0"
+dependencies = [
+ "kepler-agent-adapters",
+ "kepler-agent-runtime",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "kepler-terminal-engine"
 version = "0.1.0"
 dependencies = [
