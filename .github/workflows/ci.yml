@@ -84,26 +84,43 @@ jobs:
     runs-on: [self-hosted, soliso, autcir, kepler]
     timeout-minutes: 40
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    # 55440 keeps clear of the databases soliso already serves.
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: kepler
-          POSTGRES_PASSWORD: kepler
-          POSTGRES_DB: kepler
-        ports:
-          - 55440:5432
-        options: >-
-          --health-cmd "pg_isready -U kepler -d kepler"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 12
     env:
-      DATABASE_URL: postgres://kepler:kepler@127.0.0.1:55440/kepler
       KEPLER_TEST_PORT: '18080'
     steps:
       - uses: actions/checkout@v4
+
+      # A fixed host port lost the race when two runs of this repository overlapped on
+      # the same machine. The container binds a port the kernel picks, and the step reads
+      # it back, so any number of runs can coexist.
+      #
+      # The readiness probe must go through the TCP port, not the unix socket: while
+      # initdb runs, Postgres starts a temporary server that answers pg_isready on the
+      # socket and then stops, so a socket probe reports "ready" too early and the real
+      # server is not up yet.
+      - name: Start PostgreSQL 16
+        run: |
+          set -euo pipefail
+          name="kepler-ci-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker rm -f "$name" >/dev/null 2>&1 || true
+          docker run -d --name "$name" \
+            -e POSTGRES_USER=kepler -e POSTGRES_PASSWORD=kepler -e POSTGRES_DB=kepler \
+            -p 127.0.0.1::5432 postgres:16-alpine >/dev/null
+          echo "KEPLER_CI_PG=$name" >> "$GITHUB_ENV"
+          port="$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')"
+          test -n "$port"
+          for _ in $(seq 1 90); do
+            if PGPASSWORD=kepler psql -h 127.0.0.1 -p "$port" -U kepler -d kepler -tAc 'select 1' >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" != "true" ]; then
+              echo "postgres container stopped; log follows" >&2
+              docker logs "$name" >&2 || true
+              exit 1
+            fi
+            sleep 1
+          done
+          PGPASSWORD=kepler psql -h 127.0.0.1 -p "$port" -U kepler -d kepler -tAc 'select version()'
+          echo "DATABASE_URL=postgres://kepler:kepler@127.0.0.1:${port}/kepler" >> "$GITHUB_ENV"
 
       - name: Build the API once
         run: cargo build -p kepler-control-plane --bin kepler-api -p kepler-cli --bin kepler
@@ -137,3 +154,7 @@ jobs:
             cat "${RUNNER_TEMP}/kepler-api.log" >&2
             exit 1
           fi
+
+      - name: Stop PostgreSQL
+        if: always()
+        run: docker rm -f "${KEPLER_CI_PG:-kepler-ci-pg-unknown}" >/dev/null 2>&1 || true
