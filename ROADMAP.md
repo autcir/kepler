@@ -32,4 +32,13 @@ One roadmap, one product: `kepler_ui_good` (canonical Electron + React 19 UI), `
 | **K18** | Autonomous Experiment Lab & Automations (`0012`, `0013`): isolated Git worktree rollback, approval gate, `daily-self-evolve` scheduler | P1 | `VERIFIED` | Unit test `runs_experiment_in_isolated_git_worktree_and_rolls_back` + E2E `keep -> 204`, `discard -> 422`, `daily-self-evolve -> triggered` |
 | **K19** | Research & Lab Dashboard in `kepler_ui_good`: `RustAgentRuntimePanel` + `RustEngineeringLabPanel` | P1 | `VERIFIED` | `npm run typecheck`, `npm run build`, `electron-vite build`, live Electron IPC test (`/agents/discover`, `/agents/sessions`, `/automations`) against PostgreSQL 16 |
 | **K20** | Cross-Repository Knowledge Graph: `/api/v1/knowledge/cross-repo-impact` with tenant isolation | P2 | `VERIFIED` | E2E PostgreSQL cross-repo impact test |
-| **GitHub CI & Release** | Push, remote GitHub Actions CI, Electron packaging (`electron-builder`) | P0 | `NOT_STARTED` | Pending authorized push and `electron-vite build` fix |
+| **GitHub CI & Release** | Push, remote GitHub Actions CI, Electron packaging (`electron-builder`) | P0 | `VERIFIED` | [PR #1](https://github.com/autcir/kepler/pull/1) CI green on the self-hosted `soliso-autcir-kepler` runner (rust: fmt, clippy, 54 tests, contract; web: pnpm 12 frozen install, typecheck, build; postgres: `verify-m3.sh` + `verify-k12-k20.sh` + smoke). Electron `electron-vite build` and `electron-builder --linux --dir` exit 0 with `resources/bin/kepler-api`. |
+
+## Notes on the GitHub-hosted runner lock
+
+The GitHub-hosted runners on this account are blocked by a billing lock ("The job was not started because your account is locked due to a billing issue"), so every job in `main` sat unstarted. CI now runs on the self-hosted runner `soliso-autcir-kepler` on soliso:
+
+- Labels: `self-hosted, soliso, autcir, kepler`; systemd unit `kepler-ci-runner.service` (user `autcir`, `MemoryMax=12G`, `CPUQuota=300%`, `Nice=15`).
+- Tools already on the host: cargo 1.99, node 26, pnpm 12.26.0 (pinned by the workflow) and 9 in `/usr/bin`, Docker 29, PostgreSQL 18 client.
+- Fork guard on every job: a pull request from a fork never runs on this machine, because it would inherit the host's credentials and its docker socket.
+- The Postgres job brings its own `postgres:16-alpine` on port 55440, clear of the databases soliso already serves.

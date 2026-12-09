@@ -64,8 +64,13 @@ Kepler ships with a PostgreSQL-backed automation scheduler (`migrations/0012_cre
 
 ```bash
 make check          # fmt, clippy (-D warnings), cargo test --workspace, tsc, vite build, contract-check
-./scripts/verify-m3.sh  # Clean PostgreSQL 16 end-to-end verification (Auth, SSE Last-Event-ID, Recovery, Kill Switch)
+./scripts/verify-m3.sh        # Clean PostgreSQL 16 end-to-end verification (Auth, SSE Last-Event-ID, Recovery, Kill Switch)
+./scripts/verify-k12-k20.sh   # Clean PostgreSQL 16 end-to-end verification of the K12-K20 engines
 ```
+
+Both verify scripts start their own `kepler-api` on `KEPLER_TEST_PORT` (default 18080 and 18081) and need a reachable PostgreSQL 16 through `DATABASE_URL` (default `postgres://kepler:kepler@127.0.0.1:5433/kepler`).
+
+CI runs on the self-hosted `soliso-autcir-kepler` runner, because the GitHub-hosted runners on this account are blocked by a billing lock. The runner keeps the fork guard: a fork's pull request never executes on the machine. See [ROADMAP.md](ROADMAP.md) for how it is set up.
 
 ## Documentation & Decisions
 
