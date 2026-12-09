@@ -133,10 +133,6 @@ jobs:
           KEPLER_TEST_PORT: '18081'
         run: ./scripts/verify-k12-k20.sh
 
-      - name: Stop PostgreSQL
-        if: always()
-        run: docker rm -f "${KEPLER_CI_PG:-kepler-ci-pg-unknown}" >/dev/null 2>&1 || true
-
       - name: Smoke test
         env:
           KEPLER_HOST: 127.0.0.1
@@ -158,3 +154,7 @@ jobs:
             cat "${RUNNER_TEMP}/kepler-api.log" >&2
             exit 1
           fi
+
+      - name: Stop PostgreSQL
+        if: always()
+        run: docker rm -f "${KEPLER_CI_PG:-kepler-ci-pg-unknown}" >/dev/null 2>&1 || true
