@@ -54,9 +54,14 @@ pnpm install
 make web
 ```
 
-### 4. Electron Desktop Sidecar (`kepler_ui_good`)
+### 4. Electron Desktop App (`desktop/`)
 
-`kepler-api` supports sidecar mode on loopback (`KEPLER_PORT=0`) with per-launch `KEPLER_DESKTOP_CREDENTIAL` protection (`POST /api/v1/desktop/session`), printing `KEPLER_LISTENING_PORT=<port>` to stdout for Electron `src/main/rustSidecar.ts`.
+```bash
+cd desktop && pnpm install && pnpm dev:electron
+cd desktop && pnpm build:linux      # AppImage, deb, rpm under desktop/dist
+```
+
+`kepler-api` supports sidecar mode on loopback (`KEPLER_PORT=0`) with per-launch `KEPLER_DESKTOP_CREDENTIAL` protection (`POST /api/v1/desktop/session`), printing `KEPLER_LISTENING_PORT=<port>` to stdout.
 
 ## Scheduled Automations & `~/.agents/`
 
@@ -84,7 +89,7 @@ CI runs on the self-hosted `soliso-autcir-kepler` runner, because the GitHub-hos
 - [ROADMAP.md](ROADMAP.md) — Consolidated M0–M3 & K12–K20 status
 - [docs/architecture/antigravity-2.39-desktop.md](docs/architecture/antigravity-2.39-desktop.md) — Reverse of the installed Antigravity 2.39.0 desktop app (what is readable, the IPC surface, the unknowns)
 - [docs/architecture/M0-forensic-audit.md](docs/architecture/M0-forensic-audit.md) — Forensic audit of Kepler & Herd
-- [docs/architecture/api-compatibility-matrix.md](docs/architecture/api-compatibility-matrix.md) — `kepler_ui_good` ↔ Rust route matrix
+- [docs/architecture/api-compatibility-matrix.md](docs/architecture/api-compatibility-matrix.md) — Desktop ↔ Rust route matrix
 - [docs/decisions/0006-kepler-consolidation-and-k12-k20.md](docs/decisions/0006-kepler-consolidation-and-k12-k20.md) — Consolidation ADR
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — Open-source attributions and licenses
 
