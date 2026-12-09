@@ -84,3 +84,71 @@ export interface ApiError {
   code: string;
   message: string;
 }
+
+export type CapabilitySupport = 'supported' | 'unsupported' | 'unknown';
+
+export interface AgentCapabilities {
+  non_interactive: CapabilitySupport;
+  pty: CapabilitySupport;
+  json_stream: CapabilitySupport;
+  resume: CapabilitySupport;
+  tool_policy: CapabilitySupport;
+  verified: boolean;
+}
+
+export interface DiscoveredAgent {
+  id: string;
+  display_name: string;
+  binary_name: string;
+  executable_path: string;
+  version: string | null;
+  version_probed: boolean;
+  adapter_tier: string;
+  status: string;
+  capabilities: AgentCapabilities;
+}
+
+export interface DiscoveryReport {
+  scanned_at: string;
+  agents: DiscoveredAgent[];
+  summary: {
+    executables_found: number;
+    verified_integrations: number;
+    generic_adapters: number;
+  };
+}
+
+export interface AgentSessionRecord {
+  id: string;
+  organization_id: string;
+  project_id: string | null;
+  run_id: string | null;
+  task_id: string | null;
+  agent_registration_id: string | null;
+  runtime: string;
+  program: string;
+  args: string[];
+  working_directory: string | null;
+  status: string;
+  pid: number | null;
+  native_session_id: string | null;
+  exit_code: number | null;
+  created_at: string;
+  ended_at: string | null;
+  last_heartbeat_at: string;
+}
+
+export interface AgentSessionEventRecord {
+  id: number;
+  session_id: string;
+  stream: string;
+  kind: string;
+  payload: unknown;
+  created_at: string;
+}
+
+export interface AgentSessionDetail {
+  session: AgentSessionRecord;
+  output_history: string;
+  events: AgentSessionEventRecord[];
+}

@@ -1,0 +1,21 @@
+[package]
+name = "kepler-knowledge-engine"
+description = "Rust-native AST knowledge graph, impact analysis, and cross-file dependency engine (Graphify-inspired, Apache-2.0)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+petgraph = "0.7"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tree-sitter = "0.24"
+tree-sitter-javascript = "0.23"
+tree-sitter-python = "0.23"
+tree-sitter-rust = "0.23"
+tree-sitter-typescript = "0.23"
+uuid.workspace = true

@@ -7,11 +7,16 @@
 pub mod agents;
 pub mod api;
 pub mod auth;
+pub mod automations;
 pub mod brain;
+pub mod creative;
 pub mod domain;
 pub mod error;
+pub mod knowledge;
 pub mod openapi;
 pub mod orchestrator;
+pub mod research;
+pub mod skills;
 pub mod state;
 pub mod swarm;
 pub mod workflow;

@@ -1,8 +1,11 @@
 import type {
+  AgentSessionDetail,
+  AgentSessionRecord,
   ApiError,
   AuthResponse,
   CreateTaskPayload,
   CurrentUserResponse,
+  DiscoveryReport,
   Project,
   ProjectListResponse,
   ProjectTree,
@@ -135,5 +138,41 @@ export const api = {
 
   createTask(runId: string, payload: CreateTaskPayload): Promise<Task> {
     return request<Task>(`/api/v1/runs/${runId}/tasks`, json(payload));
+  },
+
+  discoverAgents(): Promise<DiscoveryReport> {
+    return request<DiscoveryReport>('/api/v1/agents/discover');
+  },
+
+  listAgentSessions(): Promise<AgentSessionRecord[]> {
+    return request<AgentSessionRecord[]>('/api/v1/agents/sessions');
+  },
+
+  spawnAgentSession(payload: {
+    runtime: string;
+    command: string;
+    prompt: string;
+    working_directory?: string;
+    use_pty?: boolean;
+  }): Promise<AgentSessionRecord> {
+    return request<AgentSessionRecord>('/api/v1/agents/sessions', json(payload));
+  },
+
+  getAgentSession(sessionId: string): Promise<AgentSessionDetail> {
+    return request<AgentSessionDetail>(`/api/v1/agents/sessions/${sessionId}`);
+  },
+
+  interruptAgentSession(sessionId: string): Promise<void> {
+    return request<void>(`/api/v1/agents/sessions/${sessionId}/interrupt`, { method: 'POST' });
+  },
+
+  terminateAgentSession(sessionId: string): Promise<void> {
+    return request<void>(`/api/v1/agents/sessions/${sessionId}`, { method: 'DELETE' });
+  },
+
+  killSwitchSessions(): Promise<{ terminated_session_ids: string[] }> {
+    return request<{ terminated_session_ids: string[] }>('/api/v1/agents/sessions/kill-switch', {
+      method: 'POST',
+    });
   },
 };

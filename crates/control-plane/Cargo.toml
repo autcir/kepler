@@ -25,6 +25,14 @@ argon2.workspace = true
 axum.workspace = true
 chrono.workspace = true
 futures.workspace = true
+kepler-agent-adapters = { path = "../agent-adapters" }
+kepler-agent-discovery = { path = "../agent-discovery" }
+kepler-agent-runtime = { path = "../agent-runtime" }
+kepler-creative-engine = { path = "../creative-engine" }
+kepler-knowledge-engine = { path = "../knowledge-engine" }
+kepler-research-engine = { path = "../research-engine" }
+kepler-skills-engine = { path = "../skills-engine" }
+kepler-terminal-engine = { path = "../terminal-engine" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true

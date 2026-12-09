@@ -1,0 +1,20 @@
+[package]
+name = "kepler-agent-runtime"
+description = "Universal Agent Runtime with Unified Execution Protocol and policy enforcement."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+kepler-agent-adapters = { path = "../agent-adapters" }
+kepler-agent-discovery = { path = "../agent-discovery" }
+kepler-terminal-engine = { path = "../terminal-engine" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

@@ -70,6 +70,109 @@ pub struct InvocationPreview {
     pub invocation: Invocation,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AgentCapabilitiesDto {
+    pub non_interactive: String,
+    pub pty: String,
+    pub json_stream: String,
+    pub resume: String,
+    pub tool_policy: String,
+    pub verified: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DiscoveredAgentDto {
+    pub id: String,
+    pub display_name: String,
+    pub binary_name: String,
+    pub executable_path: String,
+    pub version: Option<String>,
+    pub version_probed: bool,
+    pub adapter_tier: String,
+    pub status: String,
+    pub capabilities: AgentCapabilitiesDto,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DiscoverySummaryDto {
+    pub executables_found: usize,
+    pub verified_integrations: usize,
+    pub generic_adapters: usize,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DiscoveryReportDto {
+    pub scanned_at: DateTime<Utc>,
+    pub agents: Vec<DiscoveredAgentDto>,
+    pub summary: DiscoverySummaryDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AgentSessionRecord {
+    pub id: Uuid,
+    pub organization_id: Uuid,
+    pub project_id: Option<Uuid>,
+    pub run_id: Option<Uuid>,
+    pub task_id: Option<Uuid>,
+    pub agent_registration_id: Option<Uuid>,
+    pub runtime: String,
+    pub program: String,
+    pub args: Vec<String>,
+    pub working_directory: Option<String>,
+    pub status: String,
+    pub pid: Option<i32>,
+    pub native_session_id: Option<String>,
+    pub exit_code: Option<i32>,
+    pub created_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub last_heartbeat_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AgentSessionEventRecord {
+    pub id: i64,
+    pub session_id: Uuid,
+    pub stream: String,
+    pub kind: String,
+    pub payload: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AgentSessionDetail {
+    pub session: AgentSessionRecord,
+    pub output_history: String,
+    pub events: Vec<AgentSessionEventRecord>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct KillSwitchResponse {
+    pub terminated_session_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SpawnAgentSessionPayload {
+    pub agent_id: Option<Uuid>,
+    pub runtime: Option<String>,
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub model: Option<String>,
+    pub prompt: String,
+    pub project_id: Option<Uuid>,
+    pub run_id: Option<Uuid>,
+    pub task_id: Option<Uuid>,
+    pub working_directory: Option<String>,
+    #[serde(default)]
+    pub use_pty: bool,
+    pub timeout_secs: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SendSessionInputPayload {
+    pub input: String,
+}
+
 fn default_enabled() -> bool {
     true
 }

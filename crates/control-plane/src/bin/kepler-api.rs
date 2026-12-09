@@ -30,6 +30,13 @@ async fn main() {
                 }
             }
 
+            if let Ok(due) = recovery_state.automations.due_automations().await {
+                for auto in due {
+                    kepler_control_plane::automations::execute_automation(&recovery_state, &auto)
+                        .await;
+                }
+            }
+
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
     });
@@ -46,7 +53,12 @@ async fn main() {
         .await
         .expect("failed to bind the Kepler API listener");
 
-    tracing::info!("kepler control plane listening on http://{host}:{port}");
+    let bound_addr = listener
+        .local_addr()
+        .expect("failed to read local listener address");
+    println!("KEPLER_LISTENING_PORT={}", bound_addr.port());
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    tracing::info!("kepler control plane listening on http://{bound_addr}");
 
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
