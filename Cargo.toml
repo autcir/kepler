@@ -11,6 +11,7 @@ members = [
     "crates/skills-engine",
     "crates/research-engine",
     "crates/creative-engine",
+    "crates/swarm-engine",
 ]
 
 [workspace.package]

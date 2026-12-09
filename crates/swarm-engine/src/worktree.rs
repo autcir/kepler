@@ -1,0 +1,247 @@
+use std::path::{Path, PathBuf};
+
+use thiserror::Error;
+use tokio::process::Command;
+use uuid::Uuid;
+
+const GIT_CONFIG: [&str; 8] = [
+    "-c",
+    "user.name=kepler-swarm",
+    "-c",
+    "user.email=swarm@kepler.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.quotePath=false",
+];
+
+#[derive(Debug, Error)]
+pub enum WorktreeError {
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("git {args} failed: {stderr}")]
+    Git { args: String, stderr: String },
+    #[error("merge conflict while merging {branch}")]
+    MergeConflict { branch: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct Worktree {
+    pub branch: String,
+    pub path: PathBuf,
+}
+
+/// Creates isolated Git worktrees, one branch per task, so parallel agents never share files.
+#[derive(Debug, Clone)]
+pub struct WorktreeManager {
+    repo: PathBuf,
+    root: PathBuf,
+}
+
+impl WorktreeManager {
+    pub fn new(repo: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
+        Self {
+            repo: repo.into(),
+            root: root.into(),
+        }
+    }
+
+    pub async fn create(
+        &self,
+        swarm_id: Uuid,
+        name: &str,
+        base: &str,
+    ) -> Result<Worktree, WorktreeError> {
+        let swarm = short_id(swarm_id);
+        let slug = slugify(name);
+        let branch = format!("swarm/{swarm}/{slug}");
+        let path = self.root.join(&swarm).join(&slug);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let path_arg = path.to_string_lossy().to_string();
+        git(
+            &self.repo,
+            &["worktree", "add", "-b", branch.as_str(), path_arg.as_str(), base],
+        )
+        .await?;
+        Ok(Worktree { branch, path })
+    }
+
+    pub async fn remove(&self, worktree: &Worktree, delete_branch: bool) -> Result<(), WorktreeError> {
+        let path_arg = worktree.path.to_string_lossy().to_string();
+        git(
+            &self.repo,
+            &["worktree", "remove", "--force", path_arg.as_str()],
+        )
+        .await?;
+        if delete_branch {
+            git(&self.repo, &["branch", "-D", worktree.branch.as_str()]).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn head(&self, worktree: &Worktree) -> Result<String, WorktreeError> {
+        let out = git(&worktree.path, &["rev-parse", "HEAD"]).await?;
+        Ok(out.trim().to_string())
+    }
+
+    /// Stages and commits everything. Returns false when there was nothing to commit.
+    pub async fn commit_all(
+        &self,
+        worktree: &Worktree,
+        message: &str,
+    ) -> Result<bool, WorktreeError> {
+        git(&worktree.path, &["add", "-A"]).await?;
+        let status = git(&worktree.path, &["status", "--porcelain"]).await?;
+        if status.trim().is_empty() {
+            return Ok(false);
+        }
+        git(&worktree.path, &["commit", "-q", "-m", message]).await?;
+        Ok(true)
+    }
+
+    /// Files changed between `rev` and the current HEAD.
+    pub async fn changed_since(
+        &self,
+        worktree: &Worktree,
+        rev: &str,
+    ) -> Result<Vec<String>, WorktreeError> {
+        let out = git(&worktree.path, &["diff", "--name-only", rev, "HEAD"]).await?;
+        Ok(out
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect())
+    }
+
+    pub async fn reset_hard(&self, worktree: &Worktree, rev: &str) -> Result<(), WorktreeError> {
+        git(&worktree.path, &["reset", "--hard", "-q", rev]).await?;
+        Ok(())
+    }
+
+    /// Merges `branch` into the worktree. A conflict is aborted and reported as `MergeConflict`.
+    pub async fn merge(&self, worktree: &Worktree, branch: &str) -> Result<(), WorktreeError> {
+        match git(&worktree.path, &["merge", "--no-edit", branch]).await {
+            Ok(_) => Ok(()),
+            Err(WorktreeError::Git { .. }) => {
+                let _ = git(&worktree.path, &["merge", "--abort"]).await;
+                Err(WorktreeError::MergeConflict {
+                    branch: branch.to_string(),
+                })
+            }
+            Err(other) => Err(other),
+        }
+    }
+}
+
+fn short_id(id: Uuid) -> String {
+    id.simple().to_string().chars().take(8).collect()
+}
+
+fn slugify(name: &str) -> String {
+    let slug: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if slug.is_empty() {
+        "task".to_string()
+    } else {
+        slug
+    }
+}
+
+async fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(GIT_CONFIG)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .await?;
+
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    } else {
+        Err(WorktreeError::Git {
+            args: args.join(" "),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{init_repo, unique_dir};
+
+    #[test]
+    fn slugs_are_safe_for_branch_and_directory_names() {
+        assert_eq!(slugify("task-a_1"), "task-a_1");
+        assert_eq!(slugify("../etc/passwd"), "---etc-passwd");
+        assert_eq!(slugify(""), "task");
+    }
+
+    #[tokio::test]
+    async fn commits_diffs_and_merges_worktrees() {
+        let repo = init_repo();
+        let root = unique_dir("worktrees");
+        let manager = WorktreeManager::new(&repo, &root);
+        let swarm = Uuid::new_v4();
+
+        let a = manager.create(swarm, "task-a", "HEAD").await.expect("create a");
+        let before = manager.head(&a).await.expect("head");
+        std::fs::write(a.path.join("a.txt"), "alpha\n").expect("write a");
+        assert!(manager.commit_all(&a, "a").await.expect("commit a"));
+        assert!(!manager.commit_all(&a, "again").await.expect("empty commit"));
+        assert_eq!(
+            manager.changed_since(&a, &before).await.expect("diff"),
+            vec!["a.txt".to_string()]
+        );
+
+        let b = manager.create(swarm, "task-b", "HEAD").await.expect("create b");
+        manager.merge(&b, &a.branch).await.expect("merge a into b");
+        assert!(b.path.join("a.txt").exists());
+
+        manager.remove(&b, true).await.expect("remove b");
+        manager.remove(&a, true).await.expect("remove a");
+
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn reports_merge_conflicts_and_leaves_the_worktree_clean() {
+        let repo = init_repo();
+        let root = unique_dir("worktrees");
+        let manager = WorktreeManager::new(&repo, &root);
+        let swarm = Uuid::new_v4();
+
+        let left = manager.create(swarm, "left", "HEAD").await.expect("create left");
+        let right = manager.create(swarm, "right", "HEAD").await.expect("create right");
+        std::fs::write(left.path.join("README.md"), "left\n").expect("write left");
+        std::fs::write(right.path.join("README.md"), "right\n").expect("write right");
+        manager.commit_all(&left, "left").await.expect("commit left");
+        manager.commit_all(&right, "right").await.expect("commit right");
+
+        let error = manager
+            .merge(&left, &right.branch)
+            .await
+            .expect_err("must conflict");
+        assert!(matches!(error, WorktreeError::MergeConflict { .. }));
+
+        let status = git(&left.path, &["status", "--porcelain"]).await.expect("status");
+        assert!(status.trim().is_empty(), "worktree must be clean: {status}");
+
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
