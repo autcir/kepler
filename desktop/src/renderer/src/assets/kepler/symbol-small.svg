@@ -1,3 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <ellipse cx="16" cy="16" rx="13" ry="7" transform="rotate(-32 16 16)" fill="none" stroke="#f0b85a" stroke-width="2"/><circle cx="16" cy="16" r="4" fill="#f0b85a"/><circle cx="26" cy="7" r="3" fill="#fff1cf"/>
+  <g stroke="#F97316" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="8.5" y1="6" x2="12.2" y2="6"/>
+    <line x1="8.5" y1="6" x2="8.5" y2="13"/>
+    <line x1="8.5" y1="6" x2="12.2" y2="10"/>
+    <line x1="8.5" y1="26" x2="12.2" y2="26"/>
+    <line x1="8.5" y1="26" x2="8.5" y2="19"/>
+    <line x1="8.5" y1="26" x2="12.2" y2="22"/>
+    <line x1="12.2" y1="10" x2="18.2" y2="10"/>
+    <line x1="12.2" y1="10" x2="15" y2="13.6"/>
+    <line x1="12.2" y1="10" x2="20.4" y2="6"/>
+    <line x1="20.4" y1="6" x2="26.2" y2="6"/>
+    <line x1="26.2" y1="6" x2="18.2" y2="10"/>
+    <line x1="18.2" y1="10" x2="26.2" y2="26"/>
+    <line x1="26.2" y1="26" x2="20.4" y2="26"/>
+    <line x1="15" y1="13.6" x2="20.4" y2="22"/>
+  </g>
+  <g fill="#38BDF8">
+    <circle cx="16" cy="3.5" r="2.1"/>
+    <circle cx="16" cy="28.5" r="2.1"/>
+    <circle cx="3.5" cy="16" r="2.1"/>
+    <circle cx="28.5" cy="16" r="2.1"/>
+  </g>
+  <g fill="#EA580C">
+    <circle cx="12.2" cy="10" r="2.6"/>
+    <circle cx="18.2" cy="10" r="2.6"/>
+    <circle cx="15" cy="13.6" r="2.4"/>
+  </g>
 </svg>

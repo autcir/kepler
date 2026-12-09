@@ -1,8 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <ellipse cx="32" cy="32" rx="26" ry="13" transform="rotate(-32 32 32)" fill="none" stroke="#e6edf7" stroke-width="2.7"/>
-  <path d="M22 51c-6-5-7-17-2-29C25 10 34 4 41 8c6 4 8 15 4 26" fill="none" stroke="#e6edf7" stroke-width="1.5" opacity=".8"/>
-  <circle cx="31" cy="33" r="8" fill="#e6edf7"/>
-  <circle cx="31" cy="31" r="4" fill="#e6edf7" opacity=".72"/>
-  <circle cx="52" cy="15" r="5" fill="#e6edf7" stroke="#e6edf7" stroke-width="1.5"/>
-  <circle cx="12" cy="47" r="3" fill="#e6edf7"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <style>
+    .orbit { fill: none; stroke: currentColor; stroke-width: 10; opacity: 0.45; }
+    .ast { stroke: currentColor; stroke-width: 18; stroke-linecap: round; stroke-linejoin: round; }
+    .node { fill: currentColor; }
+  </style>
+  <g transform="translate(256, 256)">
+    <ellipse class="orbit" rx="200" ry="72" transform="rotate(0)"/>
+    <ellipse class="orbit" rx="200" ry="72" transform="rotate(60)"/>
+    <ellipse class="orbit" rx="200" ry="72" transform="rotate(120)"/>
+    <g class="ast">
+      <line x1="-136" y1="-152" x2="-60" y2="-152"/>
+      <line x1="-136" y1="-152" x2="-136" y2="-40"/>
+      <line x1="-136" y1="-152" x2="-60" y2="0"/>
+      <line x1="-136" y1="152" x2="-60" y2="152"/>
+      <line x1="-136" y1="152" x2="-136" y2="40"/>
+      <line x1="-136" y1="152" x2="-60" y2="0"/>
+      <line x1="-60" y1="0" x2="36" y2="0"/>
+      <line x1="-60" y1="0" x2="-8" y2="56"/>
+      <line x1="-60" y1="0" x2="72" y2="-152"/>
+      <line x1="72" y1="-152" x2="164" y2="-152"/>
+      <line x1="164" y1="-152" x2="36" y2="0"/>
+      <line x1="36" y1="0" x2="164" y2="152"/>
+      <line x1="164" y1="152" x2="72" y2="152"/>
+      <line x1="-8" y1="56" x2="72" y2="152"/>
+    </g>
+    <circle class="node" cx="0" cy="-196" r="18"/>
+    <circle class="node" cx="0" cy="196" r="18"/>
+    <circle class="node" cx="-196" cy="0" r="18"/>
+    <circle class="node" cx="196" cy="0" r="18"/>
+    <circle class="node" cx="164" cy="-152" r="20"/>
+    <circle class="node" cx="164" cy="152" r="20"/>
+    <circle class="node" cx="-136" cy="-152" r="22"/>
+    <circle class="node" cx="-136" cy="152" r="22"/>
+    <circle class="node" cx="-60" cy="0" r="24"/>
+    <circle class="node" cx="36" cy="0" r="24"/>
+    <circle class="node" cx="-8" cy="56" r="22"/>
+  </g>
 </svg>
