@@ -1,0 +1,18 @@
+/* Bundled locally (SIL Open Font License, see the *-OFL.txt files). Nothing loads from the network.
+   Inter skips the arrows and keyboard symbols (⌘ ⇧ ⌃ → ↵ ⌫), so they come from the system font,
+   exactly as they do in the signed-off mockup, whose web-font subset doesn't include them. */
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/InterVariable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+0000-218F, U+2191, U+2193, U+2400-10FFFF;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('./assets/fonts/GeistMonoVariable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}

@@ -1,0 +1,579 @@
+import type {
+  Approval,
+  BrainSession,
+  ClosedLoopWorkflow,
+  EngineeringVertical,
+  HerdrCliProfile,
+  HerdrSession,
+  OrchestrationPlan,
+  OrchestrationStep,
+  PortfolioSignal,
+  Project,
+  Repository,
+} from '../../../shared/commandCenter';
+
+export type StatusTone = 'ok' | 'warn' | 'danger' | 'info' | 'muted';
+
+export interface WorkspaceMissionItem {
+  id: string;
+  kind: 'workflow' | 'plan' | 'chat';
+  title: string;
+  status: string;
+  subtitle: string;
+  timestamp: string;
+  repositoryId?: string;
+}
+
+export interface WorkspaceGroup {
+  id: string;
+  name: string;
+  repositoryId?: string;
+  projectId?: string;
+  provider?: string;
+  missions: WorkspaceMissionItem[];
+}
+
+export interface InboxSummary {
+  attentionCount: number;
+  awaitingWorkflows: ClosedLoopWorkflow[];
+  pendingApprovals: Approval[];
+  recentSignals: PortfolioSignal[];
+}
+
+export interface SlashWorkflowItem {
+  command: string;
+  title: string;
+  description: string;
+  mode: 'planning' | 'fast' | 'action';
+  actionId?: 'swarm' | 'spawn_squad' | 'probe' | 'mandate' | 'open_browser' | 'btw';
+  verticalId?: string;
+  templatePrompt?: string;
+}
+
+export interface MentionItem {
+  id: string;
+  kind: 'vertical' | 'cli' | 'repo';
+  token: string;
+  label: string;
+  meta: string;
+}
+
+export interface ComposerTrigger {
+  kind: '@' | '/';
+  query: string;
+  startIndex: number;
+}
+
+export interface ExecutionLaneGroup {
+  lane: number;
+  steps: OrchestrationStep[];
+}
+
+export type { ArtifactComment } from '../../../shared/commandCenter';
+
+export interface PlanArtifactSection {
+  key: string;
+  heading: string;
+  badge?: string;
+  lines: string[];
+}
+
+export const SLASH_WORKFLOWS: SlashWorkflowItem[] = [
+  {
+    command: '/swarm',
+    title: 'Swarm Coordinator & Shared Message Board',
+    description: 'Launch parallel independent specialists + Live Browser Verifier communicating via the Swarm Message Board',
+    mode: 'planning',
+    actionId: 'swarm',
+    templatePrompt: '/swarm ',
+  },
+  {
+    command: '/browser',
+    title: 'Live Browser Production Verifier & Chrome MCP',
+    description: 'Open /browser, run live HTTP/DOM/SEO/robots.txt verification, and bridge Chrome DevTools MCP',
+    mode: 'action',
+    actionId: 'open_browser',
+    templatePrompt: '/browser ',
+  },
+  {
+    command: '/btw',
+    title: 'Side Question (Non-Blocking)',
+    description: 'Ask a quick side question in the Right Sidebar without interrupting the active mission thread',
+    mode: 'fast',
+    actionId: 'btw',
+    templatePrompt: '/btw ',
+  },
+  {
+    command: '/plan',
+    title: 'Multi-Vertical Rollout Plan',
+    description: 'Decompose a feature across Central Brain DAG and dispatch parallel Herdr CLIs',
+    mode: 'planning',
+    templatePrompt:
+      'Design and implement an end-to-end feature across backend API, frontend UI, database migration, and automated regression tests.',
+  },
+  {
+    command: '/squad',
+    title: 'Launch 3-Agent Parallel Squad',
+    description: 'Spawn V02 Backend, V03 Frontend, and V04 Security side-by-side on Herdr CLIs',
+    mode: 'action',
+    actionId: 'spawn_squad',
+  },
+  {
+    command: '/security-audit',
+    title: 'Security, RBAC & SBOM Audit',
+    description: 'Route V04 Security to verify auth guards, secret hygiene, and CycloneDX SBOM findings',
+    mode: 'planning',
+    verticalId: 'v04-security',
+    templatePrompt:
+      'Audit authentication middleware, RBAC enforcement across all /api/v1 endpoints, secret redaction, and CycloneDX SBOM vulnerabilities.',
+  },
+  {
+    command: '/ci-triage',
+    title: 'CI/CD Pipeline Triage',
+    description: 'Diagnose flaky builds, failing tests, and deployment bottlenecks with V05 DevOps',
+    mode: 'planning',
+    verticalId: 'v05-devops',
+    templatePrompt:
+      'Inspect failing CI checks, dependency drift, and build pipeline latency, then produce a verified remediation plan.',
+  },
+  {
+    command: '/release-check',
+    title: 'Release Readiness & Rollback Gate',
+    description: 'Run V12 Release verification checklist, smoke checks, and rollback validation',
+    mode: 'planning',
+    verticalId: 'v12-release',
+    templatePrompt:
+      'Verify release readiness across unit tests, production bundle integrity, SBOM compliance, and zero-downtime rollback strategy.',
+  },
+  {
+    command: '/probe',
+    title: 'Live 9-Service Capability Probe',
+    description: 'Check vLLM/SGLang, OSV-Scanner, Trivy, OTLP, Herdr, EROS, GitHub, and OpenHands',
+    mode: 'action',
+    actionId: 'probe',
+  },
+  {
+    command: '/mandate',
+    title: 'Assign Permanent Repo Mandate',
+    description: 'Configure continuous Governor monitoring and closed-loop execution for a repository',
+    mode: 'action',
+    actionId: 'mandate',
+  },
+];
+
+export function toneForStatus(status: string): StatusTone {
+  if (
+    [
+      'connected',
+      'completed',
+      'verified',
+      'memory_updated',
+      'pr_created',
+      'pr_ready',
+      'promoted_active',
+      'multi_repo_verified',
+      'idle',
+      'running',
+      'active',
+      'full_session_resume',
+      'live_herdr_cli',
+      'ok',
+      'approved',
+      'ready',
+    ].includes(status)
+  ) {
+    return 'ok';
+  }
+  if (
+    [
+      'awaiting_authorization',
+      'awaiting_input',
+      'waiting',
+      'degraded',
+      'unconfigured',
+      'local_only',
+      'pilot_single_repo',
+      'blocked_no_live_benchmark',
+      'tie_requires_human',
+      'paused',
+      'terminal_state_only',
+      'runtime_unavailable',
+      'pending',
+    ].includes(status)
+  ) {
+    return 'warn';
+  }
+  if (
+    [
+      'failed',
+      'unreachable',
+      'not_installed',
+      'halted_budget',
+      'blocked_policy_failure',
+      'not_yet_proven',
+      'stopped',
+      'rejected',
+      'blocked',
+    ].includes(status)
+  ) {
+    return 'danger';
+  }
+  return 'info';
+}
+
+export function humanStatus(status: string): string {
+  return status.replace(/_/g, ' ');
+}
+
+export function formatRelativeTime(iso?: string, nowMs = Date.now()): string {
+  if (!iso) return 'now';
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return '';
+  const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+  if (diffSec < 60) return 'now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ago`;
+}
+
+export function detectComposerTrigger(text: string): ComposerTrigger | null {
+  if (!text) return null;
+  const trimmedStart = text.trimStart();
+  if (trimmedStart.startsWith('/') && !trimmedStart.includes(' ')) {
+    const startIndex = text.indexOf('/');
+    return {
+      kind: '/',
+      query: trimmedStart.slice(1).toLowerCase(),
+      startIndex,
+    };
+  }
+  const match = text.match(/(?:^|\s)@([^\s]*)$/);
+  if (match) {
+    const atIndex = text.lastIndexOf('@');
+    return {
+      kind: '@',
+      query: (match[1] || '').toLowerCase(),
+      startIndex: atIndex,
+    };
+  }
+  return null;
+}
+
+export function filterSlashWorkflows(query: string): SlashWorkflowItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return SLASH_WORKFLOWS;
+  return SLASH_WORKFLOWS.filter(
+    (item) =>
+      item.command.toLowerCase().includes(q) ||
+      item.title.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q),
+  );
+}
+
+export function filterMentions(
+  query: string,
+  verticals: EngineeringVertical[],
+  clis: HerdrCliProfile[],
+  repositories: Repository[],
+): MentionItem[] {
+  const q = query.trim().toLowerCase();
+  const items: MentionItem[] = [
+    ...repositories.map((r) => ({
+      id: r.id,
+      kind: 'repo' as const,
+      token: `@${r.fullName}`,
+      label: r.fullName,
+      meta: `Repository · ${r.provider}`,
+    })),
+    ...verticals.map((v) => ({
+      id: v.id,
+      kind: 'vertical' as const,
+      token: `@${v.code}-${v.name.split(/\s+/)[0]}`,
+      label: `${v.code} · ${v.name}`,
+      meta: 'Specialist Vertical Agent',
+    })),
+    ...clis.map((c) => ({
+      id: c.id,
+      kind: 'cli' as const,
+      token: `@${c.id}`,
+      label: c.name,
+      meta: c.supportsSessionResume ? 'Herdr CLI · Session Resume' : 'Herdr CLI · Terminal State',
+    })),
+  ];
+
+  if (!q) return items.slice(0, 10);
+  return items
+    .filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.token.toLowerCase().includes(q) ||
+        item.meta.toLowerCase().includes(q),
+    )
+    .slice(0, 10);
+}
+
+export function groupPlanStepsByLane(steps: OrchestrationStep[]): ExecutionLaneGroup[] {
+  const map = new Map<number, OrchestrationStep[]>();
+  for (const step of steps) {
+    const lane = typeof step.lane === 'number' ? step.lane : step.order;
+    const list = map.get(lane) ?? [];
+    list.push(step);
+    map.set(lane, list);
+  }
+  return Array.from(map.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([lane, laneSteps]) => ({ lane, steps: laneSteps }));
+}
+
+export function buildPlanArtifactSections(
+  plan: OrchestrationPlan | null,
+  workflow: ClosedLoopWorkflow | null,
+  verticalCliBindings: Record<string, string>,
+  cliById: Map<string, HerdrCliProfile>,
+): PlanArtifactSection[] {
+  const sections: PlanArtifactSection[] = [];
+  if (workflow) {
+    sections.push({
+      key: `wf-overview-${workflow.id}`,
+      heading: '01. Autonomous Closed-Loop Mandate',
+      badge: humanStatus(workflow.currentStage),
+      lines: [
+        `Objective: ${workflow.title}`,
+        `Repository: ${workflow.repositoryFullName}`,
+        `Idempotency Key: ${workflow.idempotencyKey}`,
+        `Policy Gate Approval: ${workflow.approvalId || 'Not required / cleared'}`,
+        `Pull Request State: ${humanStatus(workflow.pullRequestStatus)}`,
+      ],
+    });
+    if (workflow.stageHistory.length > 0) {
+      sections.push({
+        key: `wf-stages-${workflow.id}`,
+        heading: '02. Verified Stage Progression',
+        badge: `${workflow.stageHistory.length} stages`,
+        lines: workflow.stageHistory.map(
+          (st, idx) =>
+            `${String(idx + 1).padStart(2, '0')}. [${st.status}] ${humanStatus(st.stage)} (${st.actor}) — ${st.summary}`,
+        ),
+      });
+    }
+  }
+
+  if (plan) {
+    sections.push({
+      key: `plan-objective-${plan.id}`,
+      heading: workflow ? '03. Central Brain Orchestration Plan' : '01. Implementation Objective',
+      badge: humanStatus(plan.deliveryState || plan.stage),
+      lines: [
+        `Plan ID: ${plan.id}`,
+        `Objective: ${plan.objective}`,
+        `Delegated Verticals: ${plan.steps.length} specialist step(s) across parallel DAG lanes`,
+      ],
+    });
+
+    const lanes = groupPlanStepsByLane(plan.steps);
+    for (const laneGroup of lanes) {
+      sections.push({
+        key: `plan-lane-${plan.id}-${laneGroup.lane}`,
+        heading: `Lane ${laneGroup.lane} · Parallel Execution Track`,
+        badge: `${laneGroup.steps.length} agent${laneGroup.steps.length === 1 ? '' : 's'}`,
+        lines: laneGroup.steps.map((s) => {
+          const cliId = verticalCliBindings[s.verticalId] || 'claude-code';
+          const cliName = cliById.get(cliId)?.name || cliId;
+          const deps = s.dependsOnStepIds.length > 0 ? ` (after ${s.dependsOnStepIds.join(', ')})` : '';
+          return `[${s.verticalId} -> ${cliName}] ${s.title} · risk=${s.riskLevel || 'low'}${deps}`;
+        }),
+      });
+    }
+  }
+
+  return sections;
+}
+
+export function starterPromptsForVertical(
+  vertical?: EngineeringVertical,
+  project?: Project | null,
+  repo?: Repository | null,
+): Array<{ label: string; prompt: string }> {
+  const name = vertical?.name || 'Engineering';
+  const code = vertical?.code || 'V02';
+  const target = repo?.fullName || project?.name || 'the active workspace';
+  if (code === 'V04' || name.toLowerCase().includes('security')) {
+    return [
+      {
+        label: 'Security & RBAC Audit',
+        prompt: `Audit authentication guards, RBAC boundaries, and path safety across ${target}.`,
+      },
+      {
+        label: 'Secret & Injection Scan',
+        prompt: `Inspect API routes and command runners in ${target} for input validation and secret redaction gaps.`,
+      },
+      {
+        label: 'Dependency & Policy Check',
+        prompt: `Review dependencies and protected approval gates in ${target} and list concrete fixes.`,
+      },
+    ];
+  }
+  if (code === 'V03' || name.toLowerCase().includes('frontend')) {
+    return [
+      {
+        label: 'UI & Responsive Audit',
+        prompt: `Inspect layout responsiveness, keyboard navigation, and contrast in ${target}.`,
+      },
+      {
+        label: 'State & Error Boundaries',
+        prompt: `Check loading, empty, and error states across views in ${target} and propose targeted improvements.`,
+      },
+      {
+        label: 'Design System Polish',
+        prompt: `Audit light/dark theme tokens and visual hierarchy in ${target} for consistency.`,
+      },
+    ];
+  }
+  return [
+    {
+      label: `Analyze & Plan (${code})`,
+      prompt: `Inspect ${target} as ${code} ${name}, map the architecture, and propose a concrete implementation plan.`,
+    },
+    {
+      label: 'Inspect Recent Changes',
+      prompt: `Check git status and recent diffs in ${target}, highlight any risks, and suggest next steps.`,
+    },
+    {
+      label: 'Verify Tests & Build',
+      prompt: `Inspect the test suite and build pipeline in ${target} and identify any regressions or missing coverage.`,
+    },
+  ];
+}
+
+export function computeInboxSummary(
+  workflows: ClosedLoopWorkflow[],
+  approvals: Approval[],
+  signals: PortfolioSignal[],
+): InboxSummary {
+  const awaitingWorkflows = workflows.filter((w) => w.currentStage === 'awaiting_authorization');
+  const pendingApprovals = approvals.filter((a) => a.status === 'pending');
+  const recentSignals = [...signals].slice(0, 10);
+  return {
+    attentionCount: awaitingWorkflows.length + pendingApprovals.length,
+    awaitingWorkflows,
+    pendingApprovals,
+    recentSignals,
+  };
+}
+
+export function groupMissionsByWorkspace(
+  repositories: Repository[],
+  workflows: ClosedLoopWorkflow[],
+  plans: OrchestrationPlan[],
+  filterQuery = '',
+  projects: Project[] = [],
+  brainSessions: BrainSession[] = [],
+): WorkspaceGroup[] {
+  const q = filterQuery.trim().toLowerCase();
+
+  const matchesQuery = (text: string): boolean => !q || text.toLowerCase().includes(q);
+
+  const groups: WorkspaceGroup[] = repositories.map((repo) => ({
+    id: `repo:${repo.id}`,
+    name: repo.fullName,
+    repositoryId: repo.id,
+    projectId: repo.projectId,
+    provider: repo.provider,
+    missions: [],
+  }));
+
+  const projectGroups = new Map<string, WorkspaceGroup>(projects.map((project) => [project.id, {
+    id: `project:${project.id}`, name: project.name, projectId: project.id, missions: [],
+  }]));
+  const generalGroup: WorkspaceGroup = {
+    id: 'workspace:kepler',
+    name: 'Kepler Workspace',
+    missions: [],
+  };
+
+  const repoById = new Map(groups.map((g) => [g.repositoryId!, g]));
+  const repoByFullName = new Map(groups.map((g) => [g.name.toLowerCase(), g]));
+
+  for (const wf of workflows) {
+    const searchable = `${wf.title} ${wf.repositoryFullName} ${wf.currentStage}`;
+    if (!matchesQuery(searchable)) continue;
+    const item: WorkspaceMissionItem = {
+      id: wf.id,
+      kind: 'workflow',
+      title: wf.title,
+      status: wf.currentStage,
+      subtitle: `${wf.stageHistory.length} steps`,
+      timestamp: wf.updatedAt || wf.createdAt,
+      repositoryId: wf.repositoryId,
+    };
+    const target =
+      (wf.repositoryId ? repoById.get(wf.repositoryId) : undefined) ??
+      repoByFullName.get(wf.repositoryFullName.toLowerCase()) ??
+      generalGroup;
+    target.missions.push(item);
+  }
+
+  for (const p of plans) {
+    const searchable = `${p.objective} ${p.id} ${p.stage}`;
+    if (!matchesQuery(searchable)) continue;
+    const item: WorkspaceMissionItem = {
+      id: p.id,
+      kind: 'plan',
+      title: p.objective,
+      status: p.stage,
+      subtitle: `${p.steps.length} verticals`,
+      timestamp: p.updatedAt || p.createdAt,
+    };
+    const matchingRepo = p.projectId
+      ? repositories.find((r) => r.projectId === p.projectId)
+      : undefined;
+    const projectGroup = p.projectId ? projectGroups.get(p.projectId) : undefined;
+    const target = projectGroup ?? (matchingRepo ? repoById.get(matchingRepo.id) : undefined) ?? generalGroup;
+    target.missions.push(item);
+  }
+
+  const planSessionIds = new Set(plans.map((p) => p.sessionId).filter(Boolean));
+  for (const session of brainSessions) {
+    if (planSessionIds.has(session.id)) continue;
+    const searchable = `${session.title} ${session.id}`;
+    if (!matchesQuery(searchable)) continue;
+    const msgCount = session.messages.length;
+    const item: WorkspaceMissionItem = {
+      id: session.id,
+      kind: 'chat',
+      title: session.title || 'Agent conversation',
+      status: msgCount > 0 ? 'active' : 'idle',
+      subtitle: msgCount > 0 ? `${Math.ceil(msgCount / 2)} turn${msgCount > 2 ? 's' : ''}` : 'Chat thread',
+      timestamp: session.updatedAt || session.createdAt,
+    };
+    const projectGroup = session.projectId ? projectGroups.get(session.projectId) : undefined;
+    const matchingRepo = session.projectId
+      ? repositories.find((r) => r.projectId === session.projectId)
+      : undefined;
+    const target = projectGroup ?? (matchingRepo ? repoById.get(matchingRepo.id) : undefined) ?? generalGroup;
+    target.missions.push(item);
+  }
+
+  groups.unshift(...projectGroups.values());
+  for (const g of [...groups, generalGroup]) {
+    g.missions.sort((a, b) => Date.parse(b.timestamp || '0') - Date.parse(a.timestamp || '0'));
+  }
+
+  const visibleRepos = groups.filter((g) => !q || matchesQuery(g.name) || g.missions.length > 0);
+  if (generalGroup.missions.length > 0 || visibleRepos.length === 0) {
+    return [...visibleRepos, generalGroup];
+  }
+  return visibleRepos;
+}
+
+export function buildEvidenceLogLines(sessions: HerdrSession[]): Array<{ paneId: string; cliName: string; summary: string; lines: string[] }> {
+  return sessions.map((s) => ({
+    paneId: s.paneId,
+    cliName: s.cliName,
+    summary: s.structuredEvidence?.summary || `State: ${humanStatus(s.state)} · ${s.terminalBuffer.length} buffered lines`,
+    lines: s.terminalBuffer.slice(-8).map((l) => `[${l.stream}] ${l.text}`),
+  }));
+}
