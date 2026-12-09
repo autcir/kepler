@@ -1,6 +1,12 @@
 # Kepler Roadmap (M0–M3 & K12–K20)
 
-One roadmap, one product: `kepler_ui_good` (canonical Electron + React 19 UI), `kepler` (Rust control plane & engines), and `herdr` (terminal/CLI upstream reference).
+One roadmap, one repository, one product. `main` holds all three layers:
+
+- the Rust control plane and engines in `crates/` and `apps/cli`;
+- the web client in `web/`;
+- the Electron desktop app in `desktop/` (imported from the former `kepler_ui_good` tree).
+
+`herdr` remains the terminal/CLI upstream reference.
 
 ## Status Legend
 
@@ -32,7 +38,8 @@ One roadmap, one product: `kepler_ui_good` (canonical Electron + React 19 UI), `
 | **K18** | Autonomous Experiment Lab & Automations (`0012`, `0013`): isolated Git worktree rollback, approval gate, `daily-self-evolve` scheduler | P1 | `VERIFIED` | Unit test `runs_experiment_in_isolated_git_worktree_and_rolls_back` + E2E `keep -> 204`, `discard -> 422`, `daily-self-evolve -> triggered` |
 | **K19** | Research & Lab Dashboard in `kepler_ui_good`: `RustAgentRuntimePanel` + `RustEngineeringLabPanel` | P1 | `VERIFIED` | `npm run typecheck`, `npm run build`, `electron-vite build`, live Electron IPC test (`/agents/discover`, `/agents/sessions`, `/automations`) against PostgreSQL 16 |
 | **K20** | Cross-Repository Knowledge Graph: `/api/v1/knowledge/cross-repo-impact` with tenant isolation | P2 | `VERIFIED` | E2E PostgreSQL cross-repo impact test |
-| **GitHub CI & Release** | Push, remote GitHub Actions CI, Electron packaging (`electron-builder`) | P0 | `VERIFIED` | [PR #1](https://github.com/autcir/kepler/pull/1) merged; [PR #3](https://github.com/autcir/kepler/pull/3) restores `cargo fmt` on `main` after PR #2 and makes the postgres job pick a free port, CI green on the self-hosted `soliso-autcir-kepler` runner (run [48365234378](https://github.com/autcir/kepler/actions/runs/48365234378): rust fmt/clippy/54 tests/contract, web pnpm 12 frozen install/typecheck/build, postgres `verify-m3.sh` + `verify-k12-k20.sh` + smoke). `main` protected: those three checks required, one review, no force-push. Electron `electron-vite build` and `electron-builder --linux --dir` exit 0 with `resources/bin/kepler-api`; the AppImage built by `scripts/build-vdo-arch.sh` opens the Command Center, and the desktop app needs `@google/genai` in the runtime list to avoid `MODULE_NOT_FOUND` at startup ([PR #4](https://github.com/autcir/kepler/pull/4)). |
+| **GitHub CI & Release** | Push, remote GitHub Actions CI, Electron packaging (`electron-builder`) | P0 | `VERIFIED` | [PR #1](https://github.com/autcir/kepler/pull/1), [PR #3](https://github.com/autcir/kepler/pull/3), [PR #4](https://github.com/autcir/kepler/pull/4) merged. CI runs on the self-hosted `soliso-autcir-kepler` runner with the fork guard, four jobs: Rust (fmt, clippy, tests, contract), Web client, Desktop app (frozen install, typecheck, 4034 vitest tests in 392 files, web build, Electron build) and PostgreSQL end to end (`verify-m3.sh` + `verify-k12-k20.sh` + smoke). `main` protected: those checks required, one review, no force-push. The AppImage from `scripts/build-vdo-arch.sh` opens the Command Center on a real display. |
+| **Consolidation** | One `main`: Rust control plane, `web/`, and the Electron desktop app under `desktop/` | P0 | `VERIFIED` | The former `kepler_ui_good` tree is imported into `desktop/` with its own pnpm workspace. Repairs needed to make it stand: `deploySetup.ts` restored (57 lines, it had been cut to 7), `useAppVisible`/`subscribeAppVisible`/`defaultShortcut(pcKeys)` restored, the private i18n declaration in the web tsconfig, `@google/genai` shipped in the runtime list, and `guardFileDrops()` actually called at boot. Each run now gets its own worktree root, so two runs on one machine no longer collide. |
 
 ## Notes on the GitHub-hosted runner lock
 
