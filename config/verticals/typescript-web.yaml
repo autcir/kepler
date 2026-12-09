@@ -1,0 +1,18 @@
+id: typescript-web
+name: TypeScript web
+engine: opencode
+model_family: sonnet
+description: Web client - Vite React screens, app state and presentational components.
+scope:
+  - web/**
+  - package.json
+  - pnpm-lock.yaml
+forbidden_paths:
+  - crates/**
+  - Cargo.toml
+  - Cargo.lock
+  - migrations/**
+  - contracts/openapi.json
+acceptance_commands:
+  - pnpm typecheck
+  - pnpm build

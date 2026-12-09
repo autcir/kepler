@@ -1,0 +1,33 @@
+[package]
+name = "kepler-runner"
+description = "Native agent runtime for Kepler: runs tasks with real agents in isolated git worktrees."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "kepler_runner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kepler-runner"
+path = "src/main.rs"
+
+[[bin]]
+name = "kepler-hook"
+path = "src/bin/kepler-hook.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+reqwest = { version = "0.12", features = ["json"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = "0.9"
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["process"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+uuid = { workspace = true }

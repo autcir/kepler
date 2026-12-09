@@ -1,0 +1,31 @@
+# Example runner configuration for Kepler.
+# Copy to config/runner/swarm.yaml and adjust for your environment.
+
+base_url: "http://127.0.0.1:8080"
+
+default_allowed_paths:
+  - ".cache/wt/*"
+
+roles:
+  coder:
+    engine: opencode
+    model: nemotron
+    timeout_seconds: 900
+    allowed_paths:
+      - ".cache/wt/*"
+    env:
+      KEPLER_API_BASE: "http://127.0.0.1:8080"
+
+  qa:
+    engine: opencode
+    model: nemotron
+    timeout_seconds: 900
+    allowed_paths:
+      - ".cache/wt/*"
+
+  reviewer:
+    engine: opencode
+    model: nemotron
+    timeout_seconds: 900
+    allowed_paths:
+      - ".cache/wt/*"

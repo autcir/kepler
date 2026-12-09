@@ -1,0 +1,6 @@
+# Vertical: qa
+# Runs QA and test tasks with the opencode engine.
+engine: opencode
+agent: qa
+scope:
+  - ".cache/wt/*"
