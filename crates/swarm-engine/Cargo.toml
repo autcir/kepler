@@ -1,0 +1,18 @@
+[package]
+name = "kepler-swarm-engine"
+description = "Parallel multi-agent swarm: dependency graph, Git worktrees, verifier and integration on top of the agent runtime."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kepler-agent-adapters = { path = "../agent-adapters" }
+kepler-agent-runtime = { path = "../agent-runtime" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
