@@ -1,0 +1,1462 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactElement,
+} from 'react';
+import {
+  Activity,
+  ArrowUp,
+  BookOpen,
+  Bot,
+  Brain,
+  Check,
+  ChevronDown,
+  Cpu,
+  GitBranch,
+  Globe,
+  Layers,
+  LayoutGrid,
+  Lock,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Network,
+  Paperclip,
+  Plug,
+  Plus,
+  Puzzle,
+  ShieldAlert,
+  ShieldCheck,
+  Slash,
+  Sparkles,
+  Square,
+  Store,
+  Terminal,
+  Unlock,
+  X,
+  Zap,
+} from 'lucide-react';
+import type { ClientBrainAttachment } from '../apiClient';
+import type {
+  Agent,
+  AgentSkill,
+  EngineeringVertical,
+  HerdrCliProfile,
+  ModelRoute,
+  Repository,
+} from '../../../../shared/commandCenter';
+import {
+  BUILTIN_DYNAMIC_MODELS,
+  type InstalledMcpServer,
+  type InstalledPlugin,
+} from '../../../../shared/storeCatalog';
+import {
+  detectComposerTrigger,
+  filterMentions,
+  filterSlashWorkflows,
+  type MentionItem,
+  type SlashWorkflowItem,
+} from '../agentManagerHelpers';
+
+export type ComposerMode = 'planning' | 'fast';
+export type ComposerPermissionMode = 'ask_always' | 'ask_edits' | 'autonomous' | 'full_access';
+type OpenPopover = null | 'quick' | 'mode' | 'model' | 'permissions' | 'cli' | 'vertical' | 'agent' | 'stack';
+
+const PERMISSION_OPTIONS: Array<{
+  id: ComposerPermissionMode;
+  label: string;
+  shortLabel: string;
+  description: string;
+  icon: 'lock' | 'shield' | 'zap' | 'unlock';
+}> = [
+  {
+    id: 'ask_always',
+    label: 'Ask always',
+    shortLabel: 'Ask always',
+    description: 'Ask before running shell commands or editing workspace files',
+    icon: 'lock',
+  },
+  {
+    id: 'ask_edits',
+    label: 'Ask edits',
+    shortLabel: 'Ask edits',
+    description: 'Read codebase freely; propose edits & diffs for review before applying',
+    icon: 'shield',
+  },
+  {
+    id: 'autonomous',
+    label: 'Autonomous (Guarded)',
+    shortLabel: 'Autonomous',
+    description: 'Edit files & run workspace tests automatically with EROS policy gate',
+    icon: 'zap',
+  },
+  {
+    id: 'full_access',
+    label: 'Full access',
+    shortLabel: 'Full access',
+    description: 'Full execution across worktree & subagents (Command Guard always active)',
+    icon: 'unlock',
+  },
+];
+
+interface Props {
+  compact: boolean;
+  busy: boolean;
+  streaming?: boolean;
+  canManage: boolean;
+  composerMode: ComposerMode;
+  onChangeMode: (mode: ComposerMode) => void;
+  permissionMode?: ComposerPermissionMode;
+  onChangePermissionMode?: (mode: ComposerPermissionMode) => void;
+  selectedModelId?: string;
+  onChangeModelId?: (modelId: string, routeId?: string) => void;
+  modelRoutes?: ModelRoute[];
+  dockCliId: string;
+  onChangeCliId: (cliId: string) => void;
+  selectedVerticalId: string;
+  onChangeVerticalId: (verticalId: string) => void;
+  selectedAgentId?: string;
+  onChangeAgentId?: (agentId: string) => void;
+  dockPrompt: string;
+  onChangePrompt: (prompt: string) => void;
+  herdrCatalog: HerdrCliProfile[];
+  verticals: EngineeringVertical[];
+  repositories: Repository[];
+  verticalCliBindings: Record<string, string>;
+  agents?: Agent[];
+  skills?: AgentSkill[];
+  mcpServers?: InstalledMcpServer[];
+  plugins?: InstalledPlugin[];
+  activeSkillSlugs?: string[] | null;
+  onToggleSkillSlug?: (slug: string) => void;
+  activeMcpIds?: string[] | null;
+  onToggleMcpId?: (id: string) => void;
+  activePluginIds?: string[] | null;
+  onTogglePluginId?: (id: string) => void;
+  includeBestPractices?: boolean;
+  onToggleBestPractices?: () => void;
+  bestPracticesCount?: number;
+  swarmReview?: boolean;
+  onToggleSwarmReview?: () => void;
+  attachments?: ClientBrainAttachment[];
+  onChangeAttachments?: (next: ClientBrainAttachment[]) => void;
+  onSelectRepoId: (repoId: string) => void;
+  onSubmit: (overridePrompt?: string) => Promise<void>;
+  onStopStream?: () => void;
+  onSpawnSquad: () => Promise<void>;
+  onProbeCapabilities: () => Promise<void>;
+  onOpenMandateForm: () => void;
+  onOpenAgentStudio?: (mode: 'agent' | 'vertical') => void;
+  onOpenMarket?: () => void;
+  onOpenRepoStudy?: () => void;
+  onOpenBrowser?: (url?: string) => void;
+}
+
+export function AntigravityComposer({
+  compact,
+  busy,
+  streaming = false,
+  canManage,
+  composerMode,
+  onChangeMode,
+  permissionMode: externalPermMode,
+  onChangePermissionMode,
+  selectedModelId = 'auto',
+  onChangeModelId,
+  modelRoutes = [],
+  dockCliId,
+  onChangeCliId,
+  selectedVerticalId,
+  onChangeVerticalId,
+  selectedAgentId = '',
+  onChangeAgentId,
+  dockPrompt,
+  onChangePrompt,
+  herdrCatalog,
+  verticals,
+  repositories,
+  verticalCliBindings,
+  agents = [],
+  skills = [],
+  mcpServers = [],
+  plugins = [],
+  activeSkillSlugs = null,
+  onToggleSkillSlug,
+  activeMcpIds = null,
+  onToggleMcpId,
+  activePluginIds = null,
+  onTogglePluginId,
+  includeBestPractices = true,
+  onToggleBestPractices,
+  bestPracticesCount = 0,
+  swarmReview = false,
+  onToggleSwarmReview,
+  attachments = [],
+  onChangeAttachments,
+  onSelectRepoId,
+  onSubmit,
+  onStopStream,
+  onSpawnSquad,
+  onProbeCapabilities,
+  onOpenMandateForm,
+  onOpenAgentStudio,
+  onOpenMarket,
+  onOpenRepoStudy,
+  onOpenBrowser,
+}: Props): ReactElement {
+  const [localPermMode, setLocalPermMode] = useState<ComposerPermissionMode>('ask_edits');
+  const permissionMode = externalPermMode ?? localPermMode;
+  const setPermissionMode = (next: ComposerPermissionMode) => {
+    setLocalPermMode(next);
+    onChangePermissionMode?.(next);
+  };
+
+  const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
+  const [highlightIdx, setHighlightIdx] = useState(0);
+  const [dismissedTrigger, setDismissedTrigger] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [listening, setListening] = useState(false);
+  const cardRef = useRef<HTMLFormElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const promptRef = useRef(dockPrompt);
+  promptRef.current = dockPrompt;
+
+  type SpeechRecognitionCtor = new () => {
+    lang: string;
+    continuous: boolean;
+    interimResults: boolean;
+    onresult: ((ev: { results: ArrayLike<{ 0?: { transcript?: string }; isFinal?: boolean }> }) => void) | null;
+    onerror: (() => void) | null;
+    onend: (() => void) | null;
+    start: () => void;
+    stop: () => void;
+  };
+  const speechCtor = useMemo(() => {
+    if (typeof window === 'undefined') return undefined;
+    const w = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    return w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore cleanup stop errors
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
+
+  const toggleVoiceDictation = () => {
+    if (listening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      recognitionRef.current = null;
+      setListening(false);
+      return;
+    }
+    if (!speechCtor) return;
+    const rec = new speechCtor();
+    rec.lang = typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-US';
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.onresult = (ev) => {
+      const parts: string[] = [];
+      for (let i = 0; i < ev.results.length; i += 1) {
+        const res = ev.results[i];
+        if (res?.isFinal && res[0]?.transcript) {
+          parts.push(res[0].transcript.trim());
+        }
+      }
+      const spoken = parts.join(' ').trim();
+      if (spoken) {
+        const base = promptRef.current.trim();
+        onChangePrompt(base ? `${base} ${spoken}` : spoken);
+      }
+    };
+    rec.onerror = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+    rec.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+    recognitionRef.current = rec;
+    setListening(true);
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+      recognitionRef.current = null;
+    }
+  };
+
+  const readFilesToAttachments = (fileList: FileList | File[]) => {
+    if (!onChangeAttachments) return;
+    const files = Array.from(fileList).slice(0, Math.max(0, 4 - attachments.length));
+    for (const file of files) {
+      if (file.size > 3_500_000) continue;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const base64 = result.includes(',') ? result.split(',')[1] : result;
+        if (!base64) return;
+        onChangeAttachments([
+          ...attachments,
+          {
+            name: file.name || 'pasted-image.png',
+            mimeType: file.type || 'text/plain',
+            dataBase64: base64,
+            sizeBytes: file.size,
+          },
+        ]);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer?.files?.length) {
+      readFilesToAttachments(e.dataTransfer.files);
+    }
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.files;
+    if (items && items.length > 0) {
+      readFilesToAttachments(items);
+    }
+  };
+
+  const activeVertical = useMemo(
+    () => verticals.find((v) => v.id === selectedVerticalId) ?? verticals[0],
+    [verticals, selectedVerticalId],
+  );
+  const boundProfile = useMemo(
+    () => herdrCatalog.find((c) => c.id === dockCliId),
+    [herdrCatalog, dockCliId],
+  );
+  const selectedAgent = useMemo(
+    () => agents.find((a) => a.id === selectedAgentId) ?? null,
+    [agents, selectedAgentId],
+  );
+  const dynamicModels = useMemo(() => {
+    const builtins = BUILTIN_DYNAMIC_MODELS.map((m) => ({
+      id: m.id,
+      label: m.label,
+      provider: m.provider,
+      summary: m.summary,
+      routeId: undefined as string | undefined,
+    }));
+    const seen = new Set(builtins.map((b) => b.id));
+    const extras = modelRoutes
+      .filter((r) => r.enabled && !seen.has(r.modelId))
+      .map((r) => ({
+        id: r.modelId,
+        label: r.name,
+        provider: r.provider,
+        summary: `${r.modelId} · ${r.role}`,
+        routeId: r.id,
+      }));
+    return [...builtins, ...extras];
+  }, [modelRoutes]);
+
+  const activeModel = useMemo(
+    () => dynamicModels.find((m) => m.id === selectedModelId) ?? dynamicModels[0],
+    [dynamicModels, selectedModelId],
+  );
+
+  const activePermission = useMemo(
+    () => PERMISSION_OPTIONS.find((p) => p.id === permissionMode) ?? PERMISSION_OPTIONS[1],
+    [permissionMode],
+  );
+
+  const approvedSkills = useMemo(() => skills.filter((s) => s.trustStatus === 'approved'), [skills]);
+  const enabledMcps = useMemo(() => mcpServers.filter((m) => m.enabled), [mcpServers]);
+  const enabledPlugins = useMemo(() => plugins.filter((p) => p.enabled), [plugins]);
+
+  const activeSkillsCount = activeSkillSlugs === null ? approvedSkills.length : activeSkillSlugs.length;
+  const activeMcpsCount = activeMcpIds === null ? enabledMcps.length : activeMcpIds.length;
+  const activePluginsCount = activePluginIds === null ? enabledPlugins.length : activePluginIds.length;
+  const totalDynamicStackCount = activeSkillsCount + activeMcpsCount + activePluginsCount + (includeBestPractices ? 1 : 0);
+
+  const trigger = useMemo(() => detectComposerTrigger(dockPrompt), [dockPrompt]);
+  const triggerSignature = trigger ? `${trigger.kind}:${trigger.startIndex}:${trigger.query}` : null;
+
+  const slashItems = useMemo(() => {
+    if (trigger?.kind !== '/') return [];
+    const base = filterSlashWorkflows(trigger.query);
+    const q = trigger.query.trim().toLowerCase();
+    const skillCommands: SlashWorkflowItem[] = approvedSkills
+      .filter((s) => !q || s.slug.toLowerCase().includes(q) || s.name.toLowerCase().includes(q) || 'skill'.includes(q))
+      .slice(0, 5)
+      .map((s) => ({
+        command: `/skill:${s.slug}`,
+        title: s.name,
+        description: `Approved SKILL.md · ${s.description.slice(0, 72)}`,
+        mode: 'planning' as const,
+        templatePrompt: `@skill:${s.slug} `,
+      }));
+    return [...base, ...skillCommands].slice(0, 12);
+  }, [trigger, approvedSkills]);
+
+  const activeSlashMode = useMemo<null | { kind: 'swarm' | 'browser' | 'btw'; title: string; subtitle: string }>(() => {
+    const trimmed = dockPrompt.trim();
+    if (/^\/swarm(?:\s|$)/i.test(trimmed)) {
+      return {
+        kind: 'swarm',
+        title: 'Swarm Coordinator Active',
+        subtitle: 'Spawns parallel specialists + Shared Message Board + Live Browser Verifier',
+      };
+    }
+    if (/^\/browser(?:\s|$)/i.test(trimmed)) {
+      return {
+        kind: 'browser',
+        title: 'Live /browser Verifier',
+        subtitle: 'Opens embedded preview, Chrome DevTools MCP bridge & live DOM/SEO audit',
+      };
+    }
+    if (/^\/btw(?:\s|$)/i.test(trimmed)) {
+      return {
+        kind: 'btw',
+        title: 'Side Question (/btw)',
+        subtitle: 'Runs in the right panel without disrupting the main conversation thread',
+      };
+    }
+    return null;
+  }, [dockPrompt]);
+
+  const mentionItems = useMemo(() => {
+    if (trigger?.kind !== '@') return [];
+    const base = filterMentions(trigger.query, verticals, herdrCatalog, repositories);
+    const q = trigger.query.trim().toLowerCase();
+    const extra: MentionItem[] = [];
+    for (const a of agents) {
+      if (!q || a.name.toLowerCase().includes(q) || a.provider.toLowerCase().includes(q)) {
+        extra.push({
+          kind: 'vertical',
+          id: a.assignedVerticalIds[0] || selectedVerticalId,
+          token: `@${a.name.replace(/\s+/g, '-')}`,
+          label: a.name,
+          meta: `Custom Agent · ${a.provider} (${a.model || 'auto'})`,
+        });
+      }
+    }
+    for (const s of skills.slice(0, 8)) {
+      if (!q || s.slug.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)) {
+        extra.push({
+          kind: 'repo',
+          id: '',
+          token: `@skill:${s.slug}`,
+          label: s.name,
+          meta: `Skill · ${s.category} (${s.trustStatus})`,
+        });
+      }
+    }
+    return [...extra.slice(0, 4), ...base].slice(0, 10);
+  }, [trigger, verticals, herdrCatalog, repositories, agents, skills, selectedVerticalId]);
+
+  const autocompleteVisible =
+    Boolean(trigger) &&
+    triggerSignature !== dismissedTrigger &&
+    ((trigger?.kind === '/' && slashItems.length > 0) ||
+      (trigger?.kind === '@' && mentionItems.length > 0));
+
+  useEffect(() => {
+    setHighlightIdx(0);
+  }, [triggerSignature]);
+
+  useEffect(() => {
+    if (!openPopover) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
+        setOpenPopover(null);
+      }
+    };
+    window.addEventListener('mousedown', handleOutside);
+    return () => window.removeEventListener('mousedown', handleOutside);
+  }, [openPopover]);
+
+  const applySlashWorkflow = (wf: SlashWorkflowItem) => {
+    setDismissedTrigger(null);
+    setOpenPopover(null);
+    if (wf.mode === 'action') {
+      if (wf.actionId === 'btw') {
+        onChangePrompt('/btw ');
+        textareaRef.current?.focus();
+        return;
+      }
+      onChangePrompt('');
+      if (wf.actionId === 'spawn_squad') void onSpawnSquad();
+      else if (wf.actionId === 'probe') void onProbeCapabilities();
+      else if (wf.actionId === 'mandate') onOpenMandateForm();
+      else if (wf.actionId === 'open_browser') onOpenBrowser?.();
+      return;
+    }
+    onChangeMode(wf.mode);
+    if (wf.verticalId) onChangeVerticalId(wf.verticalId);
+    onChangePrompt(wf.templatePrompt || '');
+    textareaRef.current?.focus();
+  };
+
+  const applyMention = (item: MentionItem) => {
+    if (!trigger) return;
+    const prefix = dockPrompt.slice(0, trigger.startIndex);
+    const nextText = `${prefix}${item.token} `;
+    onChangePrompt(nextText);
+    setDismissedTrigger(null);
+    if (item.kind === 'vertical' && item.id) onChangeVerticalId(item.id);
+    else if (item.kind === 'cli' && item.id) onChangeCliId(item.id);
+    else if (item.kind === 'repo' && item.id) onSelectRepoId(item.id);
+    textareaRef.current?.focus();
+  };
+
+  const insertTriggerChar = (ch: '/' | '@') => {
+    setOpenPopover(null);
+    const trimmed = dockPrompt;
+    const next = trimmed.length === 0 || /\s$/.test(trimmed) ? `${trimmed}${ch}` : `${trimmed} ${ch}`;
+    onChangePrompt(next);
+    setDismissedTrigger(null);
+    textareaRef.current?.focus();
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (autocompleteVisible && trigger) {
+      const count = trigger.kind === '/' ? slashItems.length : mentionItems.length;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setHighlightIdx((idx) => (idx + 1) % count);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setHighlightIdx((idx) => (idx - 1 + count) % count);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        if (trigger.kind === '/' && slashItems[highlightIdx]) {
+          applySlashWorkflow(slashItems[highlightIdx]);
+        } else if (trigger.kind === '@' && mentionItems[highlightIdx]) {
+          applyMention(mentionItems[highlightIdx]);
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setDismissedTrigger(triggerSignature);
+        return;
+      }
+    }
+
+    if (e.key === 'Escape' && openPopover) {
+      e.preventDefault();
+      setOpenPopover(null);
+      return;
+    }
+
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault();
+      if (!busy && canManage && dockPrompt.trim()) {
+        void onSubmit();
+      }
+    }
+  };
+
+  const handleFormSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    setOpenPopover(null);
+    void onSubmit();
+  };
+
+  return (
+    <form
+      ref={cardRef}
+      className={`ag-composer-card kp-ag-composer-v2${dragging ? ' dragging' : ''}`}
+      onSubmit={handleFormSubmit}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!dragging) setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={handleDrop}
+    >
+      {/* Live / Slash Workflow or @ Mention Autocomplete Menu */}
+      {autocompleteVisible && trigger && (
+        <div
+          className="ag-autocomplete"
+          role="listbox"
+          aria-label={trigger.kind === '/' ? 'Slash workflows' : 'Context mentions'}
+        >
+          <div className="ag-autocomplete-head">
+            <span>
+              {trigger.kind === '/' ? 'Slash Workflows' : 'Mention Repo, Agent, Skill, or CLI'}
+            </span>
+            <span className="cc-mono">↑↓ · Enter · Esc</span>
+          </div>
+          {trigger.kind === '/'
+            ? slashItems.map((wf, idx) => (
+                <button
+                  key={wf.command}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === highlightIdx}
+                  className={`ag-autocomplete-item ${idx === highlightIdx ? 'active' : ''}`}
+                  onMouseEnter={() => setHighlightIdx(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applySlashWorkflow(wf);
+                  }}
+                >
+                  <div className="ag-autocomplete-main">
+                    <span className="ag-autocomplete-cmd">{wf.command}</span>
+                    <span className="ag-autocomplete-title">{wf.title}</span>
+                  </div>
+                  <div className="ag-autocomplete-desc">{wf.description}</div>
+                </button>
+              ))
+            : mentionItems.map((item, idx) => (
+                <button
+                  key={`${item.kind}-${item.token}-${idx}`}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === highlightIdx}
+                  className={`ag-autocomplete-item ${idx === highlightIdx ? 'active' : ''}`}
+                  onMouseEnter={() => setHighlightIdx(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyMention(item);
+                  }}
+                >
+                  <div className="ag-autocomplete-main">
+                    <span className="ag-autocomplete-cmd">{item.token}</span>
+                    <span className="ag-autocomplete-title">{item.label}</span>
+                  </div>
+                  <div className="ag-autocomplete-desc">{item.meta}</div>
+                </button>
+              ))}
+        </div>
+      )}
+
+      {/* + Add Context & Actions Popover */}
+      {openPopover === 'quick' && (
+        <div className="ag-popover-menu kp-popover-responsive" style={{ left: 12 }} role="menu" aria-label="Add context or action">
+          <div className="ag-popover-head">Context &amp; Actions</div>
+          {onChangeAttachments && (
+            <button
+              type="button"
+              className="ag-popover-item"
+              onClick={() => {
+                setOpenPopover(null);
+                fileInputRef.current?.click();
+              }}
+            >
+              <span className="ag-popover-item-left">
+                <Paperclip size={14} />
+                <span>
+                  <strong>Attach Files or Screenshots</strong>
+                  <span className="ag-popover-sub">Add code, logs, specs, or images</span>
+                </span>
+              </span>
+            </button>
+          )}
+          <button type="button" className="ag-popover-item" onClick={() => insertTriggerChar('@')}>
+            <span className="ag-popover-item-left">
+              <Sparkles size={14} />
+              <span>
+                <strong>Mention @Agent, @Repo or @Skill</strong>
+                <span className="ag-popover-sub">Bind dynamic context directly inside your prompt</span>
+              </span>
+            </span>
+          </button>
+          <button type="button" className="ag-popover-item" onClick={() => insertTriggerChar('/')}>
+            <span className="ag-popover-item-left">
+              <Slash size={14} />
+              <span>
+                <strong>Browse / Slash Workflows</strong>
+                <span className="ag-popover-sub">/plan · /browser · /security-audit · /ci-triage</span>
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ag-popover-item"
+            onClick={() => {
+              setOpenPopover(null);
+              onChangeMode('planning');
+              onChangePrompt('/swarm ');
+              textareaRef.current?.focus();
+            }}
+          >
+            <span className="ag-popover-item-left">
+              <Network size={14} style={{ color: 'var(--cc-accent)' }} />
+              <span>
+                <strong>Launch /swarm Parallel Agents</strong>
+                <span className="ag-popover-sub">Coordinated multi-specialist team + Shared Message Board</span>
+              </span>
+            </span>
+          </button>
+          {onOpenBrowser && (
+            <button
+              type="button"
+              className="ag-popover-item"
+              onClick={() => {
+                setOpenPopover(null);
+                onOpenBrowser();
+              }}
+            >
+              <span className="ag-popover-item-left">
+                <Globe size={14} style={{ color: 'var(--cc-accent)' }} />
+                <span>
+                  <strong>Open /browser Preview</strong>
+                  <span className="ag-popover-sub">Inspect live app URL, Chrome MCP, DOM Snapshot &amp; Click-to-Fix</span>
+                </span>
+              </span>
+            </button>
+          )}
+          {onOpenRepoStudy && (
+            <button
+              type="button"
+              className="ag-popover-item"
+              onClick={() => {
+                setOpenPopover(null);
+                onOpenRepoStudy();
+              }}
+            >
+              <span className="ag-popover-item-left">
+                <BookOpen size={14} style={{ color: 'var(--cc-accent)' }} />
+                <span>
+                  <strong>Study Repository &amp; Extract Rules</strong>
+                  <span className="ag-popover-sub">Analyze any GitHub or local repo into Brain</span>
+                </span>
+              </span>
+            </button>
+          )}
+          {onOpenAgentStudio && (
+            <button
+              type="button"
+              className="ag-popover-item"
+              onClick={() => {
+                setOpenPopover(null);
+                onOpenAgentStudio('agent');
+              }}
+            >
+              <span className="ag-popover-item-left">
+                <Bot size={14} style={{ color: 'var(--cc-accent)' }} />
+                <span>
+                  <strong>Create Custom Agent</strong>
+                  <span className="ag-popover-sub">Configure system prompt, skills, MCP, and CLI runtime</span>
+                </span>
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="ag-popover-item"
+            disabled={busy || !canManage}
+            onClick={() => {
+              setOpenPopover(null);
+              void onSpawnSquad();
+            }}
+          >
+            <span className="ag-popover-item-left">
+              <LayoutGrid size={14} />
+              <span>
+                <strong>Spawn 3-Agent Squad</strong>
+                <span className="ag-popover-sub">Backend · Frontend · Security in parallel</span>
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ag-popover-item"
+            disabled={busy}
+            onClick={() => {
+              setOpenPopover(null);
+              void onProbeCapabilities();
+            }}
+          >
+            <span className="ag-popover-item-left">
+              <Activity size={14} />
+              <span>
+                <strong>Run Capability Probe</strong>
+                <span className="ag-popover-sub">Check Herdr, MCP, EROS, OTLP &amp; GitHub status</span>
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ag-popover-item"
+            onClick={() => {
+              setOpenPopover(null);
+              onOpenMandateForm();
+            }}
+          >
+            <span className="ag-popover-item-left">
+              <GitBranch size={14} />
+              <span>
+                <strong>Assign Continuous Mandate</strong>
+                <span className="ag-popover-sub">Autonomous monitoring &amp; maintenance loop</span>
+              </span>
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Plan / Fast Execution Mode Popover */}
+      {openPopover === 'mode' && (
+        <div className="ag-popover-menu kp-popover-responsive" style={{ left: 46 }} role="menu" aria-label="Execution mode">
+          <div className="ag-popover-head">Execution Mode</div>
+          <button
+            type="button"
+            className={`ag-popover-item ${composerMode === 'planning' ? 'active' : ''}`}
+            onClick={() => {
+              onChangeMode('planning');
+              setOpenPopover(null);
+            }}
+          >
+            <span className="ag-popover-item-left">
+              <Sparkles size={14} />
+              <span>
+                <strong>Plan</strong>
+                <span className="ag-popover-sub">Multi-step orchestration with inspectable plan &amp; diff review</span>
+              </span>
+            </span>
+            {composerMode === 'planning' && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+          </button>
+          <button
+            type="button"
+            className={`ag-popover-item ${composerMode === 'fast' ? 'active' : ''}`}
+            onClick={() => {
+              onChangeMode('fast');
+              setOpenPopover(null);
+            }}
+          >
+            <span className="ag-popover-item-left">
+              <Zap size={14} />
+              <span>
+                <strong>Fast</strong>
+                <span className="ag-popover-sub">Dispatch directly on the selected CLI runner &amp; follow live output</span>
+              </span>
+            </span>
+            {composerMode === 'fast' && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+          </button>
+          {onToggleSwarmReview && (
+            <>
+              <div className="ag-popover-head" style={{ marginTop: 4 }}>Verification</div>
+              <button
+                type="button"
+                className={`ag-popover-item ${swarmReview ? 'active' : ''}`}
+                onClick={() => onToggleSwarmReview()}
+              >
+                <span className="ag-popover-item-left">
+                  <ShieldCheck size={14} />
+                  <span>
+                    <strong>Swarm Critic Pass</strong>
+                    <span className="ag-popover-sub">Independent second-model verification before sign-off</span>
+                  </span>
+                </span>
+                {swarmReview && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Dynamic Multi-Model Picker Popover */}
+      {openPopover === 'model' && (
+        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 60 }} role="menu" aria-label="Select AI model">
+          <div className="ag-popover-head">
+            <span>Model Router ({dynamicModels.length})</span>
+            <span className="cc-mono">Live</span>
+          </div>
+          {dynamicModels.map((m) => {
+            const active = m.id === activeModel?.id;
+            return (
+              <button
+                key={`${m.id}-${m.routeId || 'builtin'}`}
+                type="button"
+                className={`ag-popover-item ${active ? 'active' : ''}`}
+                onClick={() => {
+                  onChangeModelId?.(m.id, m.routeId);
+                  setOpenPopover(null);
+                }}
+              >
+                <span className="ag-popover-item-left">
+                  <Cpu size={13} style={{ color: 'var(--cc-accent)' }} />
+                  <span>
+                    <strong>{m.label}</strong>
+                    <span className="ag-popover-sub">
+                      {m.provider} · {m.summary}
+                    </span>
+                  </span>
+                </span>
+                {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+              </button>
+            );
+          })}
+          {herdrCatalog.length > 0 && (
+            <>
+              <div className="ag-popover-head" style={{ marginTop: 6 }}>
+                <span>CLI Execution Engine</span>
+              </div>
+              <button
+                type="button"
+                className="ag-popover-item"
+                onClick={() => setOpenPopover('cli')}
+              >
+                <span className="ag-popover-item-left">
+                  <Terminal size={13} />
+                  <span>
+                    <strong>{boundProfile?.name || dockCliId}</strong>
+                    <span className="ag-popover-sub">Click to switch between {herdrCatalog.length} Herdr CLI engines</span>
+                  </span>
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* 4-Level Permissions Popover */}
+      {openPopover === 'permissions' && (
+        <div className="ag-popover-menu kp-popover-responsive" style={{ left: 160, minWidth: 300 }} role="menu" aria-label="Agent permissions">
+          <div className="ag-popover-head">
+            <span>Execution Permissions</span>
+            <span className="cc-mono">EROS</span>
+          </div>
+          {PERMISSION_OPTIONS.map((opt) => {
+            const active = opt.id === permissionMode;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className={`ag-popover-item ${active ? 'active' : ''}`}
+                onClick={() => {
+                  setPermissionMode(opt.id);
+                  if (opt.id === 'autonomous' || opt.id === 'full_access') {
+                    onChangeMode('planning');
+                  }
+                  setOpenPopover(null);
+                }}
+              >
+                <span className="ag-popover-item-left">
+                  {opt.icon === 'lock' && <Lock size={13} />}
+                  {opt.icon === 'shield' && <ShieldCheck size={13} style={{ color: 'var(--cc-accent)' }} />}
+                  {opt.icon === 'zap' && <Zap size={13} style={{ color: 'var(--cc-warn)' }} />}
+                  {opt.icon === 'unlock' && <Unlock size={13} style={{ color: 'var(--cc-warn)' }} />}
+                  <span>
+                    <strong>{opt.label}</strong>
+                    <span className="ag-popover-sub">{opt.description}</span>
+                  </span>
+                </span>
+                {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+              </button>
+            );
+          })}
+          <div
+            style={{
+              marginTop: 6,
+              padding: '8px 10px',
+              borderRadius: 6,
+              background: 'var(--cc-surface-2)',
+              border: '1px solid var(--cc-border)',
+              fontSize: 11.5,
+              color: 'var(--cc-text-2)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <ShieldAlert size={13} style={{ color: 'var(--cc-ok)', flexShrink: 0 }} />
+            <span>Kepler Command Guard remains permanently active across all levels.</span>
+          </div>
+        </div>
+      )}
+
+      {/* Dynamic Context Stack Popover (Skills, MCP, Plugins, Brain Lessons) */}
+      {openPopover === 'stack' && (
+        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 210, minWidth: 320 }} role="menu" aria-label="Dynamic context stack">
+          <div className="ag-popover-head">
+            <span>Dynamic Context Stack</span>
+            <span className="cc-mono">Per turn</span>
+          </div>
+
+          <button
+            type="button"
+            className={`ag-popover-item ${includeBestPractices ? 'active' : ''}`}
+            onClick={() => onToggleBestPractices?.()}
+          >
+            <span className="ag-popover-item-left">
+              <Brain size={13} style={{ color: 'var(--cc-accent)' }} />
+              <span>
+                <strong>Brain Lessons &amp; Repo Rules ({bestPracticesCount})</strong>
+                <span className="ag-popover-sub">Inject studied patterns &amp; best practices</span>
+              </span>
+            </span>
+            {includeBestPractices && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+          </button>
+
+          {enabledPlugins.length > 0 && (
+            <>
+              <div className="ag-popover-head" style={{ marginTop: 6 }}>
+                <span>Plugins ({activePluginsCount}/{enabledPlugins.length})</span>
+              </div>
+              {enabledPlugins.slice(0, 6).map((plg) => {
+                const isOn = activePluginIds === null || activePluginIds.includes(plg.id);
+                return (
+                  <button
+                    key={plg.id}
+                    type="button"
+                    className={`ag-popover-item ${isOn ? 'active' : ''}`}
+                    onClick={() => onTogglePluginId?.(plg.id)}
+                  >
+                    <span className="ag-popover-item-left">
+                      <Puzzle size={12} />
+                      <span>
+                        <strong>{plg.name}</strong>
+                        <span className="ag-popover-sub">{plg.capabilities.slice(0, 3).join(', ')}</span>
+                      </span>
+                    </span>
+                    {isOn && <Check size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {enabledMcps.length > 0 && (
+            <>
+              <div className="ag-popover-head" style={{ marginTop: 6 }}>
+                <span>MCP Servers ({activeMcpsCount}/{enabledMcps.length})</span>
+              </div>
+              {enabledMcps.slice(0, 6).map((mcp) => {
+                const isOn = activeMcpIds === null || activeMcpIds.includes(mcp.id);
+                return (
+                  <button
+                    key={mcp.id}
+                    type="button"
+                    className={`ag-popover-item ${isOn ? 'active' : ''}`}
+                    onClick={() => onToggleMcpId?.(mcp.id)}
+                  >
+                    <span className="ag-popover-item-left">
+                      <Plug size={12} />
+                      <span>
+                        <strong>{mcp.name}</strong>
+                        <span className="ag-popover-sub">{mcp.transport} · {mcp.tools.length} tools</span>
+                      </span>
+                    </span>
+                    {isOn && <Check size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {approvedSkills.length > 0 && (
+            <>
+              <div className="ag-popover-head" style={{ marginTop: 6 }}>
+                <span>Skills ({activeSkillsCount}/{approvedSkills.length})</span>
+              </div>
+              {approvedSkills.slice(0, 6).map((sk) => {
+                const isOn = activeSkillSlugs === null || activeSkillSlugs.includes(sk.slug);
+                return (
+                  <button
+                    key={sk.id}
+                    type="button"
+                    className={`ag-popover-item ${isOn ? 'active' : ''}`}
+                    onClick={() => onToggleSkillSlug?.(sk.slug)}
+                  >
+                    <span className="ag-popover-item-left">
+                      <Sparkles size={12} />
+                      <span>
+                        <strong>{sk.name}</strong>
+                        <span className="ag-popover-sub cc-mono">{sk.slug}</span>
+                      </span>
+                    </span>
+                    {isOn && <Check size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          <div className="ag-popover-head" style={{ marginTop: 6 }}>
+            <span>Customize</span>
+          </div>
+          {onOpenMarket && (
+            <button
+              type="button"
+              className="ag-popover-item"
+              onClick={() => {
+                setOpenPopover(null);
+                onOpenMarket();
+              }}
+            >
+              <span className="ag-popover-item-left">
+                <Store size={12} />
+                <span><strong>Manage Plugins, MCP &amp; Skills</strong></span>
+              </span>
+            </button>
+          )}
+          {onOpenRepoStudy && (
+            <button
+              type="button"
+              className="ag-popover-item"
+              onClick={() => {
+                setOpenPopover(null);
+                onOpenRepoStudy();
+              }}
+            >
+              <span className="ag-popover-item-left">
+                <BookOpen size={12} />
+                <span><strong>Study Repo &amp; Edit Brain Rules</strong></span>
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 13 Herdr CLI Picker Popover */}
+      {openPopover === 'cli' && (
+        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 100 }} role="menu" aria-label="Select Herdr CLI engine">
+          <div className="ag-popover-head">
+            <span>CLI Runtime ({herdrCatalog.length})</span>
+            <span className="cc-mono">Execution</span>
+          </div>
+          {herdrCatalog.map((cli) => {
+            const active = cli.id === dockCliId;
+            return (
+              <button
+                key={cli.id}
+                type="button"
+                className={`ag-popover-item ${active ? 'active' : ''}`}
+                onClick={() => {
+                  onChangeCliId(cli.id);
+                  setOpenPopover(null);
+                }}
+              >
+                <span className="ag-popover-item-left">
+                  <Terminal size={13} />
+                  <span>
+                    <strong className="cc-mono" style={{ fontSize: 12 }}>{cli.name}</strong>
+                    <span className="ag-popover-sub">
+                      {cli.supportsSessionResume ? 'Session Resume' : 'Terminal'} ·{' '}
+                      {cli.binaryInstalledLocally ? `Ready` : cli.binary}
+                    </span>
+                  </span>
+                </span>
+                {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Unified Agent & Specialist Vertical Picker Popover */}
+      {(openPopover === 'vertical' || openPopover === 'agent') && (
+        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 220, minWidth: 320 }} role="menu" aria-label="Select agent or specialist">
+          {agents.length > 0 && onChangeAgentId && (
+            <>
+              <div className="ag-popover-head">
+                <span>Custom Agents ({agents.length})</span>
+                {onOpenAgentStudio && (
+                  <button
+                    type="button"
+                    className="kp-ag-subtle-btn"
+                    onClick={() => {
+                      setOpenPopover(null);
+                      onOpenAgentStudio('agent');
+                    }}
+                  >
+                    + New
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className={`ag-popover-item ${!selectedAgentId ? 'active' : ''}`}
+                onClick={() => {
+                  onChangeAgentId('');
+                  setOpenPopover(null);
+                }}
+              >
+                <span className="ag-popover-item-left">
+                  <Sparkles size={13} />
+                  <span>
+                    <strong>Auto Specialist Routing</strong>
+                    <span className="ag-popover-sub">Route automatically by vertical &amp; Brain rules</span>
+                  </span>
+                </span>
+                {!selectedAgentId && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+              </button>
+              {agents.map((agent) => {
+                const active = agent.id === selectedAgentId;
+                return (
+                  <button
+                    key={agent.id}
+                    type="button"
+                    className={`ag-popover-item ${active ? 'active' : ''}`}
+                    onClick={() => {
+                      onChangeAgentId(agent.id);
+                      if (agent.assignedVerticalIds[0]) onChangeVerticalId(agent.assignedVerticalIds[0]);
+                      setOpenPopover(null);
+                    }}
+                  >
+                    <span className="ag-popover-item-left">
+                      <Bot size={13} style={{ color: 'var(--cc-accent)' }} />
+                      <span>
+                        <strong>{agent.name}</strong>
+                        <span className="ag-popover-sub">
+                          {agent.model || 'auto'} · {agent.assignedSkillSlugs?.length ?? 0} skills · {agent.assignedPluginIds?.length ?? 0} plugins
+                        </span>
+                      </span>
+                    </span>
+                    {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          <div className="ag-popover-head" style={{ marginTop: agents.length > 0 ? 6 : 0 }}>
+            <span>Specialist Verticals ({verticals.length})</span>
+          </div>
+          {verticals.map((v) => {
+            const active = !selectedAgentId && v.id === selectedVerticalId;
+            const boundCli = herdrCatalog.find((c) => c.id === verticalCliBindings[v.id])?.name || 'Claude Code';
+            return (
+              <button
+                key={v.id}
+                type="button"
+                className={`ag-popover-item ${active ? 'active' : ''}`}
+                onClick={() => {
+                  onChangeAgentId?.('');
+                  onChangeVerticalId(v.id);
+                  setOpenPopover(null);
+                }}
+              >
+                <span className="ag-popover-item-left">
+                  <Layers size={13} />
+                  <span>
+                    <strong>
+                      <span className="cc-mono" style={{ color: 'var(--cc-accent)', marginRight: 6 }}>
+                        {v.code}
+                      </span>
+                      {v.name}
+                    </strong>
+                    <span className="ag-popover-sub">CLI: {boundCli}</span>
+                  </span>
+                </span>
+                {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {attachments.length > 0 && (
+        <div className="kp-ag-attach-row" style={{ padding: '0 4px 6px' }}>
+          {attachments.map((att, idx) => (
+            <span key={`${att.name}-${idx}`} className="kp-ag-attach-chip">
+              <Paperclip size={11} />
+              <span className="kp-ag-truncate" style={{ maxWidth: 150 }}>{att.name}</span>
+              <button
+                type="button"
+                className="kp-ag-attach-remove"
+                aria-label={`Remove ${att.name}`}
+                onClick={() => onChangeAttachments?.(attachments.filter((_, i) => i !== idx))}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/*,.ts,.tsx,.js,.jsx,.json,.md,.py,.go,.rs,.css,.html,.txt,.yml,.yaml"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          if (e.target.files?.length) readFilesToAttachments(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
+      {activeSlashMode && (
+        <div className={`kp-ag-composer-mode-banner is-${activeSlashMode.kind}`} role="status">
+          <span className="kp-ag-composer-mode-ico">
+            {activeSlashMode.kind === 'swarm' ? (
+              <Network size={12} aria-hidden="true" />
+            ) : activeSlashMode.kind === 'browser' ? (
+              <Globe size={12} aria-hidden="true" />
+            ) : (
+              <MessageSquare size={12} aria-hidden="true" />
+            )}
+          </span>
+          <strong>{activeSlashMode.title}</strong>
+          <span className="kp-ag-composer-mode-sub">{activeSlashMode.subtitle}</span>
+        </div>
+      )}
+
+      <textarea
+        ref={textareaRef}
+        aria-label="Ask anything"
+        className={`ag-composer-textarea ${compact ? 'compact' : ''}`}
+        rows={compact ? 2 : 3}
+        placeholder={
+          composerMode === 'planning'
+            ? 'Ask anything, @ to mention agents or files, / for workflows…'
+            : 'Run a direct task in this project…'
+        }
+        value={dockPrompt}
+        onChange={(e) => {
+          onChangePrompt(e.target.value);
+          setDismissedTrigger(null);
+        }}
+        onPaste={handlePaste}
+        onKeyDown={handleKeyDown}
+      />
+
+      {/* Single Clean Antigravity Composer Action Bar */}
+      <div className="kp-ag-composer-bar">
+        <div className="kp-ag-composer-left">
+          <button
+            type="button"
+            className={`kp-ag-control-btn ${openPopover === 'quick' ? 'active' : ''}`}
+            aria-label="Add context or actions"
+            aria-expanded={openPopover === 'quick'}
+            title="Attach files, mention context, study repo, or create agent"
+            onClick={() => setOpenPopover((p) => (p === 'quick' ? null : 'quick'))}
+          >
+            <Plus size={15} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`kp-ag-control-btn ${openPopover === 'mode' ? 'active' : ''}`}
+            aria-label="Execution mode"
+            aria-expanded={openPopover === 'mode'}
+            onClick={() => setOpenPopover((p) => (p === 'mode' ? null : 'mode'))}
+          >
+            <span>{composerMode === 'planning' ? 'Plan' : 'Fast'}</span>
+            <ChevronDown size={12} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`kp-ag-control-btn ${openPopover === 'model' ? 'active' : ''}`}
+            aria-label="Dynamic AI model"
+            aria-expanded={openPopover === 'model'}
+            onClick={() => setOpenPopover((p) => (p === 'model' ? null : 'model'))}
+          >
+            <Cpu size={13} aria-hidden="true" />
+            <span className="ag-picker-truncate">{activeModel?.label || 'Auto (Bench)'}</span>
+            <ChevronDown size={12} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`kp-ag-control-btn ${openPopover === 'permissions' ? 'active' : ''}`}
+            aria-label="Execution permissions"
+            aria-expanded={openPopover === 'permissions'}
+            title={`Permissions: ${activePermission.label}`}
+            onClick={() => setOpenPopover((p) => (p === 'permissions' ? null : 'permissions'))}
+          >
+            <ShieldCheck size={13} aria-hidden="true" />
+            <span className="ag-picker-truncate">{activePermission.shortLabel}</span>
+            <ChevronDown size={12} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`kp-ag-control-btn ${openPopover === 'vertical' || openPopover === 'agent' ? 'active' : ''}`}
+            aria-label="Active agent or specialist"
+            aria-expanded={openPopover === 'vertical' || openPopover === 'agent'}
+            onClick={() => setOpenPopover((p) => (p === 'vertical' ? null : 'vertical'))}
+          >
+            <Bot size={13} aria-hidden="true" />
+            <span className="ag-picker-truncate">
+              {selectedAgent ? selectedAgent.name : activeVertical?.name || 'Auto Specialist'}
+            </span>
+            <ChevronDown size={12} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`kp-ag-control-btn ${openPopover === 'stack' ? 'active' : ''}`}
+            aria-label="Dynamic context stack"
+            aria-expanded={openPopover === 'stack'}
+            title="Toggle active Plugins, MCP Servers, Skills & Brain Rules"
+            onClick={() => setOpenPopover((p) => (p === 'stack' ? null : 'stack'))}
+          >
+            <Plug size={13} aria-hidden="true" />
+            <span className="ag-picker-truncate">Stack ({totalDynamicStackCount})</span>
+          </button>
+        </div>
+
+        <div className="kp-ag-composer-right">
+          {speechCtor && (
+            <button
+              type="button"
+              className={`kp-ag-control-btn ${listening ? 'active' : ''}`}
+              aria-pressed={listening}
+              aria-label={listening ? 'Stop voice dictation' : 'Voice dictation'}
+              title={listening ? 'Stop voice dictation' : 'Voice dictation'}
+              onClick={toggleVoiceDictation}
+            >
+              {listening ? (
+                <MicOff size={14} style={{ color: 'var(--cc-danger)' }} aria-hidden="true" />
+              ) : (
+                <Mic size={14} aria-hidden="true" />
+              )}
+            </button>
+          )}
+
+          {streaming && onStopStream ? (
+            <button
+              type="button"
+              className="kp-ag-send-round is-stop"
+              aria-label="Stop response"
+              title="Stop response"
+              onClick={onStopStream}
+            >
+              <Square size={13} aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="kp-ag-send-round"
+              disabled={busy || !canManage || !dockPrompt.trim()}
+              aria-label="Send message"
+              title="Send message (Ctrl+Enter)"
+            >
+              <ArrowUp size={16} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+    </form>
+  );
+}

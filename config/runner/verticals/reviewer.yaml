@@ -1,0 +1,6 @@
+# Vertical: reviewer
+# Runs code review tasks with the opencode engine.
+engine: opencode
+agent: reviewer
+scope:
+  - ".cache/wt/*"

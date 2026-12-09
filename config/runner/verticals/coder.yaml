@@ -1,0 +1,8 @@
+# Vertical: coder
+# Runs implementation tasks with the opencode engine.
+engine: opencode
+agent: coder
+scope:
+  - ".cache/wt/*"
+env:
+  KEPLER_API_BASE: "http://127.0.0.1:8080"

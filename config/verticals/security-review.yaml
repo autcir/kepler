@@ -1,0 +1,13 @@
+id: security-review
+name: Security review
+engine: opencode
+model_family: opus
+description: Cold, read-only security review of diffs, auth paths and artifact handling. Reports only.
+scope: []
+forbidden_paths:
+  - crates/**
+  - web/**
+  - contracts/**
+  - migrations/**
+acceptance_commands:
+  - gitleaks dir --redact .

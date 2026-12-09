@@ -6,19 +6,24 @@
 
 ## Architecture
 
-Kepler unifies three components into one local-first engineering system:
+Kepler is one repository with three layers that ship together:
 
-| Layer | Repository / Crate | Responsibility |
+| Layer | Path / Crate | Responsibility |
 |---|---|---|
-| **Desktop & Web UI** | `kepler_ui_good` (Electron + React 19) & `web/` | Command Center, Agents Hub, Central Brain, Workspace Editor, Terminal |
+| **Desktop UI** | `desktop/` (Electron + React 19) | Command Center, Agents Hub, Central Brain, Workspace Editor, Terminal |
+| **Web client** | `web/` (Vite + React 19) | The browser workspace on the same `/api/v1` contract |
 | **Control Plane** | `crates/control-plane` (Axum 0.8 + SQLx) | Auth/RBAC, Tenancy, PostgreSQL 16, OpenAPI (`/api/v1`), SSE `Last-Event-ID`, Automations |
 | **Terminal Engine** | `crates/terminal-engine` | PTY (`portable-pty`) & pipe sessions, 1 MiB ring buffer, resize, signal/kill |
 | **Agent Discovery** | `crates/agent-discovery` | `PATH` scanning, `--version` probing, 3-state capability matrix (`supported`/`unsupported`/`unknown`) |
 | **Agent Adapters & Runtime** | `crates/agent-adapters`, `crates/agent-runtime` | Native, protocol, and `generic_cli` adapters; env secret sanitization; kill switch |
+| **Swarm Engine** | `crates/swarm-engine` | Parallel multi-agent swarm on top of `agent-runtime`: DAG plans, git worktrees, verifier |
 | **Knowledge Engine (K12/K20)** | `crates/knowledge-engine` | Rust/TS/JS/Python/SQL Tree-sitter AST, `petgraph` dependency/impact/cycle analysis, `extracted` vs `inferred` edges |
 | **Skills Engine (K13)** | `crates/skills-engine` | `SKILL.md` parser, SHA-256 provenance, review gates, script sandbox, contextual multi-CLI adaptation |
 | **Research & Creative (K15–K18)** | `crates/research-engine`, `crates/creative-engine` | Baseline/candidate experiments, keep/discard gates, deep research evidence ledger, creative briefs |
 | **CLI** | `apps/cli` (`kepler`) | `kepler agents discover` and `kepler agents run` |
+
+`desktop/` and `web/` are separate pnpm workspaces with their own lockfiles, so the two Node
+projects do not share a dependency resolution.
 
 ## Quick Start
 
@@ -49,9 +54,14 @@ pnpm install
 make web
 ```
 
-### 4. Electron Desktop Sidecar (`kepler_ui_good`)
+### 4. Electron Desktop App (`desktop/`)
 
-`kepler-api` supports sidecar mode on loopback (`KEPLER_PORT=0`) with per-launch `KEPLER_DESKTOP_CREDENTIAL` protection (`POST /api/v1/desktop/session`), printing `KEPLER_LISTENING_PORT=<port>` to stdout for Electron `src/main/rustSidecar.ts`.
+```bash
+cd desktop && pnpm install && pnpm dev:electron
+cd desktop && pnpm build:linux      # AppImage, deb, rpm under desktop/dist
+```
+
+`kepler-api` supports sidecar mode on loopback (`KEPLER_PORT=0`) with per-launch `KEPLER_DESKTOP_CREDENTIAL` protection (`POST /api/v1/desktop/session`), printing `KEPLER_LISTENING_PORT=<port>` to stdout.
 
 ## Scheduled Automations & `~/.agents/`
 
@@ -66,6 +76,8 @@ Kepler ships with a PostgreSQL-backed automation scheduler (`migrations/0012_cre
 make check          # fmt, clippy (-D warnings), cargo test --workspace, tsc, vite build, contract-check
 ./scripts/verify-m3.sh        # Clean PostgreSQL 16 end-to-end verification (Auth, SSE Last-Event-ID, Recovery, Kill Switch)
 ./scripts/verify-k12-k20.sh   # Clean PostgreSQL 16 end-to-end verification of the K12-K20 engines
+
+cd desktop && pnpm typecheck && pnpm exec vitest run && pnpm build && pnpm build:electron
 ```
 
 Both verify scripts start their own `kepler-api` on `KEPLER_TEST_PORT` (default 18080 and 18081) and need a reachable PostgreSQL 16 through `DATABASE_URL` (default `postgres://kepler:kepler@127.0.0.1:5433/kepler`).
@@ -75,8 +87,9 @@ CI runs on the self-hosted `soliso-autcir-kepler` runner, because the GitHub-hos
 ## Documentation & Decisions
 
 - [ROADMAP.md](ROADMAP.md) — Consolidated M0–M3 & K12–K20 status
+- [docs/architecture/antigravity-2.39-desktop.md](docs/architecture/antigravity-2.39-desktop.md) — Reverse of the installed Antigravity 2.39.0 desktop app (what is readable, the IPC surface, the unknowns)
 - [docs/architecture/M0-forensic-audit.md](docs/architecture/M0-forensic-audit.md) — Forensic audit of Kepler & Herd
-- [docs/architecture/api-compatibility-matrix.md](docs/architecture/api-compatibility-matrix.md) — `kepler_ui_good` ↔ Rust route matrix
+- [docs/architecture/api-compatibility-matrix.md](docs/architecture/api-compatibility-matrix.md) — Desktop ↔ Rust route matrix
 - [docs/decisions/0006-kepler-consolidation-and-k12-k20.md](docs/decisions/0006-kepler-consolidation-and-k12-k20.md) — Consolidation ADR
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — Open-source attributions and licenses
 

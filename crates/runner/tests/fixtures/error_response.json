@@ -1,0 +1,7 @@
+{
+  "id": "req-pane-get",
+  "error": {
+    "code": "not_found",
+    "message": "pane not found"
+  }
+}

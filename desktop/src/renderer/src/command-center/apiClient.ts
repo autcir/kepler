@@ -1,0 +1,1806 @@
+import type { N8nDraft, WorkflowSummary, WorkflowGraph, WorkflowNodeSpec, WorkflowRun } from "../../../shared/workflows";
+import type { DockerContainer, GitHubWorkspace, McpRegistryEntry, OpenVsxExtension, WorkspaceUpdateInfo } from '../../../shared/workspaceTools';
+import type {
+  ChromeDevToolsMcpStatus,
+  CuratedMcpCatalogItem,
+  CuratedPluginCatalogItem,
+  InstalledMcpServer,
+  InstalledPlugin,
+  JsonHookEvent,
+  KeplerJsonHook,
+  LiveBrowserInspectResult,
+  LiveMarketplaceItem,
+  OfficialMarketSource,
+  RepoStudyReportRecord,
+  SwarmBoardMessage,
+  SwarmSubagentProgress,
+} from '../../../shared/storeCatalog';
+import type {
+  Agent,
+  AgentRun,
+  AgentSkill,
+  Approval,
+  ArtifactComment,
+  AuditEvent,
+  AuditVerifyResult,
+  AuthStatus,
+  AutonomousMandate,
+  BrainResponsibility,
+  BrainSession,
+  BudgetLimit,
+  CapabilityActivationSnapshot,
+  CapabilityRegistryEntry,
+  ClosedLoopWorkflow,
+  CollaborationArtifact,
+  CollaborationArtifactKind,
+  ContinuousEngineeringReport,
+  DaemonRuntimeState,
+  DecisionChallenge,
+  DetectedTechnology,
+  EngineeringVertical,
+  EvidenceKind,
+  EvidenceReference,
+  ExecutionWorkspace,
+  GovernanceDecision,
+  GovernancePolicy,
+  HerdrCliProfile,
+  HerdrControlKey,
+  HerdrDiffSummary,
+  HerdrMachine,
+  HerdrReconcileResult,
+  HerdrRoutingRecommendation,
+  HerdrRuntimeStatus,
+  HerdrSession,
+  HerdrStructuredEvidence,
+  Incident,
+  IndexStatus,
+  IntegrationId,
+  IntegrationPublic,
+  IntelligenceQueryResult,
+  KnowledgeDocument,
+  MandateAutonomyMode,
+  MandateCheckScope,
+  MemoryEntry,
+  ModelBenchmarkRun,
+  ModelComparisonReport,
+  ModelRole,
+  ModelRoute,
+  ModelRouteResolution,
+  OidcProviderPublic,
+  OrchestrationMode,
+  OrchestrationPlan,
+  Organization,
+  OverviewSummary,
+  PolicyEvaluationResult,
+  PortfolioReadinessReport,
+  PortfolioSignal,
+  Project,
+  ProjectContextBundle,
+  ProjectIntelligenceIndex,
+  Repository,
+  ReviewReport,
+  RiskLevel,
+  Role,
+  SchedulerConfig,
+  Task,
+  TaskPriority,
+  Team,
+  TeamInvite,
+  TeamNotification,
+  TelemetrySpan,
+  UserPublic,
+} from '../../../shared/commandCenter';
+
+// Session Bearer token is held strictly in memory (never written to localStorage/sessionStorage).
+let memoryToken: string | null = null;
+
+export function setSessionToken(token: string | null): void {
+  memoryToken = token;
+}
+
+export function getSessionToken(): string | null {
+  return memoryToken;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set('X-Kepler-Client', '1');
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (memoryToken) {
+    headers.set('Authorization', `Bearer ${memoryToken}`);
+  }
+  const desktop = window.yoji?.requestCommandCenter;
+  let status: number;
+  let text: string;
+  if (desktop) {
+    if (init.body != null && typeof init.body !== 'string') throw new Error('Expected a JSON request body');
+    ({ status, text } = await desktop({
+      path,
+      method: init.method ?? 'GET',
+      authorization: headers.get('Authorization'),
+      body: init.body ?? undefined,
+    }));
+  } else {
+    const response = await fetch(`/api/v1${path}`, { ...init, headers, credentials: 'same-origin' });
+    status = response.status;
+    text = await response.text();
+  }
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+  if (status < 200 || status >= 300) {
+    const msg =
+      parsed && typeof parsed === 'object' && 'error' in parsed && typeof (parsed as { error: unknown }).error === 'string'
+        ? (parsed as { error: string }).error
+        : `Request failed (HTTP ${status})`;
+    throw new ApiError(status, msg);
+  }
+  return parsed as T;
+}
+
+export const api = {
+  listWorkflows: () => request<{ nodes: WorkflowNodeSpec[]; workflows: WorkflowSummary[] }>('/workflows'),
+  proposeWorkflow: (projectId: string, brief: string) =>
+    request<{ proposal: { name: string; graph: WorkflowGraph; intervalMinutes?: number; testAvailable: boolean } }>(
+      '/workflows/propose', { method: 'POST', body: JSON.stringify({ projectId, brief }) },
+    ),
+  listN8nBindings: (projectId: string) => request<{ bindings: { key: string; label?: string; testAvailable: boolean }[]; authoring: boolean; generation: boolean; drafts: N8nDraft[] }>(
+    `/workflows/n8n/${encodeURIComponent(projectId)}`,
+  ),
+  createN8nDraft: (projectId: string, name: string, brief?: string) =>
+    request<{ draft: N8nDraft }>(
+      `/workflows/n8n/${encodeURIComponent(projectId)}/draft`, { method: 'POST', body: JSON.stringify({ name, brief }) },
+    ),
+  runN8nDraftSample: (projectId: string, draftId: string, input: string) =>
+    request<{ executionId: string }>(`/workflows/n8n/${encodeURIComponent(projectId)}/draft/${draftId}/sample`, {
+      method: 'POST', body: JSON.stringify({ input }),
+    }),
+  verifyN8nDraft: (projectId: string, draftId: string, executionId: string) =>
+    request<{ draft: N8nDraft }>(`/workflows/n8n/${encodeURIComponent(projectId)}/draft/${draftId}/test`, {
+      method: 'POST', body: JSON.stringify({ executionId }),
+    }),
+  publishN8nDraft: (projectId: string, draftId: string, versionId: string) =>
+    request<{ draft: N8nDraft }>(`/workflows/n8n/${encodeURIComponent(projectId)}/draft/${draftId}/publish`, {
+      method: 'POST', body: JSON.stringify({ versionId }),
+    }),
+  saveWorkflow: (body: { id?: string; projectId: string; revision: number; name: string; graph: WorkflowGraph }) =>
+    request<{ workflow: WorkflowSummary }>('/workflows', { method: 'PUT', body: JSON.stringify(body) }),
+  validateWorkflow: (body: { projectId: string; graph: WorkflowGraph }) =>
+    request<{ nodeCount: number }>('/workflows/validate', { method: 'POST', body: JSON.stringify(body) }),
+  publishWorkflow: (id: string, revision: number) => request<{ workflow: WorkflowSummary }>(`/workflows/${id}/publish`, { method: 'POST', body: JSON.stringify({ revision }) }),
+  workflowRuns: (id: string) => request<{ runs: WorkflowRun[] }>(`/workflows/${id}/runs`),
+  workflowRun: (id: string, runId: string) => request<{ run: WorkflowRun }>(`/workflows/${id}/runs/${runId}`),
+  cancelWorkflowRun: (id: string, runId: string) =>
+    request<{ run: WorkflowRun }>(`/workflows/${id}/runs/${runId}/cancel`, { method: 'POST' }),
+  scheduleWorkflow: (id: string, schedule: { revision: number; intervalMinutes: number; input: string }) =>
+    request<{ workflow: WorkflowSummary }>(`/workflows/${id}/schedule`, {
+      method: 'PUT', body: JSON.stringify(schedule),
+    }),
+  unscheduleWorkflow: (id: string) =>
+    request<{ workflow: WorkflowSummary }>(`/workflows/${id}/schedule`, { method: 'DELETE' }),
+  listMissionWorkflowGrants: (id: string) =>
+    request<{ grants: { id: string; missionId: string; paneId: string }[] }>(`/workflows/${id}/mission-grants`),
+  grantMissionWorkflow: (id: string, missionId: string) =>
+    request<{ grant: { id: string; missionId: string; paneId: string } }>(`/workflows/${id}/mission-grants`, {
+      method: 'POST', body: JSON.stringify({ missionId }),
+    }),
+  revokeMissionWorkflow: (id: string, grantId: string) =>
+    request<{ ok: boolean }>(`/workflows/${id}/mission-grants/${grantId}`, { method: 'DELETE' }),
+  deliverWorkflowRun: (id: string, runId: string) =>
+    request<{ run: WorkflowRun }>(`/workflows/${id}/runs/${runId}/deliver`, { method: 'POST' }),
+  retryWorkflowRun: (id: string, previousId: string, runId: string, resume: boolean) =>
+    request<{ run: WorkflowRun }>(`/workflows/${id}/runs/${previousId}/retry`, {
+      method: 'POST', body: JSON.stringify({ runId, resume }),
+    }),
+  runWorkflow: (id: string, body: { revision: number; mode: 'test' | 'published'; input: string; runId: string; missionSessionId?: string }) =>
+    request<{ run: WorkflowRun }>(`/workflows/${id}/runs`, { method: 'POST', body: JSON.stringify(body) }),
+  openDesktopWorkspace: () => request<{ token: string; user: UserPublic }>('/desktop/session', { method: 'POST' }),
+  searchMcpRegistry: (search: string) => request<{ entries: McpRegistryEntry[] }>(
+    `/desktop/tools/mcp-registry?search=${encodeURIComponent(search)}`,
+  ),
+  searchOpenVsx: (query: string) => request<{ entries: OpenVsxExtension[] }>(`/desktop/tools/open-vsx?search=${encodeURIComponent(query)}`),
+  checkWorkspaceUpdate: () => request<WorkspaceUpdateInfo>('/desktop/tools/updates'),
+  getWorkspaceGitHub: (repo: string) => request<GitHubWorkspace>(`/desktop/tools/github?repo=${encodeURIComponent(repo)}`),
+  getDockerContainers: () => request<{ containers: DockerContainer[] }>('/desktop/tools/docker'),
+  getDockerLogs: (id: string) => request<{ logs: string }>(`/desktop/tools/docker/${encodeURIComponent(id)}/logs`),
+  setDockerContainerState: (id: string, action: 'start' | 'stop') =>
+    request<void>(`/desktop/tools/docker/${encodeURIComponent(id)}/${action}`, { method: 'POST' }),
+  getAuthStatus: () => request<AuthStatus>('/auth/status'),
+  claimWorkspace: (body: { email: string; name: string; password: string; organizationName?: string }) =>
+    request<{ token: string; expiresAt: number; user: UserPublic }>('/auth/claim', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  login: (body: { email: string; password: string }) =>
+    request<{ token: string; expiresAt: number; user: UserPublic }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
+  getMe: () => request<{ user: UserPublic; organization: Organization; teams: Team[] }>('/auth/me'),
+  getOidcProviders: () => request<{ providers: OidcProviderPublic[] }>('/auth/oidc/providers'),
+  startOidcLogin: (provider: 'github' | 'google' | 'okta') =>
+    request<{ ok: boolean; provider: string; authorizeUrl: string; state: string }>(`/auth/oidc/start/${provider}`),
+  listTeamInvites: () => request<{ invites: TeamInvite[] }>('/auth/invites'),
+  createTeamInvite: (body: { email: string; role: Role; ttlHours?: number }) =>
+    request<{ invite: TeamInvite; inviteToken: string }>('/auth/invites', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revokeTeamInvite: (id: string) =>
+    request<{ ok: boolean }>(`/auth/invites/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  acceptTeamInvite: (body: { token: string; name: string; password: string }) =>
+    request<{ token: string; expiresAt: number; user: UserPublic }>('/auth/accept-invite', {
+      method: 'POST',
+      body: JSON.stringify({ inviteToken: body.token, name: body.name, password: body.password }),
+    }),
+  exportGovernanceBackup: () =>
+    request<{ exportedAt: string; schemaVersion: number; redactedSecrets: true; snapshot: Record<string, unknown> }>(
+      '/governance/backup',
+      { method: 'POST' },
+    ),
+
+  getOverview: () => request<OverviewSummary>('/overview'),
+
+  getProjects: () => request<{ projects: Project[] }>('/projects'),
+  createProject: (body: { name: string; key?: string; description?: string; environment?: Project['environment'] }) =>
+    request<{ project: Project }>('/projects', { method: 'POST', body: JSON.stringify(body) }),
+  updateProject: (id: string, body: Partial<Pick<Project, 'name' | 'description' | 'status' | 'environment'>>) =>
+    request<{ project: Project }>(`/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  addProjectMember: (projectId: string, userId: string) =>
+    request<{ project: Project }>(`/projects/${encodeURIComponent(projectId)}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    }),
+  removeProjectMember: (projectId: string, userId: string) =>
+    request<{ project: Project }>(`/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    }),
+  deleteProject: (id: string) =>
+    request<{ ok: boolean }>(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getRepositories: () => request<{ repositories: Repository[] }>('/repositories'),
+  connectRepository: (body: { fullName: string; projectId: string }) =>
+    request<{ repository: Repository }>('/repositories', { method: 'POST', body: JSON.stringify(body) }),
+  syncRepository: (id: string) =>
+    request<{ repository: Repository }>(`/repositories/${encodeURIComponent(id)}/sync`, { method: 'POST' }),
+  disconnectRepository: (id: string) =>
+    request<{ ok: boolean }>(`/repositories/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getTasks: () => request<{ tasks: Task[] }>('/tasks'),
+  createTask: (body: Record<string, unknown>) =>
+    request<{ task: Task }>('/tasks', { method: 'POST', body: JSON.stringify(body) }),
+  updateTask: (id: string, body: Record<string, unknown>) =>
+    request<{ task: Task }>(`/tasks/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteTask: (id: string) =>
+    request<{ ok: boolean }>(`/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getAgents: () => request<{ agents: Agent[] }>('/agents'),
+  registerAgent: (body: Record<string, unknown>) =>
+    request<{ agent: Agent }>('/agents', { method: 'POST', body: JSON.stringify(body) }),
+  updateAgent: (id: string, body: Record<string, unknown>) =>
+    request<{ agent: Agent }>(`/agents/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteAgent: (id: string) =>
+    request<{ ok: boolean }>(`/agents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getRuns: () => request<{ runs: AgentRun[] }>('/runs'),
+  dispatchRun: (body: Record<string, unknown>) =>
+    request<{ run: AgentRun }>('/runs', { method: 'POST', body: JSON.stringify(body) }),
+  stopRun: (id: string) =>
+    request<{ run: AgentRun }>(`/runs/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+
+  getApprovals: () => request<{ approvals: Approval[] }>('/approvals'),
+  createApproval: (body: Record<string, unknown>) =>
+    request<{ approval: Approval }>('/approvals', { method: 'POST', body: JSON.stringify(body) }),
+  decideApproval: (id: string, body: { decision: 'approved' | 'rejected'; note?: string }) =>
+    request<{ approval: Approval }>(`/approvals/${encodeURIComponent(id)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getIncidents: () => request<{ incidents: Incident[] }>('/incidents'),
+  createIncident: (body: Record<string, unknown>) =>
+    request<{ incident: Incident }>('/incidents', { method: 'POST', body: JSON.stringify(body) }),
+  updateIncident: (id: string, body: Record<string, unknown>) =>
+    request<{ incident: Incident }>(`/incidents/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+
+  getNotifications: () => request<{ notifications: TeamNotification[] }>('/notifications'),
+  updateNotification: (id: string, body: { read?: boolean; archived?: boolean }) =>
+    request<{ notification: TeamNotification }>(`/notifications/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  markAllNotificationsRead: () => request<{ ok: boolean }>('/notifications/mark-all-read', { method: 'POST' }),
+
+  getDocuments: () => request<{ documents: KnowledgeDocument[] }>('/documents'),
+  createDocument: (body: Record<string, unknown>) =>
+    request<{ document: KnowledgeDocument }>('/documents', { method: 'POST', body: JSON.stringify(body) }),
+  updateDocument: (id: string, body: Record<string, unknown>) =>
+    request<{ document: KnowledgeDocument }>(`/documents/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteDocument: (id: string) =>
+    request<{ ok: boolean }>(`/documents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getIntegrations: () => request<{ integrations: IntegrationPublic[] }>('/integrations'),
+  configureIntegration: (id: IntegrationId, body: { endpointUrl?: string; secret?: string }) =>
+    request<{ integration: IntegrationPublic }>(`/integrations/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  testIntegration: (id: IntegrationId) =>
+    request<{ ok: boolean; integration: IntegrationPublic }>(`/integrations/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+    }),
+  disconnectIntegration: (id: IntegrationId) =>
+    request<{ integration: IntegrationPublic }>(`/integrations/${encodeURIComponent(id)}/disconnect`, {
+      method: 'POST',
+    }),
+
+  getTeam: () => request<{ organization: Organization; teams: Team[]; members: UserPublic[] }>('/team/members'),
+  addMember: (body: { email: string; name: string; password: string; role: Role }) =>
+    request<{ member: UserPublic }>('/team/members', { method: 'POST', body: JSON.stringify(body) }),
+  updateMember: (id: string, body: { role?: Role; status?: 'active' | 'suspended' }) =>
+    request<{ member: UserPublic }>(`/team/members/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  getPolicies: () => request<{ policies: GovernancePolicy[] }>('/policies'),
+  createPolicy: (body: Record<string, unknown>) =>
+    request<{ policy: GovernancePolicy }>('/policies', { method: 'POST', body: JSON.stringify(body) }),
+  deletePolicy: (id: string) =>
+    request<{ ok: boolean }>(`/policies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getBudgets: () => request<{ budgets: BudgetLimit[] }>('/budgets'),
+  createBudget: (body: Record<string, unknown>) =>
+    request<{ budget: BudgetLimit }>('/budgets', { method: 'POST', body: JSON.stringify(body) }),
+  deleteBudget: (id: string) =>
+    request<{ ok: boolean }>(`/budgets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getAuditLogs: () => request<{ auditLogs: AuditEvent[] }>('/audit-logs'),
+  verifyAuditChain: () => request<AuditVerifyResult>('/audit-logs/verify'),
+
+  // Phase 8 — Engineering Verticals
+  getVerticals: () => request<{ verticals: EngineeringVertical[] }>('/verticals'),
+  getVertical: (id: string) =>
+    request<{
+      vertical: EngineeringVertical;
+      linkedAgents: Agent[];
+      linkedTasks: Task[];
+      linkedPlans: OrchestrationPlan[];
+      linkedMemories: MemoryEntry[];
+    }>(`/verticals/${encodeURIComponent(id)}`),
+  createVertical: (body: Record<string, unknown>) =>
+    request<{ vertical: EngineeringVertical }>('/verticals', { method: 'POST', body: JSON.stringify(body) }),
+  updateVertical: (id: string, body: Record<string, unknown>) =>
+    request<{ vertical: EngineeringVertical }>(`/verticals/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteVertical: (id: string) =>
+    request<{ ok: boolean }>(`/verticals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Phase 8 — Central Brain & Orchestration
+  getBrainContext: (projectId?: string) =>
+    request<{ context: ProjectContextBundle }>(
+      projectId ? `/brain/context?projectId=${encodeURIComponent(projectId)}` : '/brain/context',
+    ),
+  getBrainSessions: () => request<{ sessions: BrainSession[] }>('/brain/sessions'),
+  createBrainSession: (body: { title?: string; projectId?: string }) =>
+    request<{ session: BrainSession }>('/brain/sessions', { method: 'POST', body: JSON.stringify(body) }),
+  deleteBrainSession: (id: string) =>
+    request<{ ok: boolean }>(`/brain/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  sendBrainMessage: (
+    sessionId: string,
+    body: { content: string; projectId?: string; modeHint?: OrchestrationMode; createTasks?: boolean },
+  ) =>
+    request<{
+      session: BrainSession;
+      plan: OrchestrationPlan;
+      approval: Approval | null;
+      memoriesUsed: MemoryEntry[];
+      modelResolution: ModelRouteResolution;
+    }>(`/brain/sessions/${encodeURIComponent(sessionId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getBrainPlans: () => request<{ plans: OrchestrationPlan[] }>('/brain/plans'),
+  addPlanReviewComment: (planId: string, body: Pick<ArtifactComment, 'planRevision' | 'targetKey' | 'targetLabel' | 'body'>) =>
+    request<{ comment: ArtifactComment }>(`/brain/plans/${encodeURIComponent(planId)}/review-comments`, {
+      method: 'POST', body: JSON.stringify(body),
+    }),
+  executeBrainPlan: (planId: string, stepId?: string) =>
+    request<{ plan: OrchestrationPlan; dispatchedRuns: AgentRun[]; runtimeNotice: string }>(
+      `/brain/plans/${encodeURIComponent(planId)}/execute`,
+      { method: 'POST', body: JSON.stringify({ stepId }) },
+    ),
+  attachPlanEvidence: (
+    planId: string,
+    body: { kind: EvidenceKind; title: string; summary: string; url?: string; stepId?: string },
+  ) =>
+    request<{ plan: OrchestrationPlan; evidence: EvidenceReference }>(
+      `/brain/plans/${encodeURIComponent(planId)}/evidence`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  completeBrainPlan: (planId: string) =>
+    request<{ plan: OrchestrationPlan; memoryEntry: MemoryEntry }>(
+      `/brain/plans/${encodeURIComponent(planId)}/complete`,
+      { method: 'POST' },
+    ),
+
+  // Phase 8 — Central Structured Brain Memory
+  getMemoryEntries: (params?: { type?: string; projectId?: string; verticalId?: string; includeInvalidated?: boolean; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.type) qs.set('type', params.type);
+    if (params?.projectId) qs.set('projectId', params.projectId);
+    if (params?.verticalId) qs.set('verticalId', params.verticalId);
+    if (params?.includeInvalidated) qs.set('includeInvalidated', 'true');
+    if (params?.q) qs.set('q', params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ entries: MemoryEntry[] }>(`/memory${suffix}`);
+  },
+  createMemoryEntry: (body: Record<string, unknown>) =>
+    request<{ entry: MemoryEntry }>('/memory', { method: 'POST', body: JSON.stringify(body) }),
+  updateMemoryEntry: (id: string, body: Record<string, unknown>) =>
+    request<{ entry: MemoryEntry; supersededEntry?: MemoryEntry }>(`/memory/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  invalidateMemoryEntry: (id: string, reason: string) =>
+    request<{ entry: MemoryEntry }>(`/memory/${encodeURIComponent(id)}/invalidate`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  // Phase 8 — Configurable Model Router
+  getModelRoutes: () => request<{ routes: ModelRoute[] }>('/model-routes'),
+  createModelRoute: (body: Record<string, unknown>) =>
+    request<{ route: ModelRoute }>('/model-routes', { method: 'POST', body: JSON.stringify(body) }),
+  updateModelRoute: (id: string, body: Record<string, unknown>) =>
+    request<{ route: ModelRoute }>(`/model-routes/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteModelRoute: (id: string) =>
+    request<{ ok: boolean }>(`/model-routes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  resolveModelRoute: (body: { verticalIds?: string[]; taskTypes?: string[]; complexity?: string; requireTools?: boolean }) =>
+    request<ModelRouteResolution>('/model-routes/resolve', { method: 'POST', body: JSON.stringify(body) }),
+
+  // Phase 9 — Project Intelligence & Incremental Indexing
+  getProjectIntelligence: (projectId: string) =>
+    request<{
+      project: { id: string; key: string; name: string };
+      repositories: Array<{
+        id: string;
+        fullName: string;
+        provider: 'github' | 'local';
+        localPath?: string;
+        defaultBranch: string;
+        indexStatus: IndexStatus;
+        lastIndexedAt?: string;
+        indexedCommitSha?: string;
+      }>;
+      indexes: ProjectIntelligenceIndex[];
+      summary: {
+        indexedRepositoryCount: number;
+        totalFilesIndexed: number;
+        totalSymbols: number;
+        totalApiEndpoints: number;
+        totalDatabaseSchemas: number;
+        totalTestSuites: number;
+        totalDebtFindings: number;
+        totalSecurityFindings: number;
+        technologies: DetectedTechnology[];
+      };
+    }>(`/projects/${encodeURIComponent(projectId)}/intelligence`),
+  attachLocalRepository: (body: { projectId: string; localPath?: string; useWorkspaceRoot?: boolean; name?: string }) =>
+    request<{ repository: Repository; alreadyAttached?: boolean }>('/repositories/attach-local', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  async chooseAndAttachLocalRepository(projectId: string) {
+    const editor = window.yoji?.workspaceEditor;
+    const localPath = editor ? await editor.chooseRepository() : undefined;
+    if (localPath === null) return null;
+    return api.attachLocalRepository({ projectId, ...(localPath ? { localPath } : { useWorkspaceRoot: true }) });
+  },
+  indexRepository: (repositoryId: string, excludePatterns?: string[]) =>
+    request<{ repository: Repository; index: ProjectIntelligenceIndex; memoryEntry: MemoryEntry }>(
+      `/repositories/${encodeURIComponent(repositoryId)}/index`,
+      { method: 'POST', body: JSON.stringify({ excludePatterns }) },
+    ),
+  queryProjectIntelligence: (projectId: string, question: string) =>
+    request<IntelligenceQueryResult>(`/projects/${encodeURIComponent(projectId)}/intelligence/query`, {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    }),
+
+  // Phase 9 — Multi-Agent Parallel Execution, Workspaces, Collaboration, Review & Delivery
+  getSchedulerStatus: () =>
+    request<{ config: SchedulerConfig; activeConcurrentSteps: number; availableCapacity: number }>('/brain/scheduler'),
+  updateSchedulerConfig: (body: Partial<SchedulerConfig>) =>
+    request<{ config: SchedulerConfig }>('/brain/scheduler', { method: 'PATCH', body: JSON.stringify(body) }),
+  scheduleBrainPlan: (planId: string) =>
+    request<{
+      plan: OrchestrationPlan;
+      scheduledCount: number;
+      skipped: Array<{ stepId: string; reason: string }>;
+      workspaces: ExecutionWorkspace[];
+      dispatchedRuns: AgentRun[];
+    }>(`/brain/plans/${encodeURIComponent(planId)}/schedule`, { method: 'POST' }),
+  pauseBrainPlan: (planId: string) =>
+    request<{ plan: OrchestrationPlan }>(`/brain/plans/${encodeURIComponent(planId)}/pause`, { method: 'POST' }),
+  resumeBrainPlan: (planId: string) =>
+    request<{ plan: OrchestrationPlan }>(`/brain/plans/${encodeURIComponent(planId)}/resume`, { method: 'POST' }),
+  cancelBrainPlan: (planId: string) =>
+    request<{ plan: OrchestrationPlan }>(`/brain/plans/${encodeURIComponent(planId)}/cancel`, { method: 'POST' }),
+  retryPlanStep: (planId: string, stepId: string) =>
+    request<{ plan: OrchestrationPlan }>(
+      `/brain/plans/${encodeURIComponent(planId)}/steps/${encodeURIComponent(stepId)}/retry`,
+      { method: 'POST' },
+    ),
+  getPlanWorkspaces: (planId: string) =>
+    request<{ workspaces: ExecutionWorkspace[] }>(`/brain/plans/${encodeURIComponent(planId)}/workspaces`),
+  getWorkspaceDiff: (workspaceId: string) =>
+    request<{ workspace: ExecutionWorkspace; changedFiles: string[]; diff: string; status: string; error?: string }>(
+      `/brain/workspaces/${encodeURIComponent(workspaceId)}/diff`,
+    ),
+  cleanupWorkspace: (workspaceId: string) =>
+    request<{ workspace: ExecutionWorkspace }>(`/brain/workspaces/${encodeURIComponent(workspaceId)}`, { method: 'DELETE' }),
+  createPlanArtifact: (
+    planId: string,
+    body: { kind: CollaborationArtifactKind; title: string; summary: string; verticalId?: string; stepId?: string; filePaths?: string[] },
+  ) =>
+    request<{ plan: OrchestrationPlan; artifact: CollaborationArtifact }>(
+      `/brain/plans/${encodeURIComponent(planId)}/artifacts`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  getPlanReviews: (planId: string) =>
+    request<{ reviews: ReviewReport[] }>(`/brain/plans/${encodeURIComponent(planId)}/reviews`),
+  runPlanReview: (planId: string) =>
+    request<{ plan: OrchestrationPlan; review: ReviewReport }>(
+      `/brain/plans/${encodeURIComponent(planId)}/review`,
+      { method: 'POST' },
+    ),
+  decideReview: (reviewId: string, body: { decision: 'approve' | 'reject'; note?: string; githubHead?: { repositoryId: string; branch: string; sha: string } }) =>
+    request<{ review: ReviewReport; plan?: OrchestrationPlan }>(
+      `/brain/reviews/${encodeURIComponent(reviewId)}/decide`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  deliverBrainPlan: (planId: string, body?: { createPullRequest?: boolean; headBranch?: string; repositoryId?: string; prTitle?: string }) =>
+    request<{ plan: OrchestrationPlan; prUrl?: string; prWarning?: string }>(
+      `/brain/plans/${encodeURIComponent(planId)}/deliver`,
+      { method: 'POST', body: JSON.stringify(body ?? {}) },
+    ),
+
+  getBenchBoard: () => request<import('../../../shared/benchBoard').BenchBoard>('/brain/bench'),
+
+  // Phase 10 — Engineering Governor, Policy Authority, Agent Skills, Capability Registry, SBOM & Benchmark
+  getGovernorSummary: () =>
+    request<{
+      decisions: GovernanceDecision[];
+      skills: AgentSkill[];
+      capabilities: CapabilityRegistryEntry[];
+      modelRoutes: ModelRoute[];
+      continuousReports: ContinuousEngineeringReport[];
+      benchmarkRuns: ModelBenchmarkRun[];
+      telemetrySpans: TelemetrySpan[];
+      metrics: {
+        totalDecisions: number;
+        awaitingApproval: number;
+        challengedDecisions: number;
+        approvedSkills: number;
+        quarantinedSkills: number;
+        connectedCapabilities: number;
+        totalCapabilities: number;
+        totalTraces: number;
+      };
+    }>('/governor/summary'),
+  evaluatePolicyProposal: (body: {
+    actorType: 'human' | 'brain' | 'model' | 'agent' | 'continuous_engineering';
+    responsibility: BrainResponsibility;
+    riskLevel: RiskLevel;
+    actionType: string;
+    destructive: boolean;
+    budgetLimitUsd: number;
+    requestedTools: string[];
+    requestedSkillSlugs?: string[];
+    projectId?: string;
+  }) =>
+    request<{ evaluation: PolicyEvaluationResult }>('/governor/policy/evaluate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createGovernorDecision: (body: {
+    title: string;
+    objective: string;
+    responsibility: BrainResponsibility;
+    priority: TaskPriority;
+    scope?: string;
+    projectId?: string;
+    budgetLimitUsd: number;
+    riskLevel: RiskLevel;
+    destructive: boolean;
+    requestedTools: string[];
+    requestedSkillSlugs?: string[];
+    proposedBy?: 'human' | 'brain' | 'model' | 'continuous_engineering';
+    proposedByModelId?: string;
+  }) =>
+    request<{ decision: GovernanceDecision }>('/governor/decisions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  authorizeGovernorDecision: (decisionId: string, body: { decision: 'approve' | 'reject'; note?: string }) =>
+    request<{ decision: GovernanceDecision }>(`/governor/decisions/${encodeURIComponent(decisionId)}/authorize`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  challengeGovernorDecision: (
+    decisionId: string,
+    body: { verticalId: string; category: DecisionChallenge['category']; severity: DecisionChallenge['severity']; objection: string; requiredAction: string },
+  ) =>
+    request<{ decision: GovernanceDecision; challenge: DecisionChallenge }>(
+      `/governor/decisions/${encodeURIComponent(decisionId)}/challenge`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  resolveDecisionChallenge: (decisionId: string, challengeId: string, resolutionNote: string) =>
+    request<{ decision: GovernanceDecision; challenge: DecisionChallenge }>(
+      `/governor/decisions/${encodeURIComponent(decisionId)}/challenges/${encodeURIComponent(challengeId)}/resolve`,
+      { method: 'POST', body: JSON.stringify({ resolutionNote }) },
+    ),
+  ingestAgentSkill: (body: {
+    slug: string;
+    name: string;
+    description?: string;
+    version?: string;
+    category?: string;
+    sourceType?: 'local_skill_md' | 'remote_mcp_extension';
+    sourceUrl?: string;
+    markdownBody: string;
+  }) =>
+    request<{ skill: AgentSkill }>('/governor/skills/ingest', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  reviewAgentSkill: (skillId: string, decision: 'approve' | 'quarantine' | 'deprecate') =>
+    request<{ skill: AgentSkill }>(`/governor/skills/${encodeURIComponent(skillId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    }),
+  proposeSkillUpdate: (skillId: string, body: { proposedVersion: string; rationale: string; markdownDelta: string }) =>
+    request<{ skill: AgentSkill }>(`/governor/skills/${encodeURIComponent(skillId)}/propose-update`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  decideSkillUpdate: (skillId: string, decision: 'approve' | 'reject') =>
+    request<{ skill: AgentSkill }>(`/governor/skills/${encodeURIComponent(skillId)}/decide-update`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    }),
+  updateCapabilityToolPolicy: (capId: string, toolName: string, body: { allowedByPolicy?: boolean; requiresApproval?: boolean }) =>
+    request<{ capability: CapabilityRegistryEntry }>(
+      `/governor/capabilities/${encodeURIComponent(capId)}/tools/${encodeURIComponent(toolName)}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+  runContinuousEngineeringScan: (body?: { projectId?: string; createDecisions?: boolean }) =>
+    request<{ report: ContinuousEngineeringReport; createdDecisions: GovernanceDecision[] }>('/governor/continuous/scan', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  updateModelRoleRoute: (
+    routeId: string,
+    body: { endpointUrl?: string; modelId?: string; toolCallParser?: string; enabled?: boolean; maxReasoningLoops?: number },
+  ) =>
+    request<{ route: ModelRoute }>(`/governor/model-roles/${encodeURIComponent(routeId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  runAutCirBenchmark: (routeId?: string) =>
+    request<{ benchmarkRun: ModelBenchmarkRun }>('/governor/benchmarks/run', {
+      method: 'POST',
+      body: JSON.stringify({ routeId }),
+    }),
+
+  // Phase 11 — Live Autonomous Engineering (Capabilities, Model Comparison, Mandates, Closed-Loop, Daemon)
+  getAutonomousOverview: () =>
+    request<{
+      latestCapabilities: CapabilityActivationSnapshot | null;
+      capabilityHistoryCount: number;
+      otlpConfig: { endpointUrl: string; credentialSource: 'vault' | 'env' | 'none' };
+      modelRoutes: Array<ModelRoute & { hasSecret?: boolean; secretSource?: 'vault' | 'env' | 'none' }>;
+      modelComparisons: ModelComparisonReport[];
+      mandates: AutonomousMandate[];
+      signals: PortfolioSignal[];
+      workflows: ClosedLoopWorkflow[];
+      daemonState: DaemonRuntimeState & { processedIdempotencyKeysCount: number };
+      readiness: PortfolioReadinessReport;
+      defaultMandatePrompt: string;
+    }>('/autonomous/overview'),
+  probeLiveCapabilities: () =>
+    request<{ snapshot: CapabilityActivationSnapshot }>('/autonomous/capabilities/probe', { method: 'POST' }),
+  updateCapabilityCredentials: (body: {
+    targetType: 'model_route' | 'otlp';
+    routeId?: string;
+    endpointUrl?: string;
+    modelId?: string;
+    apiKey?: string;
+    otlpEndpoint?: string;
+    otlpAuthHeader?: string;
+  }) =>
+    request<{ route?: ModelRoute; otlpConfig?: { endpointUrl: string; credentialSource: string } }>(
+      '/autonomous/capabilities/credentials',
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+  addModelCandidate: (body: {
+    name: string;
+    modelId: string;
+    role: ModelRole;
+    endpointUrl?: string;
+    apiKey?: string;
+    toolCallParser?: string;
+  }) =>
+    request<{ route: ModelRoute }>('/autonomous/models/candidates', { method: 'POST', body: JSON.stringify(body) }),
+  compareModelsForRole: (body: { targetRole: ModelRole; routeIds?: string[]; autoSelect?: boolean }) =>
+    request<{ report: ModelComparisonReport; benchmarkRuns: ModelBenchmarkRun[] }>('/autonomous/models/compare', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createAutonomousMandate: (body: {
+    repositoryId: string;
+    title?: string;
+    mandatePrompt?: string;
+    autonomyMode?: MandateAutonomyMode;
+    intervalSeconds?: number;
+    maxCycleBudgetUsd?: number;
+    checks?: MandateCheckScope[];
+  }) =>
+    request<{ mandate: AutonomousMandate }>('/autonomous/mandates', { method: 'POST', body: JSON.stringify(body) }),
+  updateAutonomousMandate: (
+    id: string,
+    body: { status?: 'active' | 'paused'; autonomyMode?: MandateAutonomyMode; intervalSeconds?: number; maxCycleBudgetUsd?: number; resetBudget?: boolean },
+  ) =>
+    request<{ mandate: AutonomousMandate }>(`/autonomous/mandates/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteAutonomousMandate: (id: string) =>
+    request<{ ok: boolean }>(`/autonomous/mandates/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  runMandateCycleNow: (id: string) =>
+    request<{ mandate: AutonomousMandate; newSignals: PortfolioSignal[]; workflows: ClosedLoopWorkflow[]; resumedCount: number; summary: string }>(
+      `/autonomous/mandates/${encodeURIComponent(id)}/run`,
+      { method: 'POST' },
+    ),
+  authorizeClosedLoopWorkflow: (id: string, body: { decision: 'approve' | 'reject'; note?: string }) =>
+    request<{ workflow: ClosedLoopWorkflow }>(`/autonomous/workflows/${encodeURIComponent(id)}/authorize`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  retryClosedLoopWorkflow: (id: string) =>
+    request<{ workflow: ClosedLoopWorkflow }>(`/autonomous/workflows/${encodeURIComponent(id)}/retry`, {
+      method: 'POST',
+    }),
+  controlAutonomousDaemon: (body: { enabled?: boolean; tickIntervalSeconds?: number; action?: 'tick'; forceDue?: boolean }) =>
+    request<{
+      daemonState: DaemonRuntimeState & { processedIdempotencyKeysCount: number };
+      tickResult: {
+        tickAt: string;
+        mandatesEvaluated: number;
+        newSignalsDetected: number;
+        workflowsLaunched: number;
+        workflowsResumed: number;
+        errors: string[];
+      } | null;
+    }>('/autonomous/daemon/control', { method: 'POST', body: JSON.stringify(body) }),
+  triggerCrashRecovery: () =>
+    request<{
+      recovery: { recoveredIds: string[]; exhaustedIds: string[]; summary: string };
+      daemonState: DaemonRuntimeState & { processedIdempotencyKeysCount: number };
+    }>('/autonomous/daemon/recover', { method: 'POST' }),
+
+  // Phase 11 — Herdr Multi-CLI Execution Fabric (Replaceable Provider + Vertical Agent Bindings)
+  getHerdrStatus: () =>
+    request<{
+      runtime: HerdrRuntimeStatus;
+      catalog: HerdrCliProfile[];
+      sessions: HerdrSession[];
+      machines: HerdrMachine[];
+      registeredAgents: Agent[];
+      verticalCliBindings: Record<string, string>;
+      architecture: {
+        brain: string;
+        controlPlane: string;
+        executionFabric: Array<{ id: string; name: string; role: string; replaceable: boolean }>;
+      };
+    }>('/autonomous/herdr/status'),
+  reconcileHerdrSessions: (body?: { machineId?: string; projectId?: string }) =>
+    request<{ result: HerdrReconcileResult; sessions: HerdrSession[] }>('/autonomous/herdr/reconcile', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  getHerdrMachines: () => request<{ machines: HerdrMachine[] }>('/autonomous/herdr/machines'),
+  addHerdrMachine: (body: { label: string; sshHost: string; sshUser?: string; port?: number; registerWithCli?: boolean }) =>
+    request<{ machine: HerdrMachine; cliRegistration?: { ok: boolean; detail: string } }>('/autonomous/herdr/machines', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  probeHerdrMachine: (id: string) =>
+    request<{ machine: HerdrMachine; ok: boolean; detail: string; activePanes: number }>(
+      `/autonomous/herdr/machines/${encodeURIComponent(id)}/probe`,
+      { method: 'POST' },
+    ),
+  deleteHerdrMachine: (id: string) =>
+    request<{ ok: boolean }>(`/autonomous/herdr/machines/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  bindVerticalToHerdrCli: (verticalId: string, cliId: string) =>
+    request<{ verticalId: string; cliId: string; verticalCliBindings: Record<string, string> }>(
+      '/autonomous/herdr/vertical-binding',
+      { method: 'PATCH', body: JSON.stringify({ verticalId, cliId }) },
+    ),
+  registerHerdrCliAgent: (cliId: string) =>
+    request<{ agent: Agent; alreadyRegistered: boolean }>('/autonomous/herdr/register-cli', {
+      method: 'POST',
+      body: JSON.stringify({ cliId }),
+    }),
+  routePlanToHerdr: (planId: string, spawnSessions: boolean, repositoryId?: string) =>
+    request<{ planId: string; recommendations: HerdrRoutingRecommendation[]; createdSessions: HerdrSession[] }>(
+      '/autonomous/herdr/route-plan',
+      { method: 'POST', body: JSON.stringify({ planId, spawnSessions, repositoryId }) },
+    ),
+  spawnHerdrSession: (body: {
+    cliId?: string;
+    agentId?: string;
+    machineId?: string;
+    streamSessionId?: string;
+    projectId?: string;
+    repositoryId?: string;
+    verticalId?: string;
+    planId?: string;
+    stepId?: string;
+    title?: string;
+    initialPrompt?: string;
+    remoteCwd?: string;
+    activeSkillSlugs?: string[];
+    activeMcpIds?: string[];
+    activePluginIds?: string[];
+    budgetLimitUsd?: number;
+    idleTimeoutMinutes?: number;
+    mcp?: { endpoint: string; tools: string[]; bearerTokenEnv?: string };
+  }) =>
+    request<{ session: HerdrSession }>('/autonomous/herdr/sessions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  sendHerdrSessionPrompt: (sessionId: string, input: string | { reviewCommentId: string }) =>
+    request<{ session: HerdrSession; dispatch: { ok: boolean; notInstalled?: boolean; detail: string } }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/send`,
+      { method: 'POST', body: JSON.stringify(typeof input === 'string' ? { prompt: input } : input) },
+    ),
+  sendHerdrKeys: (sessionId: string, key: HerdrControlKey) =>
+    request<{ session: HerdrSession; ok: boolean; detail: string }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/keys`,
+      { method: 'POST', body: JSON.stringify({ key }) },
+    ),
+  splitHerdrPane: (sessionId: string, direction: 'right' | 'down' = 'right') =>
+    request<{ session: HerdrSession; ok: boolean; splitPaneId?: string; detail: string }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/split`,
+      { method: 'POST', body: JSON.stringify({ direction }) },
+    ),
+  respondToMissionMcp: (sessionId: string, tool: string, decision: 'allow' | 'deny') =>
+    request<{ ok: boolean }>(`/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/mcp-approval`, {
+      method: 'POST', body: JSON.stringify({ tool, decision }),
+    }),
+  captureHerdrSessionOutput: (sessionId: string) =>
+    request<{ session: HerdrSession; captureOk: boolean; notInstalled: boolean }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/capture`,
+      { method: 'POST' },
+    ),
+  collectHerdrSessionEvidence: (sessionId: string, planId?: string) =>
+    request<{ session: HerdrSession; evidence: HerdrStructuredEvidence }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/collect-evidence`,
+      { method: 'POST', body: JSON.stringify({ planId }) },
+    ),
+  getHerdrSessionDiff: (sessionId: string) =>
+    request<{ sessionId: string; branchName?: string; diff: HerdrDiffSummary }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/diff`,
+    ),
+  commitHerdrSession: (sessionId: string, message: string) =>
+    request<{ ok: boolean; commitSha?: string; message?: string; session: HerdrSession }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/commit`,
+      { method: 'POST', body: JSON.stringify({ message }) },
+    ),
+  /** G-PUBBLICA: the files that applying the branch would change, with the hash to send back to confirm them. */
+  previewHerdrApply: (sessionId: string) =>
+    request<{
+      ok: boolean;
+      preview: { changes: { path: string; status: string }[]; removed: string[]; hash: string; summary: string };
+    }>(`/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/apply-preview`, { method: 'POST' }),
+  applyHerdrSession: (sessionId: string, confirmChanges?: string) =>
+    request<{ ok: boolean; mergedBranch?: string; targetBranch?: string; session: HerdrSession }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/apply`,
+      { method: 'POST', body: JSON.stringify({ confirmChanges }) },
+    ),
+  openHerdrSessionPr: (sessionId: string, body?: { title?: string; body?: string }) =>
+    request<{ ok: boolean; prUrl: string; prNumber: number; session: HerdrSession }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/open-pr`,
+      { method: 'POST', body: JSON.stringify(body ?? {}) },
+    ),
+  closeHerdrWorktree: (sessionId: string) =>
+    request<{ ok: boolean; session: HerdrSession }>(
+      `/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/close-worktree`,
+      { method: 'POST' },
+    ),
+  stopHerdrSession: (sessionId: string) =>
+    request<{ session: HerdrSession }>(`/autonomous/herdr/sessions/${encodeURIComponent(sessionId)}/stop`, {
+      method: 'POST',
+    }),
+
+  // Phase 12 — SQLite Stats, Streaming LLM Brain, Web-Electron Parity, & Full Agent/Vertical CRUD
+  getStorageStats: () =>
+    request<{
+      storage: { engine: 'sqlite-wal' | 'json-fallback'; dbPath: string; auditRows: number; streamTurns: number };
+      realtime: { connectedClients: number };
+      llm: { geminiConfigured: boolean; configuredModelRoutes: number };
+      vaultKeyMode?: 'persistent' | 'ephemeral';
+      mcpStdioPool?: { activeConnections: number; maxConnections: number; entries: Array<{ serverId: string; command: string; toolCount: number; lastUsedAt: string }> };
+      hostWorkspaceEnabled: boolean;
+    }>('/storage/stats'),
+  getMcpStdioPoolStats: () =>
+    request<{ activeConnections: number; maxConnections: number; entries: Array<{ serverId: string; command: string; toolCount: number; lastUsedAt: string }> }>(
+      '/store/mcp/pool',
+    ),
+  queryWorkspaceCodeIntel: (body: {
+    filePath?: string;
+    line?: number;
+    column?: number;
+    symbol?: string;
+    content?: string;
+    projectId?: string;
+  }) =>
+    request<{
+      symbol: string;
+      definitions: Array<{ path: string; line: number; column: number; kind: string; signature: string }>;
+      hover: { symbol: string; signature: string; documentation?: string; definedIn: string; line: number } | null;
+      suggestions: string[];
+    }>('/workspace/code-intel', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  listStreamTurns: (sessionId: string) =>
+    request<{ turns: ClientRichBrainTurn[]; checkpoints?: ClientBrainCheckpoint[]; telemetry?: ClientSessionTelemetry }>(
+      `/brain/stream/sessions/${encodeURIComponent(sessionId)}/turns`,
+    ),
+
+  attachCurrentWorkspace: (projectId?: string, localPath?: string) =>
+    request<{ repository: Repository; attached: boolean }>('/workspace/attach-current', {
+      method: 'POST',
+      body: JSON.stringify({ projectId, localPath }),
+    }),
+
+  cloneGitHubWorkspace: (url: string, projectId?: string) =>
+    request<{ ok: boolean; repository: Repository }>('/workspace/clone-github', {
+      method: 'POST',
+      body: JSON.stringify({ url, projectId }),
+    }),
+
+  getWorkspaceFiles: (projectId?: string, repositoryId?: string) => {
+    const q = new URLSearchParams();
+    if (projectId) q.set('projectId', projectId);
+    if (repositoryId) q.set('repositoryId', repositoryId);
+    const qs = q.toString();
+    return request<{ attached: boolean; repoFullName?: string; files: Array<{ path: string; size: number }> }>(
+      `/workspace/files${qs ? `?${qs}` : ''}`,
+    );
+  },
+
+  getWorkspaceFile: (path: string, projectId?: string) => {
+    const q = new URLSearchParams({ path });
+    if (projectId) q.set('projectId', projectId);
+    return request<{ path: string; content: string }>(`/workspace/file?${q.toString()}`);
+  },
+
+  applyDiffHunk: (body: {
+    filePath: string;
+    before: string;
+    after: string;
+    projectId?: string;
+    repositoryId?: string;
+    sessionId?: string;
+    turnId?: string;
+    artifactId?: string;
+    hunkId?: string;
+  }) =>
+    request<{ ok: boolean; filePath: string; checkpointId?: string }>('/workspace/file/apply-diff', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateDiffHunkStatus: (body: {
+    sessionId?: string;
+    turnId?: string;
+    artifactId?: string;
+    hunkId: string;
+    status: 'pending' | 'accepted' | 'rejected';
+    checkpointId?: string;
+  }) =>
+    request<{ ok: boolean; updated: boolean; hunkId: string; status: 'pending' | 'accepted' | 'rejected' }>(
+      '/brain/stream/artifacts/hunk-status',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  listSessionCheckpoints: (sessionId: string) =>
+    request<{ checkpoints: ClientBrainCheckpoint[] }>(
+      `/brain/stream/sessions/${encodeURIComponent(sessionId)}/checkpoints`,
+    ),
+
+  restoreCheckpoint: (checkpointId: string, body?: { projectId?: string; truncateThread?: boolean }) =>
+    request<{ ok: boolean; restoredFiles: string[]; truncatedTurns: number; checkpoint: ClientBrainCheckpoint }>(
+      `/brain/stream/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
+      { method: 'POST', body: JSON.stringify(body ?? {}) },
+    ),
+
+  getWorkspaceGitDiff: (projectId?: string) => {
+    const q = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return request<{
+      attached: boolean;
+      repoFullName?: string;
+      branch: string;
+      status: string;
+      diff: string;
+      note?: string;
+    }>(`/workspace/git-diff${q}`);
+  },
+
+  listWorkspaceWorktrees: (projectId?: string) => {
+    const q = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return request<{ attached: boolean; repoFullName?: string; worktrees: ClientGitWorktree[] }>(
+      `/workspace/worktrees${q}`,
+    );
+  },
+
+  createWorkspaceWorktree: (branch: string, projectId?: string) =>
+    request<{ ok: boolean; worktree: ClientGitWorktree }>('/workspace/worktrees', {
+      method: 'POST',
+      body: JSON.stringify({ branch, projectId }),
+    }),
+
+  getWorkspaceWorktreeDiff: (path: string, projectId?: string) => {
+    const q = new URLSearchParams({ path });
+    if (projectId) q.set('projectId', projectId);
+    return request<{ ok: boolean; branch: string; mainBranch: string; status: string; diff: string; commitCount: number }>(
+      `/workspace/worktrees/diff?${q.toString()}`,
+    );
+  },
+
+  mergeWorkspaceWorktree: (path: string, commitMessage?: string, projectId?: string) =>
+    request<{ ok: boolean; mergedBranch: string; mainBranch: string; output: string }>('/workspace/worktrees/merge', {
+      method: 'POST',
+      body: JSON.stringify({ path, commitMessage, projectId }),
+    }),
+
+  removeWorkspaceWorktree: (path: string, projectId?: string) =>
+    request<{ ok: boolean }>('/workspace/worktrees', {
+      method: 'DELETE',
+      body: JSON.stringify({ path, projectId }),
+    }),
+
+  listStreamSessions: () =>
+    request<{ sessions: ClientBrainSessionSummary[] }>('/brain/stream/sessions'),
+
+  searchStreamSessions: (q: string) =>
+    request<{ query: string; sessions: ClientBrainSessionSummary[] }>(
+      `/brain/stream/search?q=${encodeURIComponent(q)}`,
+    ),
+
+  updateStreamSessionMeta: (sessionId: string, body: { title?: string; pinned?: boolean; archived?: boolean }) =>
+    request<{ ok: boolean; sessionId: string }>(`/brain/stream/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  deleteStreamSession: (sessionId: string) =>
+    request<{ ok: boolean; deletedSessionId: string }>(`/brain/stream/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+
+  forkStreamSession: (sessionId: string, title?: string) =>
+    request<{ ok: boolean; sessionId: string; title: string; copiedTurns: number }>(
+      `/brain/stream/sessions/${encodeURIComponent(sessionId)}/fork`,
+      { method: 'POST', body: JSON.stringify({ title }) },
+    ),
+
+  exportAgentYaml: (agentId: string) =>
+    request<{ filename: string; yaml: string }>(`/agents/${encodeURIComponent(agentId)}/export-yaml`),
+
+  importAgentYaml: (yaml: string) =>
+    request<{ agent: Agent }>('/agents/import-yaml', {
+      method: 'POST',
+      body: JSON.stringify({ yaml }),
+    }),
+
+  createWebPtySession: (body?: { projectId?: string; cols?: number; rows?: number }) =>
+    request<{ ok: boolean; session: { id: string; cwdLabel: string; mode: string; createdAt: string } }>(
+      '/workspace/pty/sessions',
+      { method: 'POST', body: JSON.stringify(body ?? {}) },
+    ),
+
+  writeWebPtyInput: (sessionId: string, data: string) =>
+    request<{ ok: boolean }>(`/workspace/pty/sessions/${encodeURIComponent(sessionId)}/input`, {
+      method: 'POST',
+      body: JSON.stringify({ data }),
+    }),
+
+  resizeWebPtySession: (sessionId: string, cols: number, rows: number) =>
+    request<{ ok: boolean }>(`/workspace/pty/sessions/${encodeURIComponent(sessionId)}/resize`, {
+      method: 'POST',
+      body: JSON.stringify({ cols, rows }),
+    }),
+
+  closeWebPtySession: (sessionId: string) =>
+    request<{ ok: boolean }>(`/workspace/pty/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+
+  saveWorkspaceFile: (body: { path: string; content: string; projectId?: string; repositoryId?: string }) =>
+    request<{ ok: boolean; path: string; bytes: number }>('/workspace/file', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  searchWorkspaceFiles: (q: string, projectId?: string) => {
+    const params = new URLSearchParams({ q });
+    if (projectId) params.set('projectId', projectId);
+    return request<{ query: string; matches: Array<{ path: string; line: number; text: string }> }>(
+      `/workspace/search?${params.toString()}`,
+    );
+  },
+
+  execWebShell: (command: string, projectId?: string) =>
+    request<{
+      ok: boolean;
+      command: string;
+      cwd: string;
+      durationMs: number;
+      stdout: string;
+      stderr: string;
+      exitCode?: number;
+    }>('/workspace/shell/exec', {
+      method: 'POST',
+      body: JSON.stringify({ command, projectId }),
+    }),
+
+  // Phase 13 — Unified IDE Store (MCP Servers & Plugins) + Codebase Repo Study -> Central Brain
+  getStoreMcpServers: () =>
+    request<{ servers: InstalledMcpServer[]; curatedCatalog: CuratedMcpCatalogItem[] }>('/store/mcp'),
+  installStoreMcpServer: (body: {
+    curatedSlug?: string;
+    name?: string;
+    slug?: string;
+    description?: string;
+    transport?: 'http' | 'stdio';
+    endpointUrl?: string;
+    command?: string;
+    category?: InstalledMcpServer['category'];
+    tools?: string[];
+    source?: 'curated' | 'registry' | 'custom';
+  }) =>
+    request<{ server: InstalledMcpServer; alreadyInstalled?: boolean }>('/store/mcp', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateStoreMcpServer: (
+    id: string,
+    body: { enabled?: boolean; endpointUrl?: string; command?: string; tools?: string[] },
+  ) =>
+    request<{ server: InstalledMcpServer }>(`/store/mcp/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  probeStoreMcpServer: (id: string) =>
+    request<{ ok: boolean; server: InstalledMcpServer; latencyMs?: number }>(
+      `/store/mcp/${encodeURIComponent(id)}/probe`,
+      { method: 'POST' },
+    ),
+  setStoreMcpSecret: (id: string, secret: string, secretEnvVar?: string) =>
+    request<{ ok: boolean; server: InstalledMcpServer }>(`/store/mcp/${encodeURIComponent(id)}/secret`, {
+      method: 'PUT',
+      body: JSON.stringify({ secret, secretEnvVar }),
+    }),
+  clearStoreMcpSecret: (id: string) =>
+    request<{ ok: boolean; server: InstalledMcpServer }>(`/store/mcp/${encodeURIComponent(id)}/secret`, {
+      method: 'DELETE',
+    }),
+  deleteStoreMcpServer: (id: string) =>
+    request<{ ok: boolean }>(`/store/mcp/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  runWorkspacePluginAction: (body: {
+    action: 'typecheck_workspace' | 'run_file_tests' | 'lint_file' | 'git_blame_file' | 'security_scan_file';
+    filePath?: string;
+    projectId?: string;
+    repositoryId?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      action: string;
+      pluginName: string;
+      filePath?: string;
+      findings: Array<{ line: number; severity: 'high' | 'medium' | 'info'; rule: string; message: string }>;
+      output: string;
+      durationMs: number;
+    }>('/workspace/plugin-action', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getStorePlugins: () =>
+    request<{ plugins: InstalledPlugin[]; curatedCatalog: CuratedPluginCatalogItem[] }>('/store/plugins'),
+  installStorePlugin: (body: {
+    curatedSlug?: string;
+    name?: string;
+    slug?: string;
+    publisher?: string;
+    version?: string;
+    description?: string;
+    category?: InstalledPlugin['category'];
+    capabilities?: string[];
+    source?: InstalledPlugin['source'];
+    docsUrl?: string;
+  }) =>
+    request<{ plugin: InstalledPlugin; alreadyInstalled?: boolean }>('/store/plugins', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateStorePlugin: (id: string, body: { enabled?: boolean; endpointUrl?: string }) =>
+    request<{ plugin: InstalledPlugin }>(`/store/plugins/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  setStorePluginSecret: (id: string, body: { secret: string; secretEnvVar?: string }) =>
+    request<{ ok: boolean; plugin: InstalledPlugin }>(`/store/plugins/${encodeURIComponent(id)}/secret`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  clearStorePluginSecret: (id: string) =>
+    request<{ ok: boolean; plugin: InstalledPlugin }>(`/store/plugins/${encodeURIComponent(id)}/secret`, {
+      method: 'DELETE',
+    }),
+  deleteStorePlugin: (id: string) =>
+    request<{ ok: boolean }>(`/store/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  searchOfficialMarketplace: (params: { source?: OfficialMarketSource; q?: string; live?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params.source) qs.set('source', params.source);
+    if (params.q) qs.set('q', params.q);
+    if (params.live === false) qs.set('live', 'false');
+    return request<{
+      source: OfficialMarketSource;
+      query: string;
+      liveRegistryReachable: boolean;
+      items: LiveMarketplaceItem[];
+    }>(`/store/marketplace/search?${qs.toString()}`);
+  },
+  installMarketplaceSkill: (body: {
+    slug: string;
+    name: string;
+    publisher?: string;
+    description?: string;
+    tags?: string[];
+    rawSkillUrl?: string;
+    markdownBody?: string;
+  }) =>
+    request<{ skill: AgentSkill; fetchedLive: boolean; alreadyInstalled?: boolean }>('/store/marketplace/install-skill', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getStoreHooks: () => request<{ hooks: KeplerJsonHook[] }>('/store/hooks'),
+  createStoreHook: (body: {
+    name: string;
+    description?: string;
+    event: JsonHookEvent;
+    matcher?: string;
+    actionType: KeplerJsonHook['actionType'];
+    targetUrl?: string;
+    note?: string;
+    enabled?: boolean;
+  }) =>
+    request<{ hook: KeplerJsonHook }>('/store/hooks', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateStoreHook: (
+    id: string,
+    body: { enabled?: boolean; matcher?: string; note?: string; targetUrl?: string },
+  ) =>
+    request<{ hook: KeplerJsonHook }>(`/store/hooks/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteStoreHook: (id: string) =>
+    request<{ ok: boolean }>(`/store/hooks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  inspectBrowserUrl: (url: string, options?: { recordSubagent?: boolean }) =>
+    request<{
+      ok: boolean;
+      inspection: LiveBrowserInspectResult;
+      chromeMcp: ChromeDevToolsMcpStatus;
+      subagentSessionId?: string;
+    }>('/browser/inspect', {
+      method: 'POST',
+      body: JSON.stringify({ url, recordSubagent: options?.recordSubagent !== false }),
+    }),
+  getChromeMcpStatus: () => request<{ chromeMcp: ChromeDevToolsMcpStatus }>('/browser/chrome-mcp-status'),
+
+  getRepoStudyReports: () => request<{ reports: RepoStudyReportRecord[] }>('/brain/repo-study'),
+  runRepoStudy: (body: {
+    projectId?: string;
+    repositoryId?: string;
+    githubUrl?: string;
+    autoIngestToBrain?: boolean;
+    deepAiAnalysis?: boolean;
+  }) =>
+    request<{ report: RepoStudyReportRecord; ingestedMemories: MemoryEntry[] }>('/brain/repo-study', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  ingestRepoStudyInsights: (reportId: string, insightIds?: string[]) =>
+    request<{ report: RepoStudyReportRecord; ingestedMemories: MemoryEntry[] }>(
+      `/brain/repo-study/${encodeURIComponent(reportId)}/ingest`,
+      { method: 'POST', body: JSON.stringify({ insightIds }) },
+    ),
+  deleteRepoStudyReport: (reportId: string) =>
+    request<{ ok: boolean }>(`/brain/repo-study/${encodeURIComponent(reportId)}`, { method: 'DELETE' }),
+};
+
+export interface ClientBrainToolTrace {
+  id: string;
+  tool: string;
+  label: string;
+  status: 'running' | 'ok' | 'error';
+  durationMs?: number;
+  summary: string;
+  detail?: string;
+}
+
+export interface ClientBrainDiffHunk {
+  id: string;
+  filePath: string;
+  summary: string;
+  before: string;
+  after: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  checkpointId?: string;
+}
+
+export interface ClientSessionTelemetry {
+  sessionId: string;
+  turnCount: number;
+  toolCallCount: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalDurationMs: number;
+  providers: string[];
+  estimatedCostUsd: number;
+}
+
+export interface ClientBrainArtifact {
+  id: string;
+  kind: 'plan' | 'diff' | 'walkthrough';
+  title: string;
+  summary: string;
+  steps?: Array<{
+    id: string;
+    title: string;
+    verticalCode?: string;
+    cliId?: string;
+    comment?: string;
+    status: 'pending' | 'approved' | 'running' | 'done';
+  }>;
+  diffs?: ClientBrainDiffHunk[];
+}
+
+export interface ClientBrainTurnMetrics {
+  durationMs?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  provider?: string;
+  toolRounds?: number;
+}
+
+export interface ClientBrainCheckpoint {
+  id: string;
+  sessionId: string;
+  turnId?: string;
+  projectId?: string;
+  label: string;
+  files: Array<{ filePath: string; existed: boolean; content: string }>;
+  createdAt: string;
+}
+
+export interface ClientBrainSessionSummary {
+  sessionId: string;
+  lastTurnAt: string;
+  turnCount: number;
+  preview: string;
+  title?: string;
+  pinned: boolean;
+  projectId?: string;
+}
+
+export interface ClientGitWorktree {
+  path: string;
+  head: string;
+  branch: string;
+  isMain: boolean;
+  isKeplerManaged: boolean;
+}
+
+export interface ClientRichBrainTurn {
+  id: string;
+  sessionId: string;
+  projectId?: string;
+  role: 'user' | 'assistant';
+  content: string;
+  thinking?: string;
+  toolCalls: ClientBrainToolTrace[];
+  artifacts: ClientBrainArtifact[];
+  model?: string;
+  verticalId?: string;
+  attachments?: Array<{ name: string; mimeType: string; sizeBytes: number }>;
+  metrics?: ClientBrainTurnMetrics;
+  createdAt: string;
+}
+
+export interface ClientBrainAttachment {
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+  sizeBytes: number;
+}
+
+export interface StreamBrainHandlers {
+  onStart?: (data: { userTurnId: string; assistantTurnId: string; sessionId: string }) => void;
+  onThinking?: (text: string) => void;
+  onToolCall?: (trace: ClientBrainToolTrace) => void;
+  onSwarmSubagent?: (subagent: SwarmSubagentProgress) => void;
+  onSwarmMessage?: (message: SwarmBoardMessage) => void;
+  onDelta?: (text: string) => void;
+  onArtifact?: (artifact: ClientBrainArtifact) => void;
+  onDone?: (turn: ClientRichBrainTurn) => void;
+  onError?: (error: string) => void;
+}
+
+async function readSseStream(
+  response: Response,
+  onFrame: (event: string, data: string) => void,
+): Promise<void> {
+  if (!response.body) return;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sepIdx: number;
+    while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
+      const rawBlock = buffer.slice(0, sepIdx);
+      buffer = buffer.slice(sepIdx + 2);
+      let eventName = 'message';
+      const dataLines: string[] = [];
+      for (const line of rawBlock.split('\n')) {
+        if (line.startsWith(':')) continue;
+        if (line.startsWith('event:')) eventName = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+      }
+      if (dataLines.length > 0) {
+        onFrame(eventName, dataLines.join('\n'));
+      }
+    }
+  }
+}
+
+export async function streamBrainTurn(
+  body: {
+    sessionId: string;
+    prompt: string;
+    projectId?: string;
+    repositoryId?: string;
+    verticalId?: string;
+    agentId?: string;
+    cliId?: string;
+    modelId?: string;
+    routeId?: string;
+    activeSkillSlugs?: string[];
+    activeMcpIds?: string[];
+    activePluginIds?: string[];
+    includeBestPractices?: boolean;
+    mode?: 'plan' | 'execute';
+    swarmReview?: boolean;
+    swarmMode?: boolean;
+    attachments?: ClientBrainAttachment[];
+  },
+  handlers: StreamBrainHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Kepler-Client': '1',
+  };
+  if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+
+  const response = await fetch('/api/v1/brain/stream', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => response.statusText);
+    let msg = text || `Stream failed (HTTP ${response.status})`;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (parsed.error) msg = parsed.error;
+    } catch {
+      // Keep raw text
+    }
+    handlers.onError?.(msg);
+    return;
+  }
+
+  await readSseStream(response, (event, data) => {
+    try {
+      const parsed = JSON.parse(data) as Record<string, unknown>;
+      if (event === 'turn_start') {
+        handlers.onStart?.(parsed as { userTurnId: string; assistantTurnId: string; sessionId: string });
+      } else if (event === 'thinking' && typeof parsed.text === 'string') {
+        handlers.onThinking?.(parsed.text);
+      } else if (event === 'tool_call') {
+        handlers.onToolCall?.(parsed as unknown as ClientBrainToolTrace);
+      } else if (event === 'swarm_subagent') {
+        handlers.onSwarmSubagent?.(parsed as unknown as SwarmSubagentProgress);
+      } else if (event === 'swarm_message') {
+        handlers.onSwarmMessage?.(parsed as unknown as SwarmBoardMessage);
+      } else if (event === 'delta' && typeof parsed.text === 'string') {
+        handlers.onDelta?.(parsed.text);
+      } else if (event === 'artifact') {
+        handlers.onArtifact?.(parsed as unknown as ClientBrainArtifact);
+      } else if (event === 'done' && parsed.turn) {
+        handlers.onDone?.(parsed.turn as ClientRichBrainTurn);
+      } else if (event === 'error' && typeof parsed.error === 'string') {
+        handlers.onError?.(parsed.error);
+      }
+    } catch {
+      // Ignore malformed SSE frame
+    }
+  });
+}
+
+export function connectRealtimeStream(
+  onEvent: (event: { id: string; type: string; timestamp: string; scope?: string }) => void,
+): () => void {
+  let disposed = false;
+  let controller: AbortController | null = null;
+  let retryDelay = 1500;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const connect = async () => {
+    if (disposed) return;
+    controller = new AbortController();
+    const headers: Record<string, string> = { 'X-Kepler-Client': '1' };
+    if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+    try {
+      const res = await fetch('/api/v1/events/stream', {
+        headers,
+        credentials: 'same-origin',
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`SSE HTTP ${res.status}`);
+      retryDelay = 1500;
+      await readSseStream(res, (_event, data) => {
+        try {
+          const parsed = JSON.parse(data) as { id: string; type: string; timestamp: string; scope?: string };
+          if (parsed?.type) onEvent(parsed);
+        } catch {
+          // Ignore invalid JSON
+        }
+      });
+    } catch {
+      // Auto-reconnect with backoff unless disposed
+    }
+    if (!disposed) {
+      timer = setTimeout(() => void connect(), retryDelay);
+      retryDelay = Math.min(15_000, Math.round(retryDelay * 1.6));
+    }
+  };
+
+  void connect();
+  return () => {
+    disposed = true;
+    if (timer) clearTimeout(timer);
+    controller?.abort();
+  };
+}
+
+export function connectWebPtyStream(
+  sessionId: string,
+  handlers: {
+    onReady?: (info: { id: string; cwdLabel: string; mode: string }) => void;
+    onData?: (chunk: string) => void;
+    onExit?: (exitCode: number) => void;
+    onError?: (err: string) => void;
+  },
+): () => void {
+  const controller = new AbortController();
+  const headers: Record<string, string> = { 'X-Kepler-Client': '1' };
+  if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+
+  void (async () => {
+    try {
+      const res = await fetch(`/api/v1/workspace/pty/sessions/${encodeURIComponent(sessionId)}/stream`, {
+        headers,
+        credentials: 'same-origin',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        handlers.onError?.(`Terminal stream error (HTTP ${res.status})`);
+        return;
+      }
+      await readSseStream(res, (event, data) => {
+        try {
+          const parsed = JSON.parse(data) as Record<string, unknown>;
+          if (event === 'ready') {
+            handlers.onReady?.({
+              id: String(parsed.id ?? sessionId),
+              cwdLabel: String(parsed.cwdLabel ?? ''),
+              mode: String(parsed.mode ?? 'shell'),
+            });
+          } else if (event === 'data' && typeof parsed.chunk === 'string') {
+            handlers.onData?.(parsed.chunk);
+          } else if (event === 'exit') {
+            handlers.onExit?.(Number(parsed.exitCode ?? 0));
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      });
+    } catch {
+      // Closed or aborted
+    }
+  })();
+
+  return () => controller.abort();
+}
+
+export function connectWebPtySocket(
+  sessionId: string,
+  handlers: {
+    onReady?: (info: { id: string; cwdLabel: string; mode: string; transport: 'ws' | 'sse' }) => void;
+    onData?: (chunk: string) => void;
+    onExit?: (exitCode: number) => void;
+    onError?: (err: string) => void;
+  },
+): { sendInput: (data: string) => void; resize: (cols: number, rows: number) => void; close: () => void } {
+  let closed = false;
+  let readyReceived = false;
+  let ws: WebSocket | null = null;
+  let sseCleanup: (() => void) | null = null;
+
+  const fallbackToSse = () => {
+    if (closed || sseCleanup) return;
+    sseCleanup = connectWebPtyStream(sessionId, {
+      onReady: (info) => handlers.onReady?.({ ...info, transport: 'sse' }),
+      onData: handlers.onData,
+      onExit: handlers.onExit,
+      onError: handlers.onError,
+    });
+  };
+
+  try {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = `${proto}//${window.location.host}/api/v1/workspace/pty/ws?sessionId=${encodeURIComponent(sessionId)}`;
+    ws = new WebSocket(url);
+
+    ws.addEventListener('open', () => {
+      if (closed || !ws) return;
+      if (memoryToken) {
+        ws.send(JSON.stringify({ type: 'auth', token: memoryToken }));
+      }
+    });
+
+    ws.addEventListener('message', (evt) => {
+      if (closed) return;
+      try {
+        const msg = JSON.parse(String(evt.data ?? '{}')) as Record<string, unknown>;
+        if (msg.type === 'ready') {
+          readyReceived = true;
+          handlers.onReady?.({
+            id: String(msg.id ?? sessionId),
+            cwdLabel: String(msg.cwdLabel ?? ''),
+            mode: String(msg.mode ?? 'node-pty'),
+            transport: 'ws',
+          });
+        } else if (msg.type === 'data' && typeof msg.chunk === 'string') {
+          handlers.onData?.(msg.chunk);
+        } else if (msg.type === 'exit') {
+          handlers.onExit?.(Number(msg.exitCode ?? 0));
+        } else if (msg.type === 'error' && typeof msg.error === 'string') {
+          handlers.onError?.(msg.error);
+        }
+      } catch {
+        // Ignore malformed frame
+      }
+    });
+
+    ws.addEventListener('error', () => {
+      if (!readyReceived && !closed) {
+        try {
+          ws?.close();
+        } catch {
+          // Ignore
+        }
+        ws = null;
+        fallbackToSse();
+      }
+    });
+
+    ws.addEventListener('close', () => {
+      if (!readyReceived && !closed) {
+        ws = null;
+        fallbackToSse();
+      }
+    });
+  } catch {
+    fallbackToSse();
+  }
+
+  return {
+    sendInput: (data: string) => {
+      if (closed) return;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'input', data }));
+      } else {
+        void api.writeWebPtyInput(sessionId, data).catch(() => undefined);
+      }
+    },
+    resize: (cols: number, rows: number) => {
+      if (closed) return;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', cols, rows }));
+      } else {
+        void api.resizeWebPtySession(sessionId, cols, rows).catch(() => undefined);
+      }
+    },
+    close: () => {
+      closed = true;
+      sseCleanup?.();
+      sseCleanup = null;
+      if (ws) {
+        try {
+          ws.close();
+        } catch {
+          // Ignore
+        }
+        ws = null;
+      }
+    },
+  };
+}
