@@ -25,6 +25,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: '2'
+  # soliso's ~/.cargo/config.toml sets rustc-wrapper = sccache for every build of that user. When
+  # its cache server stalled the job waited 10 minutes and failed with "failed to send data to or
+  # receive data from server", which is not a verdict on the code. A cache must never decide a gate.
+  RUSTC_WRAPPER: ''
 
 jobs:
   rust:
