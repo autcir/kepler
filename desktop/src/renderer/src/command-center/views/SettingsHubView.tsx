@@ -86,7 +86,8 @@ export function SettingsHubView({
   onRefresh,
   onToast,
 }: SettingsHubViewProps): ReactElement {
-  const activeMandatesCount = runtime.mandates.filter((m) => m.status === 'active').length;
+  // The server can answer without mandates (an older build, a failed load): the dialog must still open.
+  const activeMandatesCount = (runtime.mandates ?? []).filter((m) => m.status === 'active').length;
 
   const contentBody = (
     <>
@@ -203,7 +204,7 @@ export function SettingsHubView({
                 <div className="cc-kpi">
                   <div className="cc-kpi-label">Active Mandates</div>
                   <div className="cc-kpi-value cc-num">{activeMandatesCount}</div>
-                  <div className="cc-kpi-sub cc-num">{runtime.mandates.length} total configured</div>
+                  <div className="cc-kpi-sub cc-num">{(runtime.mandates ?? []).length} total configured</div>
                 </div>
                 <div className="cc-kpi">
                   <div className="cc-kpi-label">Processed Keys</div>

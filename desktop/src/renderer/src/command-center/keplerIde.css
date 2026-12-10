@@ -4109,7 +4109,8 @@ button.kp-list-row:hover {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  overflow: hidden;
+  /* No overflow hidden here: the conversation menu is a child and would be clipped (and float upward). */
+  overflow: visible;
 }
 
 .kp-ag-topbar-title {

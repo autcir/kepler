@@ -113,6 +113,12 @@ export function AgentsHubView({
     [modelRoutes],
   );
 
+  // The chosen CLI's own models. Empty for a CLI that keeps its picker (opencode, cursor) or takes none.
+  const cliModels = useMemo(
+    () => runtime.herdrCatalog.find((c) => c.id === studioCliId)?.models ?? [],
+    [runtime.herdrCatalog, studioCliId],
+  );
+
   const filteredStudioAgents = useMemo(() => {
     const q = studioSearch.trim().toLowerCase();
     if (!q) return effectiveAgents;
@@ -222,8 +228,9 @@ export function AgentsHubView({
 
       if (launchNow) {
         const spawnRes = await api.spawnHerdrSession({
-          title: `${savedAgent.name} (${savedAgent.model})`,
+          title: `${savedAgent.name} (${studioModel === 'auto' ? savedAgent.preferredCliId || 'default' : studioModel})`,
           cliId: savedAgent.preferredCliId || studioCliId || 'claude-code',
+          model: studioModel && studioModel !== 'auto' ? studioModel : undefined,
           agentId: savedAgent.id,
           projectId: studioProjectId || undefined,
           verticalId: studioVerticalId || undefined,
@@ -561,12 +568,28 @@ export function AgentsHubView({
                       value={studioModel}
                       onChange={(e) => setStudioModel(e.target.value)}
                     >
-                      {dynamicModels.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
+                      {cliModels.length > 0 ? (
+                        <>
+                          <option value="auto">auto (CLI default)</option>
+                          {cliModels.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </>
+                      ) : (
+                        dynamicModels.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))
+                      )}
                     </select>
+                  )}
+                  {cliModels.length > 0 && (
+                    <span className="cc-panel-sub" style={{ fontSize: 11 }}>
+                      Models {studioCliId} accepts on its own command line.
+                    </span>
                   )}
                 </div>
               </div>
@@ -609,7 +632,11 @@ export function AgentsHubView({
                   <select
                     className="cc-select cc-mono"
                     value={studioCliId}
-                    onChange={(e) => setStudioCliId(e.target.value)}
+                    onChange={(e) => {
+                      setStudioCliId(e.target.value);
+                      // A model from the previous CLI does not exist on this one.
+                      setStudioModel('auto');
+                    }}
                   >
                     <option value="">Inherit Vertical</option>
                     {runtime.herdrCatalog.map((cli) => (
@@ -1066,7 +1093,11 @@ export function AgentsHubView({
                     aria-label="Herdr CLI for new parallel pane"
                     className="ag-inline-select cc-mono"
                     value={runtime.gridCliId}
-                    onChange={(e) => runtime.setGridCliId(e.target.value)}
+                    onChange={(e) => {
+                      runtime.setGridCliId(e.target.value);
+                      // The model belongs to the CLI: a pick from the previous CLI does not carry over.
+                      runtime.setGridModel('');
+                    }}
                   >
                     {runtime.herdrCatalog.map((cli) => (
                       <option key={cli.id} value={cli.id}>
@@ -1074,6 +1105,24 @@ export function AgentsHubView({
                       </option>
                     ))}
                   </select>
+                  {(() => {
+                    const models = runtime.herdrCatalog.find((c) => c.id === runtime.gridCliId)?.models ?? [];
+                    if (models.length === 0) return null;
+                    return (
+                      <select
+                        aria-label="Model for the chosen Herdr CLI"
+                        className="ag-inline-select cc-mono"
+                        value={runtime.gridModel || models[0]}
+                        onChange={(e) => runtime.setGridModel(e.target.value)}
+                      >
+                        {models.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  })()}
                   <input
                     aria-label="Initial prompt for new agent pane"
                     className="cc-input"

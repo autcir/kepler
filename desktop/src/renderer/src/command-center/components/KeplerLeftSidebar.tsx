@@ -46,6 +46,7 @@ import type { AutCirThemeDefinition } from '../themes';
 import type { LeftNavGroupKey } from '../workspaceLayout';
 import type { AgentStudioMode } from './AgentVerticalizerModal';
 import type { SettingsHubTab } from '../views/SettingsHubView';
+import { conversationMenuAnchor, type MenuAnchor } from '../menuAnchor';
 
 export interface KeplerLeftSidebarProps {
   open: boolean;
@@ -164,6 +165,7 @@ export function KeplerLeftSidebar({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
 
   const activeSessions = useMemo(
     () => herdrSessions.filter((s) => s.state !== 'stopped'),
@@ -321,12 +323,25 @@ export function KeplerLeftSidebar({
               className="kp-conv-menu-btn"
               aria-label={`Actions for ${item.title}`}
               aria-expanded={menuOpen}
-              onClick={() => setOpenMenuId((cur) => (cur === menuKey ? null : menuKey))}
+              onClick={(e) => {
+                const next = openMenuId === menuKey ? null : menuKey;
+                setOpenMenuId(next);
+                setMenuAnchor(next ? conversationMenuAnchor(e.currentTarget) : null);
+              }}
             >
               <MoreVertical size={13} aria-hidden="true" />
             </button>
             {menuOpen && (
-              <div className="kp-conv-popover" role="menu">
+              <div
+                className="kp-conv-popover"
+                role="menu"
+                data-placement={menuAnchor?.placement ?? 'below'}
+                style={
+                  menuAnchor
+                    ? { position: 'fixed', top: menuAnchor.top, left: menuAnchor.left, minWidth: menuAnchor.minWidth }
+                    : undefined
+                }
+              >
                 {onPinConversation && (
                   <button
                     type="button"

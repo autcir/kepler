@@ -1837,6 +1837,12 @@ export interface HerdrCliProfile {
   notes: string;
   binaryInstalledLocally?: boolean;
   localVersion?: string;
+  /** The models this CLI takes on the command line, first is its default. Empty when it has its own picker. */
+  models?: string[];
+  /** True when the CLI holds a long list of its own and validates whatever model id it is given. */
+  modelsOpen?: boolean;
+  /** How this CLI is told a model: the flag it expects, and how the pair is written. */
+  modelFlag?: { flag: string; style: 'equals' | 'space' | 'config' };
 }
 
 export interface HerdrRuntimeStatus {

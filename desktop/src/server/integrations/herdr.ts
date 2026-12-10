@@ -38,7 +38,19 @@ export const ALLOWED_CONTROL_KEYS: ReadonlySet<HerdrControlKey> = new Set([
   'space',
 ]);
 
-const NATIVE_AGENT_KINDS: Readonly<Record<string, string>> = {
+export const NATIVE_AGENT_KINDS: Readonly<Record<string, string>> = {
+  pi: 'pi',
+  devin: 'devin',
+  agy: 'agy',
+  cline: 'cline',
+  omp: 'omp',
+  mastracode: 'mastracode',
+  kiro: 'kiro',
+  qodercli: 'qodercli',
+  letta: 'letta',
+  maki: 'maki',
+  muse: 'muse',
+  copilot: 'copilot',
   claude: 'claude',
   codex: 'codex',
   opencode: 'opencode',
@@ -132,6 +144,8 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     recommendedVerticalIds: ['v02-backend', 'v01-architecture', 'v06-database'],
     defaultCapabilities: ['full_session_resume', 'multi_file_edit', 'mcp_tools', 'diff_verification'],
     notes: 'Full Herdr integration with session ID tracking, --mcp-config injection, and post-restart resume.',
+    models: ['sonnet', 'opus', 'haiku'],
+    modelFlag: { flag: '--model', style: 'space' },
   },
   {
     id: 'codex-cli',
@@ -142,6 +156,8 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     recommendedVerticalIds: ['v03-frontend', 'v07-qa', 'v02-backend'],
     defaultCapabilities: ['full_session_resume', 'sandbox_exec', 'mcp_tools', 'patch_generation'],
     notes: 'Full Herdr integration with session resume, sandboxed execution, and MCP server injection.',
+    models: ['gpt-5-codex', 'gpt-5', 'o3'],
+    modelFlag: { flag: '-m', style: 'space' },
   },
   {
     id: 'opencode',
@@ -152,6 +168,9 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     recommendedVerticalIds: ['v04-security', 'v09-code-review', 'v02-backend'],
     defaultCapabilities: ['full_session_resume', 'multi_provider_llm', 'mcp_tools', 'security_review'],
     notes: 'Full Herdr integration; strong fit for independent security & code review panes.',
+    models: [],
+    modelFlag: { flag: '-m', style: 'space' },
+    modelsOpen: true,
   },
   {
     id: 'gemini-cli',
@@ -162,6 +181,8 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     recommendedVerticalIds: ['v01-architecture', 'v11-documentation', 'v08-ai-agents'],
     defaultCapabilities: ['full_session_resume', 'long_context_analysis', 'mcp_tools'],
     notes: 'Full Herdr integration with large-context architecture and documentation workflows.',
+    models: ['gemini-3-pro', 'gemini-3-flash'],
+    modelFlag: { flag: '-m', style: 'space' },
   },
   {
     id: 'cursor-agent',
@@ -172,6 +193,9 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     recommendedVerticalIds: ['v03-frontend', 'v10-product-ux'],
     defaultCapabilities: ['full_session_resume', 'ui_refactoring'],
     notes: 'Full Herdr integration with session tracking.',
+    models: [],
+    modelFlag: { flag: '--model', style: 'space' },
+    modelsOpen: true,
   },
   {
     id: 'amp',
@@ -182,16 +206,19 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     recommendedVerticalIds: ['v02-backend', 'v07-qa'],
     defaultCapabilities: ['full_session_resume', 'code_synthesis'],
     notes: 'Full Herdr integration with thread/session resume.',
+    models: [],
+    modelFlag: { flag: '-m', style: 'space' },
   },
   {
     id: 'github-copilot-cli',
     name: 'GitHub Copilot CLI',
-    binary: 'gh',
+    binary: 'copilot',
     supportTier: 'terminal_state_only',
     supportsSessionResume: false,
     recommendedVerticalIds: ['v05-devops', 'v12-release'],
     defaultCapabilities: ['terminal_state_detection', 'gh_workflow_assist'],
     notes: 'Tracked via terminal state detection only (no native Herdr session resume).',
+    models: [],
   },
   {
     id: 'kimi-code-cli',
@@ -202,6 +229,8 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     recommendedVerticalIds: ['v02-backend', 'v08-ai-agents'],
     defaultCapabilities: ['terminal_state_detection'],
     notes: 'Detected via Herdr terminal activity state; session resume not supported.',
+    models: [],
+    modelFlag: { flag: '-m', style: 'space' },
   },
   {
     id: 'qwen-code',
@@ -212,6 +241,8 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     recommendedVerticalIds: ['v02-backend', 'v07-qa'],
     defaultCapabilities: ['terminal_state_detection'],
     notes: 'Detected via Herdr terminal state only.',
+    models: [],
+    modelFlag: { flag: '-m', style: 'space' },
   },
   {
     id: 'hermes-agent',
@@ -222,6 +253,7 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     recommendedVerticalIds: ['v08-ai-agents', 'v05-devops'],
     defaultCapabilities: ['terminal_state_detection'],
     notes: 'Detected via Herdr terminal state only.',
+    models: [],
   },
   {
     id: 'grok-cli',
@@ -232,6 +264,8 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     recommendedVerticalIds: ['v01-architecture'],
     defaultCapabilities: ['terminal_state_detection'],
     notes: 'Detected via Herdr terminal state only.',
+    models: [],
+    modelFlag: { flag: '-m', style: 'space' },
   },
   {
     id: 'droid',
@@ -242,6 +276,7 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     recommendedVerticalIds: ['v05-devops', 'v02-backend'],
     defaultCapabilities: ['terminal_state_detection'],
     notes: 'Detected via Herdr terminal state only.',
+    models: [],
   },
   {
     id: 'kilo-code-cli',
@@ -250,6 +285,119 @@ const HERDR_CLI_DEFINITIONS: Array<Omit<HerdrCliProfile, 'binaryInstalledLocally
     supportTier: 'terminal_state_only',
     supportsSessionResume: false,
     recommendedVerticalIds: ['v03-frontend', 'v09-code-review'],
+    defaultCapabilities: ['terminal_state_detection'],
+    notes: 'Detected via Herdr terminal state only.',
+    models: [],
+  },
+  {
+    id: 'pi',
+    name: 'Pi',
+    binary: 'pi',
+    supportTier: 'terminal_state_only',
+    supportsSessionResume: false,
+    recommendedVerticalIds: ['v02-backend'],
+    defaultCapabilities: ['terminal_state_detection'],
+    notes: 'Detected via Herdr terminal state only.',
+    modelFlag: { flag: '-m', style: 'space' },
+  },
+  {
+    id: 'devin',
+    name: 'Devin',
+    binary: 'devin',
+    supportTier: 'terminal_state_only',
+    supportsSessionResume: false,
+    recommendedVerticalIds: ['v03-frontend'],
+    defaultCapabilities: ['terminal_state_detection'],
+    notes: 'Detected via Herdr terminal state only.',
+  },
+  {
+    id: 'agy',
+    name: 'Antigravity CLI',
+    binary: 'agy',
+    supportTier: 'terminal_state_only',
+    supportsSessionResume: false,
+    recommendedVerticalIds: ['v01-architecture', 'v08-ai-agents'],
+    defaultCapabilities: ['terminal_state_detection'],
+    notes: 'Google Antigravity CLI, detected via Herdr terminal state.',
+    modelFlag: { flag: '--model', style: 'space' },
+  },
+  {
+    id: 'cline',
+    name: 'Cline',
+    binary: 'cline',
+    supportTier: 'terminal_state_only',
+    supportsSessionResume: false,
+    recommendedVerticalIds: ['v02-backend'],
+    defaultCapabilities: ['terminal_state_detection'],
+    notes: 'Detected via Herdr terminal state only.',
+  },
+  {
+    id: 'omp',
+    name: 'Oh My Posh Agent',
+    binary: 'omp',
+    supportTier: 'terminal_state_only',
+    supportsSessionResume: false,
+    recommendedVerticalIds: ['v05-devops'],
+    defaultCapabilities: ['terminal_state_detection'],
+    notes: 'Detected via Herdr terminal state only.',
+  },
+  {
+    id: 'mastracode',
+    name: 'Mastra Code',
+    binary: 'mastracode',
+    supportTier: 'terminal_state_only',
+    supportsSessionResume: false,
+    recommendedVerticalIds: ['v02-backend'],
+    defaultCapabilities: ['terminal_state_detection'],
+    notes: 'Detected via Herdr terminal state only.',
+  },
+  {
+    id: 'kiro',
+    name: 'Kiro',
+    binary: 'kiro',
+    supportTier: 'terminal_state_only',
+    supportsSessionResume: false,
+    recommendedVerticalIds: ['v01-architecture'],
+    defaultCapabilities: ['terminal_state_detection'],
+    notes: 'Detected via Herdr terminal state only.',
+  },
+  {
+    id: 'qodercli',
+    name: 'Qoder CLI',
+    binary: 'qodercli',
+    supportTier: 'terminal_state_only',
+    supportsSessionResume: false,
+    recommendedVerticalIds: ['v03-frontend'],
+    defaultCapabilities: ['terminal_state_detection'],
+    notes: 'Detected via Herdr terminal state only.',
+  },
+  {
+    id: 'letta',
+    name: 'Letta',
+    binary: 'letta',
+    supportTier: 'terminal_state_only',
+    supportsSessionResume: false,
+    recommendedVerticalIds: ['v08-ai-agents'],
+    defaultCapabilities: ['terminal_state_detection'],
+    notes: 'Detected via Herdr terminal state only.',
+  },
+  {
+    id: 'maki',
+    name: 'Maki',
+    binary: 'maki',
+    supportTier: 'terminal_state_only',
+    supportsSessionResume: false,
+    recommendedVerticalIds: ['v07-qa'],
+    defaultCapabilities: ['terminal_state_detection'],
+    notes: 'Detected via Herdr terminal state only.',
+  },
+  {
+    id: 'muse',
+    name: 'Muse',
+    binary: 'muse',
+    supportTier: 'terminal_state_only',
+    supportsSessionResume: false,
+    recommendedVerticalIds: ['v10-product-ux'],
     defaultCapabilities: ['terminal_state_detection'],
     notes: 'Detected via Herdr terminal state only.',
   },
@@ -306,6 +454,30 @@ async function probeHardcodedBinaryAsync(binary: string): Promise<{ installed: b
 
 export function getHerdrCliDefinition(id: string) {
   return HERDR_CLI_DEFINITIONS.find((entry) => entry.id === id);
+}
+
+/**
+ * The CLI arguments that pick a model for a CLI, from the profile's own syntax.
+ * Returns [] when the CLI takes no model flag, when no model was asked for, or when the string is not
+ * a plain model id (so nothing user-supplied becomes a shell-ish argument).
+ */
+export function herdrModelArgs(profileId: string, model?: string | null): string[] {
+  const profile = getHerdrCliDefinition(profileId);
+  if (!profile?.modelFlag || !model) return [];
+  const value = model.trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,120}$/.test(value)) return [];
+  // A CLI with a declared list runs only those: anything else would be a model it does not have.
+  const listed = profile.models ?? [];
+  if (listed.length > 0 && !listed.includes(value)) return [];
+  // A CLI with neither a list nor open validation keeps its own picker: we never guess a flag value.
+  if (listed.length === 0 && !profile.modelsOpen) return [];
+  const { flag, style } = profile.modelFlag;
+  return style === 'equals' ? [`${flag}=${value}`] : [flag, value];
+}
+
+/** The models a Herdr CLI offers, the first being its default. */
+export function herdrCliModels(profileId: string): string[] {
+  return getHerdrCliDefinition(profileId)?.models ?? [];
 }
 
 export function getHerdrCliCatalog(): HerdrCliProfile[] {

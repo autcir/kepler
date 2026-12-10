@@ -62,6 +62,9 @@ export interface MissionRuntimeBridge {
   setGridVerticalId: (verticalId: string) => void;
   gridCliId: string;
   setGridCliId: (cliId: string) => void;
+  /** The model for the chosen CLI; empty means the CLI's default. */
+  gridModel: string;
+  setGridModel: (model: string) => void;
   gridPrompt: string;
   setGridPrompt: (prompt: string) => void;
   broadcastText: string;
