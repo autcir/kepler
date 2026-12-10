@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, State},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     routing::post,
     Json,
 };
@@ -19,6 +19,73 @@ pub fn router() -> axum::Router<AppState> {
             "/api/v1/runs/{run_id}/orders/validate",
             post(validate_orders),
         )
+        .route("/api/v1/runs/{run_id}/dispatch", post(dispatch_run))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct DispatchPayload {
+    /// The orders to run. Each one must pass `POST /orders/validate` first.
+    pub orders: Vec<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DispatchResponse {
+    pub run_id: Uuid,
+    pub tasks: Vec<super::dispatch::DispatchedTask>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/runs/{run_id}/dispatch",
+    tag = "orchestrator",
+    params(("run_id" = Uuid, Path, description = "Run identifier")),
+    request_body = DispatchPayload,
+    responses(
+        (status = 202, description = "Workers started; follow the run event stream", body = DispatchResponse),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 422, description = "An order is invalid, or the run has no repository", body = ApiError)
+    )
+)]
+pub async fn dispatch_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(run_id): Path<Uuid>,
+    Json(payload): Json<DispatchPayload>,
+) -> Result<(StatusCode, Json<DispatchResponse>), ApiError> {
+    guards::ensure_run_access(&state, &headers, run_id).await?;
+
+    if payload.orders.is_empty() {
+        return Err(ApiError::validation("Send at least one order to dispatch."));
+    }
+
+    let mut orders = Vec::with_capacity(payload.orders.len());
+    let mut failures = Vec::new();
+    for (index, text) in payload.orders.iter().enumerate() {
+        match validate_order(text) {
+            Ok(order) => orders.push(order),
+            Err(violations) => {
+                for violation in violations {
+                    failures.push(format!(
+                        "order {}: {} ({})",
+                        index + 1,
+                        violation.message,
+                        violation.rule
+                    ));
+                }
+            }
+        }
+    }
+    if !failures.is_empty() {
+        return Err(ApiError::validation(failures.join(" ")));
+    }
+
+    let tasks = super::dispatch::dispatch_run(&state, run_id, orders).await?;
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(DispatchResponse { run_id, tasks }),
+    ))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

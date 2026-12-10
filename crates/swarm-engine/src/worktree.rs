@@ -36,6 +36,8 @@ pub struct Worktree {
 pub struct WorktreeManager {
     repo: PathBuf,
     root: PathBuf,
+    /// When set, the branch is `{prefix}/{name}` in the root itself, not `swarm/{run}/{name}`.
+    flat_prefix: Option<String>,
 }
 
 impl WorktreeManager {
@@ -43,7 +45,14 @@ impl WorktreeManager {
         Self {
             repo: repo.into(),
             root: root.into(),
+            flat_prefix: None,
         }
+    }
+
+    /// Names branches `{prefix}/{name}`, as the orchestrator does with `work/<name>`.
+    pub fn with_flat_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.flat_prefix = Some(prefix.into());
+        self
     }
 
     pub async fn create(
@@ -54,8 +63,13 @@ impl WorktreeManager {
     ) -> Result<Worktree, WorktreeError> {
         let swarm = short_id(swarm_id);
         let slug = slugify(name);
-        let branch = format!("swarm/{swarm}/{slug}");
-        let path = self.root.join(&swarm).join(&slug);
+        let (branch, path) = match &self.flat_prefix {
+            Some(prefix) => (format!("{prefix}/{slug}"), self.root.join(&slug)),
+            None => (
+                format!("swarm/{swarm}/{slug}"),
+                self.root.join(&swarm).join(&slug),
+            ),
+        };
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -110,6 +124,50 @@ impl WorktreeManager {
         }
         git(&worktree.path, &["commit", "-q", "-m", message]).await?;
         Ok(true)
+    }
+
+    /// Stages and commits exactly the given files, never `git add -A`.
+    pub async fn commit_files(
+        &self,
+        worktree: &Worktree,
+        files: &[String],
+        message: &str,
+    ) -> Result<bool, WorktreeError> {
+        if files.is_empty() {
+            return Ok(false);
+        }
+        let mut args: Vec<&str> = vec!["add", "--"];
+        args.extend(files.iter().map(String::as_str));
+        git(&worktree.path, &args).await?;
+        let status = git(&worktree.path, &["status", "--porcelain"]).await?;
+        if status.trim().is_empty() {
+            return Ok(false);
+        }
+        git(&worktree.path, &["commit", "-q", "-m", message]).await?;
+        Ok(true)
+    }
+
+    /// Files the worker created, modified or deleted since the branch head, before any commit.
+    pub async fn worktree_changes(
+        &self,
+        worktree: &Worktree,
+    ) -> Result<Vec<String>, WorktreeError> {
+        let tracked = git(&worktree.path, &["diff", "--name-only"]).await?;
+        let untracked = git(
+            &worktree.path,
+            &["ls-files", "--others", "--exclude-standard"],
+        )
+        .await?;
+        let mut files: Vec<String> = tracked
+            .lines()
+            .chain(untracked.lines())
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect();
+        files.sort();
+        files.dedup();
+        Ok(files)
     }
 
     /// Files changed between `rev` and the current HEAD.
@@ -231,6 +289,49 @@ mod tests {
         manager.remove(&b, true).await.expect("remove b");
         manager.remove(&a, true).await.expect("remove a");
 
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn flat_prefix_names_the_branch_work_and_commits_only_named_files() {
+        let repo = init_repo();
+        let root = unique_dir("worktrees");
+        let manager = WorktreeManager::new(&repo, &root).with_flat_prefix("work");
+        let swarm = Uuid::new_v4();
+
+        let tree = manager
+            .create(swarm, "greet", "HEAD")
+            .await
+            .expect("create");
+        assert_eq!(tree.branch, "work/greet");
+
+        std::fs::write(tree.path.join("wanted.txt"), "wanted\n").expect("write wanted");
+        std::fs::write(tree.path.join("unwanted.txt"), "unwanted\n").expect("write unwanted");
+        let changed = manager.worktree_changes(&tree).await.expect("changes");
+        assert_eq!(
+            changed,
+            vec!["unwanted.txt".to_string(), "wanted.txt".to_string()]
+        );
+
+        let committed = manager
+            .commit_files(&tree, &["wanted.txt".to_string()], "only wanted")
+            .await
+            .expect("commit");
+        assert!(committed);
+        let status = git(&tree.path, &["status", "--porcelain"])
+            .await
+            .expect("status");
+        assert!(
+            status.contains("?? unwanted.txt"),
+            "unwanted file must stay out"
+        );
+        let shown = git(&tree.path, &["show", "--name-only", "--format=", "HEAD"])
+            .await
+            .expect("show");
+        assert_eq!(shown.trim(), "wanted.txt");
+
+        manager.remove(&tree, true).await.expect("remove");
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&root);
     }

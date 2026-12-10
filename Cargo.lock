@@ -1162,6 +1162,7 @@ dependencies = [
  "kepler-knowledge-engine",
  "kepler-research-engine",
  "kepler-skills-engine",
+ "kepler-swarm-engine",
  "kepler-terminal-engine",
  "rand",
  "serde",
