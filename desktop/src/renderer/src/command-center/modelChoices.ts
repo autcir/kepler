@@ -42,6 +42,22 @@ function routeChoice(route: RouteLike): ModelChoice {
   };
 }
 
+// A CLI offers its bare family aliases ("sonnet"), while a route names the exact API model
+// ("claude-sonnet-5-5"). They are the same model, so the picker keeps the route and its key.
+const CLI_MODEL_FAMILY = /^(sonnet|opus|haiku)$/i;
+
+function routeForCliModel(
+  id: string,
+  byModelId: Map<string, RouteLike>,
+  enabledRoutes: readonly RouteLike[],
+): RouteLike | undefined {
+  const exact = byModelId.get(id);
+  if (exact) return exact;
+  if (!CLI_MODEL_FAMILY.test(id)) return undefined;
+  const family = `claude-${id.toLowerCase()}`;
+  return enabledRoutes.find((route) => route.modelId.toLowerCase().startsWith(family));
+}
+
 export function modelChoicesForCli(profile: HerdrCliProfile | undefined, routes: readonly RouteLike[]): ModelChoices {
   const enabledRoutes = routes.filter((route) => route.enabled);
 
@@ -78,20 +94,25 @@ export function modelChoicesForCli(profile: HerdrCliProfile | undefined, routes:
   // A fixed list: only these ids run, so only these are offered, enriched by a route when one matches.
   if (listed.length > 0) {
     const byModelId = new Map(enabledRoutes.map((route) => [route.modelId, route]));
-    const choices = listed.map((id) => {
-      const route = byModelId.get(id);
-      if (route) return routeChoice(route);
-      return {
-        id,
-        label: id,
-        provider: profile.name,
-        summary: `${profile.name} · ${id}`,
-      } satisfies ModelChoice;
-    });
+    // Auto is the house default and always answers: without it a CLI whose models have no route would
+    // leave the composer with no model it can run at all.
+    const choices: ModelChoice[] = [
+      { id: 'auto', label: 'Auto (Bench)', provider: 'auto', summary: 'Built-in Kepler brain, no route needed' },
+      ...listed.map((id) => {
+        const route = routeForCliModel(id, byModelId, enabledRoutes);
+        if (route) return routeChoice(route);
+        return {
+          id,
+          label: id,
+          provider: profile.name,
+          summary: `${profile.name} · ${id}`,
+        } satisfies ModelChoice;
+      }),
+    ];
     return {
       mode: 'cli-models',
       choices,
-      note: `${profile.name} runs ${choices.length} model${choices.length === 1 ? '' : 's'}.`,
+      note: `${profile.name} runs ${listed.length} model${listed.length === 1 ? '' : 's'}; Auto always answers with the Kepler brain.`,
       needsRoute: false,
     };
   }

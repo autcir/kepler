@@ -56,6 +56,9 @@ import {
   type InstalledMcpServer,
   type InstalledPlugin,
 } from '../../../../shared/storeCatalog';
+
+/** Auto and the built-in Gemini models answer on the built-in key; anything else needs a route. */
+const BUILTIN_RUNNABLE_MODELS = new Set(['auto', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
 import { modelChoiceAfterCliChange, modelChoicesForCli } from '../modelChoices';
 import { switchPopoverKind, togglePopoverKind, type PopoverState } from '../popoverSwitch';
 import {
@@ -376,6 +379,14 @@ export function AntigravityComposer({
     () => dynamicModels.find((m) => m.id === selectedModelId) ?? dynamicModels[0],
     [dynamicModels, selectedModelId],
   );
+
+  // The chat brain runs a model from the CLI's list only when the CLI runs it (Claude Code, subscription)
+  // or a route configures its key. Say so in the pill, so nothing reads as if it were answering when it is not.
+  const runsInClaudeCli = (choice: { id: string }): boolean =>
+    boundProfile?.id === 'claude-code' && (boundProfile.models ?? []).includes(choice.id);
+  const runsOnBuiltin = (choice: { id: string; routeId?: string }): boolean =>
+    !choice.routeId && !BUILTIN_RUNNABLE_MODELS.has(choice.id) && !runsInClaudeCli(choice);
+  const modelFallsBack = activeModel ? runsOnBuiltin(activeModel) : false;
 
   // Changing the CLI drops a model it cannot run, so the composer never shows a selection the CLI would ignore.
   const selectCli = (cliId: string) => {
@@ -911,6 +922,11 @@ export function AntigravityComposer({
                     <strong>{m.label}</strong>
                     <span className="ag-popover-sub">
                       {m.provider} · {m.summary}
+                      {runsOnBuiltin(m)
+                        ? ' · needs its key in Models & Keys'
+                        : runsInClaudeCli(m)
+                          ? ' · runs in Claude Code with your subscription'
+                          : ''}
                     </span>
                   </span>
                 </span>
@@ -1391,10 +1407,18 @@ export function AntigravityComposer({
             className={`kp-ag-control-btn ${popoverKind === 'model' ? 'active' : ''}`}
             aria-label="Dynamic AI model"
             aria-expanded={popoverKind === 'model'}
+            title={
+              modelFallsBack
+                ? `${activeModel?.label} has no key configured. Add it in Settings → Models & Keys; without it this model cannot answer.`
+                : undefined
+            }
             onClick={(event) => togglePopover('model', event.currentTarget)}
           >
             <Cpu size={13} aria-hidden="true" />
-            <span className="ag-picker-truncate">{activeModel?.label || 'Auto (Bench)'}</span>
+            <span className="ag-picker-truncate">
+              {activeModel?.label || 'Auto (Bench)'}
+              {modelFallsBack ? ' · no key' : ''}
+            </span>
             <ChevronDown size={12} aria-hidden="true" />
           </button>
 
