@@ -2304,6 +2304,10 @@ export function MissionControlView({
       onProbeCapabilities={handleProbeCapabilities}
       onOpenAgentStudio={openAgentStudio}
       onOpenMarket={() => onNavigate('plugins', 'main')}
+      onOpenModelSettings={() => {
+        setSettingsDialogTab('models');
+        setSettingsDialogOpen(true);
+      }}
       onOpenRepoStudy={() => onNavigate('plugins', 'skills_rules')}
       onOpenMandateForm={() => onNavigate('automations', 'mandates')}
       onOpenBrowser={(url) => openBrowserPanel(url)}

@@ -52,10 +52,10 @@ import type {
   Repository,
 } from '../../../../shared/commandCenter';
 import {
-  BUILTIN_DYNAMIC_MODELS,
   type InstalledMcpServer,
   type InstalledPlugin,
 } from '../../../../shared/storeCatalog';
+import { modelChoiceAfterCliChange, modelChoicesForCli } from '../modelChoices';
 import {
   detectComposerTrigger,
   filterMentions,
@@ -154,6 +154,7 @@ interface Props {
   onOpenMandateForm: () => void;
   onOpenAgentStudio?: (mode: 'agent' | 'vertical') => void;
   onOpenMarket?: () => void;
+  onOpenModelSettings?: () => void;
   onOpenRepoStudy?: () => void;
   onOpenBrowser?: (url?: string) => void;
 }
@@ -207,6 +208,7 @@ export function AntigravityComposer({
   onOpenMandateForm,
   onOpenAgentStudio,
   onOpenMarket,
+  onOpenModelSettings,
   onOpenRepoStudy,
   onOpenBrowser,
 }: Props): ReactElement {
@@ -358,31 +360,36 @@ export function AntigravityComposer({
     () => agents.find((a) => a.id === selectedAgentId) ?? null,
     [agents, selectedAgentId],
   );
-  const dynamicModels = useMemo(() => {
-    const builtins = BUILTIN_DYNAMIC_MODELS.map((m) => ({
-      id: m.id,
-      label: m.label,
-      provider: m.provider,
-      summary: m.summary,
-      routeId: undefined as string | undefined,
-    }));
-    const seen = new Set(builtins.map((b) => b.id));
-    const extras = modelRoutes
-      .filter((r) => r.enabled && !seen.has(r.modelId))
-      .map((r) => ({
-        id: r.modelId,
-        label: r.name,
-        provider: r.provider,
-        summary: `${r.modelId} · ${r.role}`,
-        routeId: r.id,
-      }));
-    return [...builtins, ...extras];
-  }, [modelRoutes]);
+  // The models this CLI can really run: its own list, or the configured routes, or none. Never all of them.
+  const modelChoices = useMemo(() => modelChoicesForCli(boundProfile, modelRoutes ?? []), [boundProfile, modelRoutes]);
+  const dynamicModels = modelChoices.choices;
 
   const activeModel = useMemo(
     () => dynamicModels.find((m) => m.id === selectedModelId) ?? dynamicModels[0],
     [dynamicModels, selectedModelId],
   );
+
+  // Changing the CLI drops a model it cannot run, so the composer never shows a selection the CLI would ignore.
+  const selectCli = (cliId: string) => {
+    const nextProfile = herdrCatalog.find((c) => c.id === cliId);
+    const nextChoices = modelChoicesForCli(nextProfile, modelRoutes ?? []);
+    const next = modelChoiceAfterCliChange(nextChoices, selectedModelId);
+    if (next?.id !== selectedModelId) onChangeModelId?.(next?.id ?? '', next?.routeId);
+    onChangeCliId(cliId);
+  };
+
+  // "Installed" is what the probe can prove: the binary exists. Sign-in is not checked, so it is not claimed.
+  const cliStateLabel = (cli: HerdrCliProfile) => {
+    if (!cli.binaryInstalledLocally) return 'Not installed';
+    const version = cli.localVersion ? ` ${cli.localVersion}` : '';
+    const models =
+      (cli.models?.length ?? 0) > 0
+        ? `${cli.models?.length} models`
+        : cli.modelsOpen
+          ? 'open model list'
+          : 'own model picker';
+    return `Installed${version} · sign-in unverified · ${models}`;
+  };
 
   const activePermission = useMemo(
     () => PERMISSION_OPTIONS.find((p) => p.id === permissionMode) ?? PERMISSION_OPTIONS[1],
@@ -524,7 +531,7 @@ export function AntigravityComposer({
     onChangePrompt(nextText);
     setDismissedTrigger(null);
     if (item.kind === 'vertical' && item.id) onChangeVerticalId(item.id);
-    else if (item.kind === 'cli' && item.id) onChangeCliId(item.id);
+    else if (item.kind === 'cli' && item.id) selectCli(item.id);
     else if (item.kind === 'repo' && item.id) onSelectRepoId(item.id);
     textareaRef.current?.focus();
   };
@@ -886,8 +893,9 @@ export function AntigravityComposer({
         <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 60 }} role="menu" aria-label="Select AI model">
           <div className="ag-popover-head">
             <span>Model Router ({dynamicModels.length})</span>
-            <span className="cc-mono">Live</span>
+            <span className="cc-mono">{modelChoices.mode === 'cli-models' ? 'CLI list' : modelChoices.mode === 'open-models' ? 'Open list' : modelChoices.mode === 'own-picker' ? 'CLI picks' : 'All routes'}</span>
           </div>
+          <div className="ag-popover-sub" style={{ padding: '0 8px 6px' }}>{modelChoices.note}</div>
           {dynamicModels.map((m) => {
             const active = m.id === activeModel?.id;
             return (
@@ -913,6 +921,24 @@ export function AntigravityComposer({
               </button>
             );
           })}
+          {modelChoices.needsRoute && onOpenModelSettings && (
+            <button
+              type="button"
+              className="ag-popover-item"
+              onClick={() => {
+                setOpenPopover(null);
+                onOpenModelSettings();
+              }}
+            >
+              <span className="ag-popover-item-left">
+                <Cpu size={13} />
+                <span>
+                  <strong>Configure a route in Models &amp; Keys</strong>
+                  <span className="ag-popover-sub">This CLI has no model configured yet</span>
+                </span>
+              </span>
+            </button>
+          )}
           {herdrCatalog.length > 0 && (
             <>
               <div className="ag-popover-head" style={{ marginTop: 6 }}>
@@ -1150,7 +1176,7 @@ export function AntigravityComposer({
                 type="button"
                 className={`ag-popover-item ${active ? 'active' : ''}`}
                 onClick={() => {
-                  onChangeCliId(cli.id);
+                  selectCli(cli.id);
                   setOpenPopover(null);
                 }}
               >
@@ -1159,8 +1185,7 @@ export function AntigravityComposer({
                   <span>
                     <strong className="cc-mono" style={{ fontSize: 12 }}>{cli.name}</strong>
                     <span className="ag-popover-sub">
-                      {cli.supportsSessionResume ? 'Session Resume' : 'Terminal'} ·{' '}
-                      {cli.binaryInstalledLocally ? `Ready` : cli.binary}
+                      {cli.supportsSessionResume ? 'Session Resume' : 'Terminal'} · {cliStateLabel(cli)}
                     </span>
                   </span>
                 </span>
