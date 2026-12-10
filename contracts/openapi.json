@@ -3421,6 +3421,78 @@
         }
       }
     },
+    "/api/v1/runs/{run_id}/orders/validate": {
+      "post": {
+        "tags": [
+          "orchestrator"
+        ],
+        "operationId": "validate_orders",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "description": "Run identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateOrdersPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verdict for each order; dispatch only when `valid` is true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateOrdersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/runs/{run_id}/tasks": {
       "post": {
         "tags": [
@@ -6743,6 +6815,66 @@
           }
         }
       },
+      "OrderVerdict": {
+        "type": "object",
+        "required": [
+          "index",
+          "goal",
+          "files",
+          "steps",
+          "check",
+          "valid",
+          "violations"
+        ],
+        "properties": {
+          "check": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "goal": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderViolation"
+            }
+          }
+        }
+      },
+      "OrderViolation": {
+        "type": "object",
+        "required": [
+          "rule",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string",
+            "description": "The rule that was broken, stable enough to assert on."
+          }
+        }
+      },
       "Organization": {
         "type": "object",
         "required": [
@@ -7647,6 +7779,40 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "ValidateOrdersPayload": {
+        "type": "object",
+        "required": [
+          "orders"
+        ],
+        "properties": {
+          "orders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The order texts, exactly as the orchestrator wrote them."
+          }
+        }
+      },
+      "ValidateOrdersResponse": {
+        "type": "object",
+        "required": [
+          "valid",
+          "orders"
+        ],
+        "properties": {
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderVerdict"
+            }
+          },
+          "valid": {
+            "type": "boolean",
+            "description": "True only when every order can be dispatched."
           }
         }
       },

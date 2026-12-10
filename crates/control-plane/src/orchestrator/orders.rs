@@ -1,0 +1,489 @@
+//! The order: the contract the orchestrator hands to one worker.
+//!
+//! An order has no choices. It names the model, the kind of work, the only files the worker may
+//! touch, the files it must read first, one goal, numbered steps and the checks that prove it.
+//! [`validate_order`] refuses an order that leaves a decision to the worker or that breaks the
+//! shape, so a weak worker never receives an ambiguous mandate.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// The kinds of work an order can ask for.
+pub const ORDER_KINDS: [&str; 4] = ["file", "agent", "review", "3d"];
+
+/// Phrases that leave a decision to the worker instead of deciding it here.
+pub const CHOICE_WORDS: [&str; 5] = [
+    "consider",
+    "if you want",
+    "choose",
+    "eventually",
+    "evaluate",
+];
+
+/// Source file suffixes used to tell a path from a symbol in a step.
+const SOURCE_SUFFIXES: [&str; 9] = [
+    ".rs", ".ts", ".tsx", ".js", ".jsx", ".sql", ".md", ".yaml", ".toml",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Order {
+    pub model: String,
+    pub kind: String,
+    pub files: Vec<String>,
+    pub read: Vec<String>,
+    pub goal: String,
+    pub steps: Vec<String>,
+    pub check: Vec<String>,
+}
+
+impl Order {
+    /// The order as the worker receives it: the goal, the steps and the checks, in that order.
+    pub fn mandate(&self) -> String {
+        let mut out = format!("GOAL: {}\n", self.goal);
+        for (index, step) in self.steps.iter().enumerate() {
+            out.push_str(&format!("{}. {}\n", index + 1, step));
+        }
+        out.push_str("\nCHECK:\n");
+        for check in &self.check {
+            out.push_str(&format!("- {check}\n"));
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct OrderViolation {
+    /// The rule that was broken, stable enough to assert on.
+    pub rule: String,
+    pub message: String,
+}
+
+impl OrderViolation {
+    fn new(rule: &str, message: impl Into<String>) -> Self {
+        Self {
+            rule: rule.to_string(),
+            message: message.into(),
+        }
+    }
+}
+
+/// Parses the shape of section 2.1: front matter between `---`, then `GOAL:`, numbered steps and
+/// `CHECK:`. The parser is strict about the delimiters and lenient about the rest, so every
+/// problem is reported by [`validate_order`] with a rule name instead of stopping at the first.
+pub fn parse_order(text: &str) -> Result<Order, OrderViolation> {
+    let normalized = text.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized.lines().collect();
+    let start = lines
+        .iter()
+        .position(|line| !line.trim().is_empty())
+        .ok_or_else(|| OrderViolation::new("shape", "The order is empty."))?;
+    if lines[start].trim() != "---" {
+        return Err(OrderViolation::new(
+            "shape",
+            "The order must start with the front matter delimiter `---`.",
+        ));
+    }
+    let end = lines[start + 1..]
+        .iter()
+        .position(|line| line.trim() == "---")
+        .map(|offset| start + 1 + offset)
+        .ok_or_else(|| {
+            OrderViolation::new(
+                "shape",
+                "The front matter is not closed with a second `---`.",
+            )
+        })?;
+
+    let mut model = String::new();
+    let mut kind = String::new();
+    let mut files: Vec<String> = Vec::new();
+    let mut read: Vec<String> = Vec::new();
+    let mut current_key = "";
+
+    for line in &lines[start + 1..end] {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("- ") {
+            match current_key {
+                "files" => files.push(strip_quotes(rest)),
+                "read" => read.push(strip_quotes(rest)),
+                _ => {}
+            }
+            continue;
+        }
+        let Some((key, value)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = strip_quotes(value.trim());
+        current_key = key;
+        match key {
+            "model" => model = value,
+            "kind" => kind = value,
+            "files" | "read" if !value.is_empty() => {
+                let list = if key == "files" {
+                    &mut files
+                } else {
+                    &mut read
+                };
+                // A one-line list is written as `files: [a, b]`; accept it.
+                if value.starts_with('[') {
+                    for item in value.trim_matches(['[', ']']).split(',') {
+                        let item = strip_quotes(item.trim());
+                        if !item.is_empty() {
+                            list.push(item);
+                        }
+                    }
+                } else {
+                    list.push(value);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut goal = String::new();
+    let mut steps: Vec<String> = Vec::new();
+    let mut check: Vec<String> = Vec::new();
+    let mut in_check = false;
+
+    for line in &lines[end + 1..] {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("GOAL:") {
+            goal = rest.trim().to_string();
+            continue;
+        }
+        if trimmed == "CHECK:" {
+            in_check = true;
+            continue;
+        }
+        if in_check {
+            if let Some(item) = trimmed.strip_prefix("- ") {
+                check.push(item.trim().to_string());
+            } else {
+                // A continuation of the previous check.
+                if let Some(last) = check.last_mut() {
+                    last.push(' ');
+                    last.push_str(trimmed);
+                }
+            }
+            continue;
+        }
+        if let Some(step) = numbered_step(trimmed) {
+            steps.push(step);
+        } else if let Some(last) = steps.last_mut() {
+            // A continuation of the previous step, such as a pasted error.
+            last.push(' ');
+            last.push_str(trimmed);
+        }
+    }
+
+    Ok(Order {
+        model,
+        kind,
+        files,
+        read,
+        goal,
+        steps,
+        check,
+    })
+}
+
+/// Parses and validates in one call. The first error is a shape error; the rest are rule breaks.
+pub fn validate_order(text: &str) -> Result<Order, Vec<OrderViolation>> {
+    let order = parse_order(text).map_err(|violation| vec![violation])?;
+    let mut violations = Vec::new();
+
+    if order.model.trim().is_empty() {
+        violations.push(OrderViolation::new(
+            "model",
+            "The order does not name the model that runs it.",
+        ));
+    }
+    if order.kind.trim().is_empty() {
+        violations.push(OrderViolation::new(
+            "kind",
+            "The order does not name its kind: file, agent, review or 3d.",
+        ));
+    } else if !ORDER_KINDS.contains(&order.kind.trim()) {
+        violations.push(OrderViolation::new(
+            "kind",
+            format!(
+                "Unknown kind \"{}\": use one of {}.",
+                order.kind.trim(),
+                ORDER_KINDS.join(", ")
+            ),
+        ));
+    }
+    if order.files.is_empty() {
+        violations.push(OrderViolation::new(
+            "files",
+            "The order has no file perimeter: list the only files the worker may touch.",
+        ));
+    }
+    if order.goal.trim().is_empty() {
+        violations.push(OrderViolation::new(
+            "goal",
+            "The order has no `GOAL:` line.",
+        ));
+    }
+    if order.steps.is_empty() {
+        violations.push(OrderViolation::new(
+            "steps",
+            "The order has no numbered step.",
+        ));
+    }
+    if order.check.is_empty() {
+        violations.push(OrderViolation::new(
+            "check",
+            "The order has no `CHECK:` item: nothing would prove the work.",
+        ));
+    }
+
+    // One step names exactly one file of the perimeter. A step that names none, or two, leaves
+    // the worker to decide where the work goes.
+    for (index, step) in order.steps.iter().enumerate() {
+        let referenced: Vec<&str> = order
+            .files
+            .iter()
+            .map(String::as_str)
+            .filter(|file| step.contains(file))
+            .collect();
+        if referenced.len() != 1 {
+            violations.push(OrderViolation::new(
+                "step_file",
+                format!(
+                    "Step {} names {} files of the perimeter; it must name exactly one.",
+                    index + 1,
+                    referenced.len()
+                ),
+            ));
+        }
+    }
+
+    // A path written in a step must be one the order gave: either writable or read-only.
+    let declared: Vec<&str> = order
+        .files
+        .iter()
+        .chain(order.read.iter())
+        .map(String::as_str)
+        .collect();
+    for (index, step) in order.steps.iter().enumerate() {
+        for token in backticked(step) {
+            if !looks_like_path(token) || declared.contains(&token) {
+                continue;
+            }
+            violations.push(OrderViolation::new(
+                "undeclared_path",
+                format!(
+                    "Step {} names `{}`, which is neither in `files` nor in `read`.",
+                    index + 1,
+                    token
+                ),
+            ));
+        }
+    }
+
+    for word in CHOICE_WORDS {
+        let mut found = false;
+        let mut collect = |text: &str| {
+            if contains_word(text, word) {
+                found = true;
+            }
+        };
+        collect(&order.goal);
+        for step in &order.steps {
+            collect(step);
+        }
+        for check in &order.check {
+            collect(check);
+        }
+        if found {
+            violations.push(OrderViolation::new(
+                "choice",
+                format!(
+                    "The order leaves a choice with \"{word}\": decide it here and state the answer."
+                ),
+            ));
+        }
+    }
+
+    if violations.is_empty() {
+        Ok(order)
+    } else {
+        Err(violations)
+    }
+}
+
+fn numbered_step(line: &str) -> Option<String> {
+    let (number, rest) = line.split_once('.')?;
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    Some(rest.to_string())
+}
+
+fn strip_quotes(value: &str) -> String {
+    value
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim()
+        .to_string()
+}
+
+fn backticked(text: &str) -> Vec<&str> {
+    text.split('`')
+        .enumerate()
+        .filter(|(index, _)| index % 2 == 1)
+        .map(|(_, token)| token.trim())
+        .filter(|token| !token.is_empty())
+        .collect()
+}
+
+fn looks_like_path(token: &str) -> bool {
+    if token.contains('/') {
+        return true;
+    }
+    let lower = token.to_ascii_lowercase();
+    SOURCE_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix))
+}
+
+fn contains_word(haystack: &str, needle: &str) -> bool {
+    let haystack = haystack.to_ascii_lowercase();
+    if needle.contains(' ') {
+        return haystack.contains(needle);
+    }
+    haystack
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| word == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALID: &str = r#"---
+model: opencode/nemotron-3-nano
+kind: file
+files:
+  - src/greet.rs
+  - src/greet_test.rs
+read: src/lib.rs
+---
+GOAL: `greet` returns the name it is given.
+1. Create `src/greet.rs` with `pub fn greet(name: &str) -> String`.
+2. In `src/greet_test.rs` write one test that calls `greet("ciro")`.
+CHECK:
+- `greet` is exported from `src/greet.rs`.
+- The test in `src/greet_test.rs` passes.
+"#;
+
+    fn rules(violations: &[OrderViolation]) -> Vec<&str> {
+        violations.iter().map(|v| v.rule.as_str()).collect()
+    }
+
+    #[test]
+    fn accepts_a_complete_order() {
+        let order = validate_order(VALID).expect("valid order");
+        assert_eq!(order.model, "opencode/nemotron-3-nano");
+        assert_eq!(order.kind, "file");
+        assert_eq!(order.files.len(), 2);
+        assert_eq!(order.read, vec!["src/lib.rs"]);
+        assert_eq!(order.steps.len(), 2);
+        assert_eq!(order.check.len(), 2);
+        assert!(order.mandate().contains("CHECK:"));
+    }
+
+    #[test]
+    fn rejects_an_order_without_a_numbered_step() {
+        let text = VALID
+            .replace(
+                "1. Create `src/greet.rs` with `pub fn greet(name: &str) -> String`.",
+                "Create the function.",
+            )
+            .replace(
+                "2. In `src/greet_test.rs` write one test that calls `greet(\"ciro\")`.",
+                "Write the test.",
+            );
+        let violations = validate_order(&text).expect_err("no numbered step");
+        assert!(rules(&violations).contains(&"steps"));
+    }
+
+    #[test]
+    fn rejects_an_order_without_check() {
+        let text = VALID.split("CHECK:").next().expect("head");
+        let violations = validate_order(text).expect_err("no check");
+        assert!(rules(&violations).contains(&"check"));
+    }
+
+    #[test]
+    fn rejects_every_choice_leaving_word() {
+        for word in CHOICE_WORDS {
+            let text = VALID.replace(
+                "GOAL: `greet` returns the name it is given.",
+                &format!("GOAL: {word} what `greet` does."),
+            );
+            let violations = validate_order(&text).expect_err("choice word");
+            assert!(
+                rules(&violations).contains(&"choice"),
+                "{word} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_step_that_names_no_file_or_two() {
+        let none = VALID.replace(
+            "1. Create `src/greet.rs` with `pub fn greet(name: &str) -> String`.",
+            "1. Write the function.",
+        );
+        assert!(rules(&validate_order(&none).expect_err("no file")).contains(&"step_file"));
+
+        let two = VALID.replace(
+            "1. Create `src/greet.rs` with `pub fn greet(name: &str) -> String`.",
+            "1. Create `src/greet.rs` and `src/greet_test.rs`.",
+        );
+        assert!(rules(&validate_order(&two).expect_err("two files")).contains(&"step_file"));
+    }
+
+    #[test]
+    fn rejects_a_path_the_order_did_not_give() {
+        let text = VALID.replace(
+            "1. Create `src/greet.rs` with `pub fn greet(name: &str) -> String`.",
+            "1. Create `src/greet.rs` and change `src/secret.rs`.",
+        );
+        let violations = validate_order(&text).expect_err("undeclared path");
+        assert!(rules(&violations).contains(&"undeclared_path"));
+    }
+
+    #[test]
+    fn rejects_a_missing_shape_and_unknown_kind() {
+        assert_eq!(parse_order("GOAL: nothing").unwrap_err().rule, "shape");
+
+        let text = VALID.replace("kind: file", "kind: whatever");
+        assert!(rules(&validate_order(&text).expect_err("kind")).contains(&"kind"));
+
+        let text = VALID.replace("model: opencode/nemotron-3-nano", "model:");
+        assert!(rules(&validate_order(&text).expect_err("model")).contains(&"model"));
+    }
+
+    #[test]
+    fn rejects_an_order_without_files() {
+        let text = VALID
+            .replace("files:\n  - src/greet.rs\n  - src/greet_test.rs\n", "")
+            .replace("`src/greet.rs`", "the file")
+            .replace("`src/greet_test.rs`", "the test file");
+        let violations = validate_order(&text).expect_err("no files");
+        assert!(rules(&violations).contains(&"files"));
+    }
+}
