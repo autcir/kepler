@@ -19,6 +19,9 @@ pub struct AgentLaunch {
     pub base_args: Vec<String>,
     #[serde(default)]
     pub model: Option<String>,
+    /// Models to try, in order, when the current one stays silent.
+    #[serde(default)]
+    pub fallbacks: Vec<String>,
     #[serde(default)]
     pub timeout_secs: Option<u64>,
     /// Extra environment for the process: the engine sets the swarm board here, a launch profile
@@ -27,12 +30,24 @@ pub struct AgentLaunch {
     pub env: BTreeMap<String, String>,
 }
 
+/// Why the runtime stopped waiting for a worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum StopReason {
+    /// The worker ended by itself.
+    Finished,
+    /// It wrote nothing for longer than the silence budget and was terminated.
+    Silence,
+    /// It hit the total time cap and was terminated.
+    Deadline,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Execution {
     pub session_id: Uuid,
     pub status: AgentSessionStatus,
     pub exit_code: Option<i32>,
     pub output: String,
+    pub stop: StopReason,
 }
 
 impl Execution {
@@ -69,14 +84,24 @@ pub(crate) async fn spawn_agent(
         .await
 }
 
-/// Polls a session until it leaves `Running`. After `limit` the session is terminated.
+/// Polls a session until it leaves `Running`. It is terminated after `limit`, or after `silence`
+/// without a single output chunk. Silence is measured from the last chunk, not from the start, so
+/// a worker that keeps talking is never killed for being slow.
 pub(crate) async fn wait_for(
     manager: &AgentRuntimeManager,
     session_id: Uuid,
     limit: Duration,
+    silence: Option<Duration>,
 ) -> Result<Execution, RuntimeError> {
     let started = tokio::time::Instant::now();
+    let mut last_output = tokio::time::Instant::now();
+    let mut events = manager.stream_output(session_id).await?;
     loop {
+        while let Ok(event) = events.try_recv() {
+            if event.chunk.is_some() {
+                last_output = tokio::time::Instant::now();
+            }
+        }
         let snapshot = manager.observe(session_id).await?;
         if snapshot.status != AgentSessionStatus::Running {
             let output = manager.read_history(session_id).await?;
@@ -85,9 +110,17 @@ pub(crate) async fn wait_for(
                 status: snapshot.status,
                 exit_code: snapshot.exit_code,
                 output,
+                stop: StopReason::Finished,
             });
         }
-        if started.elapsed() >= limit {
+        let stop = if silence.is_some_and(|budget| last_output.elapsed() >= budget) {
+            Some(StopReason::Silence)
+        } else if started.elapsed() >= limit {
+            Some(StopReason::Deadline)
+        } else {
+            None
+        };
+        if let Some(stop) = stop {
             manager.terminate(session_id).await?;
             let output = manager.read_history(session_id).await?;
             return Ok(Execution {
@@ -95,6 +128,7 @@ pub(crate) async fn wait_for(
                 status: AgentSessionStatus::TimedOut,
                 exit_code: snapshot.exit_code,
                 output,
+                stop,
             });
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

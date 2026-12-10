@@ -190,6 +190,14 @@ impl WorktreeManager {
         Ok(())
     }
 
+    /// Returns the worktree to `rev` and deletes untracked files too. Used after a worker was
+    /// killed: whatever it wrote before dying must not outlive it.
+    pub async fn reset_clean(&self, worktree: &Worktree, rev: &str) -> Result<(), WorktreeError> {
+        git(&worktree.path, &["reset", "--hard", "-q", rev]).await?;
+        git(&worktree.path, &["clean", "-q", "-f", "-d"]).await?;
+        Ok(())
+    }
+
     /// Merges `branch` into the worktree. A conflict is aborted and reported as `MergeConflict`.
     pub async fn merge(&self, worktree: &Worktree, branch: &str) -> Result<(), WorktreeError> {
         match git(&worktree.path, &["merge", "--no-edit", branch]).await {

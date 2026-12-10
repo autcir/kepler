@@ -50,6 +50,7 @@ pub fn launch_for_order(order: &Order) -> Result<AgentLaunch, String> {
         command: binary.to_string(),
         base_args: Vec::new(),
         model: Some(model.to_string()),
+        fallbacks: Vec::new(),
         timeout_secs: Some(900),
         env: BTreeMap::new(),
     })
@@ -209,6 +210,8 @@ async fn run_workers(
             worker,
             verify_command: None,
             max_retries: 1,
+            silence_secs: Some(120),
+            task_timeout_secs: Some(1800),
             inject_guidance: true,
             cleanup_worktrees: false,
             output_limit: 4000,
@@ -243,6 +246,7 @@ async fn run_workers(
                     worktree_path: None,
                     changed_files: Vec::new(),
                     exit_code: None,
+                    models: Vec::new(),
                     worker_output: String::new(),
                     verify_output: None,
                 };
