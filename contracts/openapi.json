@@ -7239,6 +7239,7 @@
           "compatible_clis",
           "review_status",
           "enabled",
+          "model_invocable",
           "created_at"
         ],
         "properties": {
@@ -7264,6 +7265,9 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "model_invocable": {
+            "type": "boolean"
           },
           "name": {
             "type": "string"
