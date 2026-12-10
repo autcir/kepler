@@ -240,7 +240,7 @@ export async function dispatchPlanSteps(
         workingDirectory,
         initialPrompt: promptText,
         machineLabel,
-        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, step.route?.agent === 'claude-code' ? step.route.model : agent?.model, protectedMcp?.path, protectedGuard?.settingsPath, customerPlan) : step.route?.agent === 'opencode' ? ['--model', step.route.model] : undefined,
+        cliArgs: profile?.binary === 'claude' ? buildClaudeLaunchArgs(vertical, step.route?.agent === 'claude-code' ? step.route.model : agent?.model, protectedMcp?.path, protectedGuard?.settingsPath, customerPlan) : step.route?.agent === 'opencode' && step.route.model ? ['--model', step.route.model] : undefined,
       });
       const resolvedPaneId = launch.nativePaneId || requestedPaneId;
 

@@ -1,6 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type { Permission, Project, TelemetrySpan } from '../shared/commandCenter';
-import { createTelemetrySpan } from './governor/policyEngine';
 import type { CommandCenterStore, StoredUser } from './store';
 
 export interface AuthedRequest extends Request {
@@ -9,10 +9,7 @@ export interface AuthedRequest extends Request {
 }
 
 export interface RouterHelpers {
-  requirePerm: (
-    perm: Permission,
-    resourceType: string,
-  ) => (req: AuthedRequest, res: Response, next: NextFunction) => void;
+  requirePerm: (perm: Permission, resourceType: string) => (req: AuthedRequest, res: Response, next: NextFunction) => void;
   canAccessProject: (user: StoredUser, project: Project) => boolean;
   canAccessProjectId: (user: StoredUser, projectId?: string) => boolean;
   denyProjectAccess: (
@@ -24,42 +21,61 @@ export interface RouterHelpers {
   ) => void;
 }
 
+export function nowIso(): string {
+  return new Date().toISOString();
+}
+
 export function str(value: unknown, maxLen = 500): string {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, maxLen);
 }
 
-export function strArr(value: unknown, maxItems = 30, maxLen = 200): string[] {
+export function paramStr(value: unknown, maxLen = 128): string {
+  if (Array.isArray(value)) return str(value[0], maxLen);
+  return str(value, maxLen);
+}
+
+export function strArr(value: unknown, maxItems = 50, maxLen = 160): string[] {
   if (!Array.isArray(value)) return [];
-  return value
-    .filter((item): item is string => typeof item === 'string')
-    .map((item) => item.trim().slice(0, maxLen))
-    .filter(Boolean)
-    .slice(0, maxItems);
-}
-
-export function paramStr(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value[0] ?? '';
-  return value ?? '';
-}
-
-export function nowIso(): string {
-  return new Date().toISOString();
+  const out: string[] = [];
+  for (const item of value) {
+    if (out.length >= maxItems) break;
+    const cleaned = str(item, maxLen);
+    if (cleaned) out.push(cleaned);
+  }
+  return out;
 }
 
 export function recordTelemetrySpan(
   store: CommandCenterStore,
-  input: Parameters<typeof createTelemetrySpan>[0],
-  opts?: { save?: boolean; maxSpans?: number },
+  input: {
+    name: string;
+    component: string;
+    status: 'ok' | 'error' | 'blocked';
+    startedAtMs: number;
+    attributes?: Record<string, string | number | boolean>;
+  },
+  options: { save?: boolean } = {},
 ): TelemetrySpan {
-  const span = createTelemetrySpan(input);
+  const spanId = randomUUID().slice(0, 16);
+  const span: TelemetrySpan = {
+    id: `spn-${spanId.slice(0, 8)}`,
+    spanId,
+    traceId: randomUUID().replace(/-/g, ''),
+    name: input.name,
+    component: input.component,
+    status: input.status,
+    startedAt: new Date(input.startedAtMs).toISOString(),
+    endedAt: new Date().toISOString(),
+    durationMs: Math.max(0, Date.now() - input.startedAtMs),
+    attributes: input.attributes ?? {},
+  };
   const state = store.getState();
-  const maxSpans = opts?.maxSpans ?? 400;
   state.telemetrySpans.unshift(span);
-  if (state.telemetrySpans.length > maxSpans) {
-    state.telemetrySpans.length = maxSpans;
+  if (state.telemetrySpans.length > 200) {
+    state.telemetrySpans.length = 200;
   }
-  if (opts?.save !== false) {
+  if (options.save !== false) {
     store.save();
   }
   return span;

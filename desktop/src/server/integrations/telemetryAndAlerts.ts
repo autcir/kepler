@@ -1,12 +1,10 @@
-import { randomBytes } from 'node:crypto';
-import type { TelemetrySpan } from '../../shared/commandCenter';
-import { unsealSecret } from '../security';
+import { randomUUID } from 'node:crypto';
 import type { CommandCenterStore } from '../store';
-import { safeFetchWithRetry } from './httpClient';
+import { redactSecrets, validateAndResolveExternalUrl } from '../security';
 
-export interface OperationalAlertPayload {
+export interface OperationalAlertInput {
   severity: 'info' | 'warning' | 'critical';
-  category: 'herdr_blocked' | 'herdr_kill_switch' | 'herdr_pr_opened' | 'approval_required' | 'github_ci_failed';
+  category: string;
   title: string;
   message: string;
   projectId?: string;
@@ -14,228 +12,151 @@ export interface OperationalAlertPayload {
   url?: string;
 }
 
-/**
- * Dispatches real outbound operational alerts to configured Slack webhook / Linear / generic webhook
- * endpoints. Strictly SSRF-validated, timeout-bounded, non-blocking, and secret-redacted.
- */
+export interface AlertDispatchResult {
+  delivered: string[];
+  errors: string[];
+}
+
 export async function dispatchOperationalAlert(
   store: CommandCenterStore,
-  alert: OperationalAlertPayload,
-): Promise<{ delivered: string[]; errors: string[] }> {
+  alert: OperationalAlertInput,
+): Promise<AlertDispatchResult> {
+  const state = store.getState();
   const delivered: string[] = [];
   const errors: string[] = [];
-  const state = store.getState();
+  const allowPrivate = process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true';
 
-  // Resolve Slack webhook URL from env or configured Slack integration
-  const slackIntegration = state.integrations.find((i) => i.id === 'slack');
-  const slackUrl =
-    process.env.SLACK_WEBHOOK_URL?.trim() ||
-    (slackIntegration?.endpointUrl?.trim() ? slackIntegration.endpointUrl.trim() : '');
-
+  const slack = state.integrations.find((i) => i.id === 'slack');
+  const slackUrl = slack?.endpointUrl?.trim() || process.env.SLACK_WEBHOOK_URL?.trim();
   if (slackUrl) {
-    const emoji = alert.severity === 'critical' ? ':rotating_light:' : alert.severity === 'warning' ? ':warning:' : ':white_check_mark:';
-    const payload = {
-      text: `${emoji} *[Kepler ${alert.category}]* ${alert.title}\n${alert.message}${alert.url ? `\n<${alert.url}|Inspect in Kepler / GitHub>` : ''}`,
-    };
-    const res = await safeFetchWithRetry(slackUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      timeoutMs: 5000,
-      maxRetries: 0,
-    });
-    if (res.ok) {
-      delivered.push('slack');
+    const check = await validateAndResolveExternalUrl(slackUrl, { allowPrivate });
+    if (!check.ok) {
+      errors.push(`slack: ${check.error}`);
     } else {
-      errors.push(`slack: ${res.status ? `HTTP ${res.status}` : res.error || 'Delivery failed'}`);
-    }
-  }
-
-  // Optional Linear webhook / GraphQL API if LINEAR_API_KEY + LINEAR_TEAM_ID are configured for critical issues
-  const linearKey = process.env.LINEAR_API_KEY?.trim();
-  const linearTeamId = process.env.LINEAR_TEAM_ID?.trim();
-  if (linearKey && linearTeamId && (alert.severity === 'critical' || alert.category === 'herdr_blocked')) {
-    const mutation = `mutation CreateIssue($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }`;
-    const res = await safeFetchWithRetry('https://api.linear.app/graphql', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: linearKey,
-      },
-      body: JSON.stringify({
-        query: mutation,
-        variables: {
-          input: {
-            teamId: linearTeamId,
-            title: `[Kepler] ${alert.title}`.slice(0, 200),
-            description: `${alert.message}${alert.url ? `\n\nLink: ${alert.url}` : ''}`.slice(0, 3000),
-            priority: alert.severity === 'critical' ? 1 : 2,
-          },
-        },
-      }),
-      timeoutMs: 6000,
-      maxRetries: 0,
-    });
-    if (res.ok) {
-      delivered.push('linear');
-    } else if (res.attempts > 0) {
-      errors.push(`linear: ${res.status ? `HTTP ${res.status}` : res.error || 'Delivery failed'}`);
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        try {
+          const res = await fetch(check.url.toString(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: `[${alert.severity.toUpperCase()}] ${redactSecrets(alert.title)} — ${redactSecrets(alert.message)}`,
+            }),
+            redirect: 'error',
+            signal: controller.signal,
+          });
+          if (res.ok) delivered.push('slack');
+          else errors.push(`slack: HTTP ${res.status}`);
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch (err) {
+        errors.push(`slack: ${redactSecrets(err instanceof Error ? err.message : 'Network error')}`);
+      }
     }
   }
 
   return { delivered, errors };
 }
 
-export interface OtelSpanInput {
+export interface EmitOtelSpanInput {
   name: string;
-  operation: 'brain_stream' | 'agent_run' | 'herdr_session' | 'mcp_tool' | 'policy' | 'scheduler' | 'review';
+  operation: string;
   projectId?: string;
   verticalId?: string;
   agentId?: string;
-  status: 'ok' | 'error';
+  status: 'ok' | 'error' | 'blocked';
   durationMs: number;
-  attributes?: Record<string, string | number | boolean>;
   errorMessage?: string;
+  attributes?: Record<string, string | number | boolean>;
 }
 
-function mapOperationToComponent(op: OtelSpanInput['operation']): TelemetrySpan['component'] {
-  if (op === 'brain_stream') return 'brain';
-  if (op === 'herdr_session') return 'herdr_fabric';
-  if (op === 'mcp_tool') return 'mcp';
-  if (op === 'policy') return 'policy_engine';
-  if (op === 'scheduler') return 'scheduler';
-  if (op === 'review') return 'review_engine';
-  return 'agent';
-}
-
-/**
- * Records a TelemetrySpan locally in Kepler state and exports it via OTLP/HTTP JSON
- * (`POST <OTEL_EXPORTER_OTLP_ENDPOINT>/v1/traces`) when an OTLP collector is configured.
- */
 export async function emitOtelSpan(
   store: CommandCenterStore,
-  input: OtelSpanInput,
-): Promise<{ span: TelemetrySpan; exported: boolean; error?: string }> {
-  const nowMs = Date.now();
-  const startMs = Math.max(0, nowMs - Math.max(1, Math.round(input.durationMs)));
-  const traceId = randomBytes(16).toString('hex');
-  const spanId = randomBytes(8).toString('hex');
-
-  const span: TelemetrySpan = {
-    traceId,
+  input: EmitOtelSpanInput,
+): Promise<{ exported: boolean; error?: string }> {
+  const state = store.getState();
+  const spanId = randomUUID().slice(0, 16);
+  const traceId = randomUUID().replace(/-/g, '');
+  state.telemetrySpans.unshift({
+    id: `otel-${spanId.slice(0, 8)}`,
     spanId,
+    traceId,
     name: input.name,
-    component: mapOperationToComponent(input.operation),
+    component: input.operation,
     status: input.status,
-    startedAt: new Date(startMs).toISOString(),
-    endedAt: new Date(nowMs).toISOString(),
-    durationMs: Math.max(1, Math.round(input.durationMs)),
+    startedAt: new Date().toISOString(),
+    endedAt: new Date().toISOString(),
+    durationMs: Math.max(0, Math.round(input.durationMs)),
     attributes: {
       ...(input.attributes ?? {}),
-      ...(input.projectId ? { 'kepler.project_id': input.projectId } : {}),
-      ...(input.verticalId ? { 'kepler.vertical_id': input.verticalId } : {}),
-      ...(input.agentId ? { 'kepler.agent_id': input.agentId } : {}),
-      ...(input.errorMessage ? { 'error.message': input.errorMessage.slice(0, 300) } : {}),
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+      ...(input.verticalId ? { verticalId: input.verticalId } : {}),
+      ...(input.agentId ? { agentId: input.agentId } : {}),
+      ...(input.errorMessage ? { error: redactSecrets(input.errorMessage).slice(0, 240) } : {}),
     },
-    exportedToOtlp: false,
-  };
-
-  const state = store.getState();
-  state.telemetrySpans.unshift(span);
-  if (state.telemetrySpans.length > 250) {
-    state.telemetrySpans = state.telemetrySpans.slice(0, 250);
-  }
-
-  const endpointBase =
-    state.otlpConfig?.endpointUrl?.trim() ||
-    process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim() ||
-    '';
-
-  if (!endpointBase) {
-    return { span, exported: false };
-  }
-
-  const tracesUrl = endpointBase.endsWith('/v1/traces')
-    ? endpointBase
-    : `${endpointBase.replace(/\/+$/, '')}/v1/traces`;
-
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const sealedAuth = state.otlpConfig?.sealedAuthHeader;
-  const authHeader = sealedAuth ? unsealSecret(sealedAuth, 'otlp:auth') : null;
-  if (authHeader) {
-    headers.Authorization = authHeader;
-  } else if (process.env.OTEL_EXPORTER_OTLP_HEADERS?.trim()) {
-    for (const pair of process.env.OTEL_EXPORTER_OTLP_HEADERS.split(',')) {
-      const idx = pair.indexOf('=');
-      if (idx > 0) {
-        const k = pair.slice(0, idx).trim();
-        const v = pair.slice(idx + 1).trim();
-        if (k && v && /^[A-Za-z0-9-]+$/.test(k)) {
-          headers[k] = v;
-        }
-      }
-    }
-  }
-
-  const otlpAttrs = Object.entries(span.attributes).map(([key, value]) => ({
-    key,
-    value:
-      typeof value === 'boolean'
-        ? { boolValue: value }
-        : typeof value === 'number'
-          ? Number.isInteger(value)
-            ? { intValue: String(value) }
-            : { doubleValue: value }
-          : { stringValue: String(value) },
-  }));
-
-  const body = {
-    resourceSpans: [
-      {
-        resource: {
-          attributes: [
-            { key: 'service.name', value: { stringValue: 'kepler-command-center' } },
-            { key: 'service.version', value: { stringValue: '1.0.0' } },
-          ],
-        },
-        scopeSpans: [
-          {
-            scope: { name: 'kepler.orchestrator', version: '1.0.0' },
-            spans: [
-              {
-                traceId,
-                spanId,
-                name: span.name,
-                kind: 1,
-                startTimeUnixNano: String(BigInt(startMs) * 1_000_000n),
-                endTimeUnixNano: String(BigInt(nowMs) * 1_000_000n),
-                attributes: otlpAttrs,
-                status: {
-                  code: span.status === 'ok' ? 1 : 2,
-                  message: input.errorMessage ?? '',
-                },
-              },
-            ],
-          },
-        ],
-      },
-    ],
-  };
-
-  const res = await safeFetchWithRetry(tracesUrl, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    timeoutMs: 4000,
-    maxRetries: 0,
   });
-  if (res.ok) {
-    span.exportedToOtlp = true;
-    return { span, exported: true };
+  if (state.telemetrySpans.length > 200) {
+    state.telemetrySpans.length = 200;
   }
-  return {
-    span,
-    exported: false,
-    error: res.attempts === 0 ? res.error : res.status ? `OTLP collector returned HTTP ${res.status}` : res.error,
-  };
+
+  const endpoint = store.getOtlpEndpoint()?.trim();
+  if (!endpoint) {
+    return { exported: false };
+  }
+
+  const allowPrivate = process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true';
+  const check = await validateAndResolveExternalUrl(endpoint, { allowPrivate });
+  if (!check.ok) {
+    return { exported: false, error: check.error };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      const authHeader = store.getOtlpAuthHeader();
+      if (authHeader) headers.Authorization = authHeader;
+      const res = await fetch(check.url.toString(), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          resourceSpans: [
+            {
+              scopeSpans: [
+                {
+                  spans: [
+                    {
+                      traceId,
+                      spanId,
+                      name: input.name,
+                      kind: 1,
+                      status: { code: input.status === 'ok' ? 1 : 2 },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        return { exported: false, error: `OTLP HTTP ${res.status}` };
+      }
+      return { exported: true };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    return {
+      exported: false,
+      error: redactSecrets(err instanceof Error ? err.message : 'OTLP export failed'),
+    };
+  }
 }

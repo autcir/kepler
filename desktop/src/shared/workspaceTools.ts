@@ -1,42 +1,36 @@
-export const WORKSPACE_AUTO_UPDATE_KEY = 'kepler_workspace_auto_update';
+export const WORKSPACE_AUTO_UPDATE_KEY = 'kepler.workspace.autoUpdate';
 
-export interface WorkspaceUpdateInfo {
-  current: string;
-  autoInstallSupported: boolean;
-  update?: {
-    version: string;
-    url: string;
-    verifiedInstallationAvailable?: boolean;
-  };
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports?: string;
 }
 
 export interface GitHubWorkspace {
-  repository: {
-    nameWithOwner: string;
-    url: string;
-    description?: string;
-    hasIssuesEnabled: boolean;
-  };
-  pulls: Array<{ number: number; title: string; state: string; url: string }>;
-  issues: Array<{ number: number; title: string; state: string; url: string }>;
-  runs: Array<{ displayTitle: string; status: string; conclusion?: string; url: string }>;
-}
-
-export interface DockerContainer {
-  ID: string;
-  Names: string;
-  Image: string;
-  Status: string;
-  State: string;
-  Ports?: string;
+  fullName: string;
+  description?: string | null;
+  private: boolean;
+  defaultBranch: string;
+  htmlUrl: string;
+  language?: string | null;
+  updatedAt?: string;
 }
 
 export interface McpRegistryEntry {
+  id?: string;
   name: string;
-  version: string;
   description: string;
-  source?: string;
-  remote?: string;
+  version?: string;
+  publisher?: string;
+  repositoryUrl?: string;
+  transport?: 'stdio' | 'http';
+  command?: string;
+  endpointUrl?: string;
+  packageName?: string;
+  tools?: string[];
 }
 
 export interface OpenVsxExtension {
@@ -45,62 +39,41 @@ export interface OpenVsxExtension {
   version: string;
   title: string;
   description: string;
+  downloadUrl?: string;
+  iconUrl?: string;
 }
 
-export interface SkillRegistryEntry {
-  id: string;
-  slug: string;
-  name: string;
-  owner: string;
-  repository: string;
-  description: string;
-  stars: number;
-  category: string;
-  rawSkillUrl: string;
-  htmlUrl: string;
-  updatedAt?: string;
+export interface WorkspaceUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  verifiedInstallationAvailable: boolean;
+  releaseUrl?: string;
+  notes?: string;
 }
 
-export interface BrowserInspectResult {
-  url: string;
-  finalUrl: string;
-  status: number;
-  ok: boolean;
-  contentType: string;
-  title: string;
-  description: string;
-  headings: string[];
-  linkCount: number;
-  scriptCount: number;
-  frameBlocked: boolean;
-  frameHeader?: string;
-  latencyMs: number;
-  snippet: string;
+export function releaseVersion(raw: string): number[] {
+  return raw
+    .replace(/^v/i, '')
+    .split(/[.-]+/)
+    .map((part) => {
+      const n = Number.parseInt(part, 10);
+      return Number.isFinite(n) ? n : 0;
+    });
 }
 
-export type ComparableVersion = [number, number, number, number, string];
-
-export function releaseVersion(raw: string): ComparableVersion | null {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([a-zA-Z0-9.-]+))?$/.exec(raw.trim());
-  if (!m) return null;
-  const pre = m[4] ?? '';
-  const preRank = pre ? 0 : Infinity;
-  return [Number(m[1]), Number(m[2]), Number(m[3]), preRank, pre];
-}
-
-export function compareReleaseVersions(a: ComparableVersion, b: ComparableVersion): number {
-  for (let i = 0; i < 4; i++) {
-    if (a[i] !== b[i]) return (a[i] as number) - (b[i] as number);
+export function compareReleaseVersions(a: string, b: string): number {
+  const pa = releaseVersion(a);
+  const pb = releaseVersion(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va !== vb) return va > vb ? 1 : -1;
   }
-  if (a[4] === b[4]) return 0;
-  return a[4] < b[4] ? -1 : 1;
+  return 0;
 }
 
-export function workspaceAppImageNames(version: string): string[] {
-  return [
-    `Kepler-${version}-x86_64.AppImage`,
-    `Kepler-${version}.AppImage`,
-    `kepler-${version}-x86_64.AppImage`,
-    `kepler-${version}.AppImage`,
-  ];
+export function workspaceAppImageNames(version: string, arch = 'x86_64'): string[] {
+  return [`Kepler-${version}-${arch}.AppImage`, `kepler-${version}.AppImage`];
 }

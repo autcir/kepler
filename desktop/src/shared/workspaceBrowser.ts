@@ -1,50 +1,57 @@
-export interface WorkspaceBrowserState {
+export interface BrowserReviewEvidence {
+  id: string;
+  sessionId?: string;
   url: string;
+  title?: string;
+  context?: string;
+  capturedAt: string;
+  screenshotDataUrl?: string;
+  filePath?: string;
+  fileName?: string;
+  notes?: string;
+}
+
+export interface WorkspaceBrowserState {
+  visible: boolean;
+  url: string;
+  title: string;
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
-  error: string | null;
-}
-
-export interface BrowserReviewEvidence {
-  file: string;
-  capturedAt: string;
-  page?: string;
-  phase?: 'before' | 'after';
-  outcome?: 'pass' | 'fail';
-  baseCommitSha?: string;
+  agentActive?: boolean;
+  lastError?: string;
+  evidence?: BrowserReviewEvidence[];
 }
 
 export interface WorkspaceBrowserBridge {
-  layout(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void>;
-  navigate(url: string): Promise<void>;
-  action(action: 'back' | 'forward' | 'reload' | 'stop'): Promise<void>;
-  selection(): Promise<{ url: string; text: string }>;
-  enableAgent(): Promise<{ configPath: string; mcpScriptPath: string; origin?: string }>;
-  disableAgent(): Promise<void>;
-  saveEvidence(
-    sessionId: string,
-    context?: { phase?: 'before' | 'after'; outcome?: 'pass' | 'fail'; baseCommitSha?: string },
-  ): Promise<string>;
-  listEvidence(sessionId: string): Promise<BrowserReviewEvidence[]>;
-  revealEvidence(sessionId: string, file: string): Promise<void>;
-  close(): Promise<void>;
-  onState(cb: (state: WorkspaceBrowserState) => void): () => void;
+  layout: (bounds: { x: number; y: number; width: number; height: number; visible: boolean }) => Promise<void>;
+  navigate: (url: string) => Promise<void>;
+  action: (action: 'back' | 'forward' | 'reload' | 'stop') => Promise<void>;
+  saveEvidence: (id: string, context?: string) => Promise<BrowserReviewEvidence | null>;
+  listEvidence: (id: string) => Promise<BrowserReviewEvidence[]>;
+  revealEvidence: (id: string, file: string) => Promise<void>;
+  selection: () => Promise<string>;
+  enableAgent: () => Promise<void>;
+  disableAgent: () => Promise<void>;
+  close: () => Promise<void>;
+  onState: (callback: (state: WorkspaceBrowserState) => void) => () => void;
 }
 
 export function isPreviewLoopback(url: URL): boolean {
-  return url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+  const host = url.hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
 }
 
-export function previewUrl(raw: string): URL | null {
+export function previewUrl(raw?: string): URL | null {
+  if (!raw || !raw.trim()) return null;
+  let parsed: URL;
   try {
-    const parsed = new URL(raw);
-    // Credentials in the URL would be handed to every page the preview opens.
-    if (parsed.username || parsed.password) return null;
-    if (parsed.protocol === 'https:') return parsed;
-    if (parsed.protocol === 'http:' && isPreviewLoopback(parsed)) return parsed;
-    return null;
+    parsed = new URL(raw.trim());
   } catch {
     return null;
   }
+  if (parsed.username || parsed.password) return null;
+  if (parsed.protocol === 'https:') return parsed;
+  if (parsed.protocol === 'http:' && isPreviewLoopback(parsed)) return parsed;
+  return null;
 }

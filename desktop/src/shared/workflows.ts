@@ -1,142 +1,110 @@
-export type WorkflowValue =
-  | null
-  | boolean
-  | number
-  | string
-  | WorkflowValue[]
-  | { [key: string]: WorkflowValue };
-
-export interface WorkflowNodeFieldOption {
-  value: string;
-  label: string;
-}
-
-export interface WorkflowNodeFieldSpec {
-  key: string;
-  label: string;
-  required: boolean;
-  options?: WorkflowNodeFieldOption[];
-}
+export type WorkflowNodeType = 'manual' | 'webhook' | 'schedule' | 'field' | 'condition' | 'http' | 'merge' | 'output' | string;
 
 export interface WorkflowNodeSpec {
-  type: string;
+  type: WorkflowNodeType;
   label: string;
-  category: string;
-  description: string;
-  version: 1;
-  permission: 'read';
-  input: 'json' | 'json-list' | null;
-  output: 'json';
-  fields: WorkflowNodeFieldSpec[];
+  category: 'Triggers' | 'Data' | 'Logic' | 'Actions' | 'Flow' | string;
+  version: number;
+  input: boolean;
+  description?: string;
+  fields?: Array<{
+    key: string;
+    label: string;
+    type?: 'text' | 'select' | 'json' | 'number';
+    options?: string[];
+    placeholder?: string;
+  }>;
 }
 
-export interface WorkflowGraphNode {
+export interface WorkflowNode {
   id: string;
-  type: string;
-  version: 1;
+  type: WorkflowNodeType;
+  version: number;
   position: { x: number; y: number };
   config: Record<string, string>;
 }
 
-export interface WorkflowGraphEdge {
+export interface WorkflowEdge {
   source: string;
   target: string;
 }
 
 export interface WorkflowGraph {
-  nodes: WorkflowGraphNode[];
-  edges: WorkflowGraphEdge[];
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
 }
 
 export interface WorkflowSchedule {
-  intervalMinutes: number;
   version: number;
-  actorId: string;
-  input: WorkflowValue;
+  intervalMinutes: number;
+  input: unknown;
   nextAt: string;
+  enabled?: boolean;
 }
 
 export interface WorkflowVersion {
-  number: number;
-  publishedAt: string;
+  version: number;
   graph: WorkflowGraph;
+  publishedAt: string;
+  publishedBy?: string;
 }
 
-export interface WorkflowDefinition {
+export interface WorkflowSummary {
   id: string;
   projectId: string;
   name: string;
   revision: number;
   draft: WorkflowGraph;
+  publishedVersion?: number;
   versions: WorkflowVersion[];
   schedule?: WorkflowSchedule;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-export interface WorkflowSummary extends Omit<WorkflowDefinition, 'versions'> {
-  versions: Array<{ number: number; publishedAt: string }>;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface WorkflowNodeEvent {
-  id: string;
-  at: string;
   nodeId: string;
-  label: string;
-  nodeType?: string;
+  type: WorkflowNodeType;
   status: 'running' | 'succeeded' | 'failed' | 'skipped';
-  output?: WorkflowValue;
+  output?: unknown;
   error?: string;
+  startedAt?: string;
+  finishedAt?: string;
 }
 
 export interface WorkflowRun {
   id: string;
   workflowId: string;
-  projectId?: string;
-  actorId: string;
-  revision: number;
+  projectId: string;
+  mode: 'test' | 'published';
+  trigger?: 'manual' | 'inbound' | 'scheduled';
   version: number | null;
-  status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
-  trigger?: 'manual' | 'inbound' | 'scheduled' | 'retry' | 'mission';
-  requestDigest?: string;
+  status: 'running' | 'succeeded' | 'failed' | 'interrupted';
+  input: unknown;
+  events: WorkflowNodeEvent[];
   retryOf?: string;
   resumedFromCheckpoint?: boolean;
   missionSessionId?: string;
-  missionDelivery?: {
-    paneId: string;
-    acknowledgedAt: string;
-  };
-  input: WorkflowValue;
-  output?: WorkflowValue;
-  error?: string;
   startedAt: string;
   finishedAt?: string;
-  endedAt?: string;
-  events: WorkflowNodeEvent[];
 }
 
 export interface N8nDraft {
   id: string;
-  projectId: string;
   name: string;
-  externalId: string;
-  editorUrl: string;
-  webhookPath: string;
-  createdAt?: string;
-  test?: {
-    executionId: string;
-    versionId: string;
-    checkedAt: string;
-  };
-  publishedAt?: string;
+  projectId?: string;
+  nodes: unknown[];
+  connections: Record<string, unknown>;
+  createdAt: string;
+  updatedAt?: string;
 }
 
-export function workflowParents(edges: readonly WorkflowGraphEdge[]): Map<string, string[]> {
-  const parents = new Map<string, string[]>();
+export function workflowParents(edges: WorkflowEdge[]): Map<string, string[]> {
+  const map = new Map<string, string[]>();
   for (const edge of edges) {
-    const existing = parents.get(edge.target);
-    if (existing) existing.push(edge.source);
-    else parents.set(edge.target, [edge.source]);
+    const existing = map.get(edge.target) ?? [];
+    existing.push(edge.source);
+    map.set(edge.target, existing);
   }
-  return parents;
+  return map;
 }

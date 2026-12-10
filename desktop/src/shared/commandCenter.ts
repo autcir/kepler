@@ -1,5 +1,3 @@
-// Canonical shared domain types for Kepler (AutCir / EROS Command Center).
-
 export type Role =
   | 'owner'
   | 'admin'
@@ -25,54 +23,47 @@ export type Permission =
   | 'audit:read';
 
 export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
+export type TaskStatus = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done';
+export type TaskPriority = 'critical' | 'high' | 'medium' | 'low';
+export type AgentProvider = 'openhands' | 'herdr' | 'eros' | 'mcp' | 'claude_code' | 'codex';
+export type AgentType = 'coding' | 'devops' | 'review' | 'mcp' | 'orchestrator';
+export type RunStatus = 'queued' | 'running' | 'awaiting_approval' | 'succeeded' | 'failed' | 'stopped';
+export type ApprovalType =
+  | 'plan'
+  | 'pull_request'
+  | 'critical_file_edit'
+  | 'deployment'
+  | 'access_change'
+  | 'policy_change';
+export type IncidentSeverity = 'sev1' | 'sev2' | 'sev3' | 'sev4';
+export type IncidentStatus = 'open' | 'investigating' | 'mitigated' | 'resolved';
+export type DocumentCategory = 'adr' | 'runbook' | 'incident_report' | 'deployment_notes' | 'checklist';
+export type DocumentSourceOfTruth = 'eros' | 'repository' | 'local';
+export type IntegrationId =
+  | 'github'
+  | 'eros'
+  | 'openhands'
+  | 'mcp'
+  | 'herdr'
+  | 'claude_code'
+  | 'codex'
+  | 'monitoring'
+  | 'slack';
+export type IndexStatus =
+  | 'unindexed'
+  | 'queued'
+  | 'indexing'
+  | 'indexed'
+  | 'partial'
+  | 'stale'
+  | 'failed'
+  | 'error';
 
-export interface Organization {
-  id: string;
-  name: string;
-  slug: string;
-  createdAt: string;
-  updatedAt?: string;
-}
-
-export interface Team {
-  id: string;
-  organizationId: string;
-  name: string;
-  slug: string;
-  description: string;
-  memberIds: string[];
-  createdAt: string;
-}
-
-export interface TeamInvite {
-  id: string;
-  organizationId?: string;
-  email: string;
-  role: Role;
-  invitedByUserId: string;
-  invitedByEmail: string;
-  status: 'pending' | 'accepted' | 'revoked' | 'expired';
-  createdAt: string;
-  expiresAt: string;
-  acceptedAt?: string;
-}
-
-export interface UserPublic {
-  id: string;
-  organizationId: string;
-  email: string;
-  name: string;
-  role: Role;
-  teamIds: string[];
-  status: 'active' | 'invited' | 'suspended';
-  createdAt: string;
-  lastLoginAt?: string;
-}
+export type OidcProviderId = 'github' | 'google' | 'okta';
 
 export interface OidcProviderPublic {
-  id: 'github' | 'google' | 'okta';
+  id: OidcProviderId;
   label: string;
-  name?: string;
   configured: boolean;
   issuerUrl?: string;
   clientId?: string;
@@ -80,35 +71,90 @@ export interface OidcProviderPublic {
 
 export interface AuthStatus {
   claimed: boolean;
+  passcodeEnabled: boolean;
   organizationName: string;
-  authenticated?: boolean;
-  user?: UserPublic;
-  oidcProviders?: OidcProviderPublic[];
-  passcodeEnabled?: boolean;
   erosConfigured: boolean;
-  ephemeralEncryptionKey?: boolean;
-  desktopAutoAuth?: boolean;
+  ephemeralEncryptionKey: boolean;
+  oidcProviders?: OidcProviderPublic[];
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  slug: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  organizationId: string;
+  leadUserId?: string;
+  memberIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserPublic {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+  status: 'active' | 'suspended';
+  createdAt: string;
+  lastLoginAt?: string;
+}
+
+export interface TeamInvite {
+  id: string;
+  email: string;
+  role: Role;
+  tokenHash: string;
+  invitedByUserId: string;
+  invitedByEmail: string;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  expiresAt: string;
+  acceptedAt?: string;
+  createdAt: string;
+}
+
+export interface TeamNotification {
+  id: string;
+  title: string;
+  body: string;
+  severity: 'info' | 'warn' | 'warning' | 'critical' | 'error' | 'ok';
+  linkView?: string;
+  projectId?: string;
+  source?: string;
+  entityType?: string;
+  entityId?: string;
+  assignedUserId?: string;
+  mentionedUserIds?: string[];
+  read: boolean;
+  archived?: boolean;
+  createdAt: string;
 }
 
 export interface Project {
   id: string;
-  organizationId: string;
-  key: string;
   name: string;
+  key: string;
   description: string;
+  environment?: 'development' | 'staging' | 'production';
   status: 'active' | 'paused' | 'archived';
-  environment: 'production' | 'staging' | 'development';
+  organizationId: string;
+  teamId?: string;
   ownerId: string;
   memberIds: string[];
-  repositoryIds?: string[];
   createdAt: string;
   updatedAt: string;
 }
 
 export interface GitBranchSummary {
   name: string;
-  sha: string;
-  protected: boolean;
+  protected?: boolean;
+  commitSha?: string;
 }
 
 export interface GitCommitSummary {
@@ -122,24 +168,24 @@ export interface GitCommitSummary {
 export interface GitPullRequestSummary {
   number: number;
   title: string;
-  state: 'open' | 'closed' | 'merged';
-  draft: boolean;
+  state?: 'open' | 'closed' | 'merged' | string;
+  draft?: boolean;
   author: string;
-  headRef: string;
-  baseRef: string;
-  reviewState?: string;
-  url: string;
-  updatedAt: string;
+  branch?: string;
+  headRef?: string;
+  baseRef?: string;
+  url?: string;
+  updatedAt?: string;
 }
 
 export interface GitIssueSummary {
   number: number;
   title: string;
-  state: 'open' | 'closed' | string;
+  state: string;
   author: string;
   labels: string[];
-  url: string;
-  updatedAt: string;
+  url?: string;
+  updatedAt?: string;
 }
 
 export interface GitWorkflowRunSummary {
@@ -147,28 +193,28 @@ export interface GitWorkflowRunSummary {
   name: string;
   status: string;
   conclusion: string | null;
-  branch: string;
-  commitSha: string;
+  branch?: string;
+  commitSha?: string;
+  url?: string;
   updatedAt: string;
-  url: string;
 }
 
 export interface GitReleaseSummary {
-  id: number;
+  id?: number;
   tagName: string;
   name: string;
-  draft: boolean;
-  prerelease: boolean;
-  publishedAt: string | null;
-  url: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  publishedAt?: string;
+  url?: string;
 }
 
 export interface RepositorySnapshot {
   description?: string;
-  language?: string | null;
-  pushedAt?: string | null;
-  stars: number;
-  openIssuesCount: number;
+  stars?: number;
+  openIssuesCount?: number;
+  language?: string;
+  pushedAt?: string;
   branches: GitBranchSummary[];
   recentCommits: GitCommitSummary[];
   pullRequests: GitPullRequestSummary[];
@@ -180,28 +226,123 @@ export interface RepositorySnapshot {
 export interface Repository {
   id: string;
   projectId: string;
-  provider: 'github' | 'local';
-  owner: string;
-  name: string;
   fullName: string;
+  owner?: string;
+  name: string;
+  provider: 'github' | 'gitlab' | 'local';
   defaultBranch: string;
-  visibility: 'public' | 'private';
+  visibility?: 'public' | 'private';
   url: string;
   localPath?: string;
-  syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
+  syncStatus: 'synced' | 'pending' | 'error';
+  indexStatus?: IndexStatus;
+  indexedCommitSha?: string;
   lastSyncedAt?: string;
+  lastIndexedAt?: string;
+  lastError?: string;
   lastSyncError?: string;
   rateLimitRemaining?: number;
-  indexStatus?: IndexStatus;
-  lastIndexedAt?: string;
-  indexedCommitSha?: string;
-  snapshot: RepositorySnapshot | null;
+  snapshot?: RepositorySnapshot | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export type TaskStatus = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done';
-export type TaskPriority = 'critical' | 'high' | 'medium' | 'low';
+export interface Task {
+  id: string;
+  key: string;
+  projectId: string;
+  repositoryId?: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  assigneeAgentId?: string;
+  assigneeUserId?: string;
+  linkedPrUrl?: string;
+  verticalId?: string;
+  planId?: string;
+  dependencyTaskIds?: string[];
+  blockedBy?: string | string[];
+  dueDate?: string;
+  blockedReason?: string;
+  linkedRunIds: string[];
+  evidence: Array<EvidenceReference | string>;
+  events: Array<{ id: string; timestamp: string; actor: string; summary: string }>;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  type: AgentType;
+  provider: AgentProvider;
+  adapterStatus?: 'connected' | 'unconfigured' | 'unverified' | 'error' | 'unavailable' | 'not_implemented';
+  availability?: 'available' | 'busy' | 'offline' | 'not_implemented';
+  model?: string;
+  preferredCliId?: string;
+  verticalId?: string;
+  endpointUrl?: string;
+  capabilities: string[];
+  supportedTools?: string[];
+  assignedProjectId?: string;
+  assignedTaskId?: string;
+  assignedVerticalIds: string[];
+  assignedSkillSlugs?: string[];
+  assignedMcpServerIds?: string[];
+  assignedPluginIds?: string[];
+  projectPermissions: string[];
+  repositoryPermissions: string[];
+  systemPrompt?: string;
+  status: 'idle' | 'running' | 'paused' | 'error' | 'offline' | 'awaiting_approval';
+  maxConcurrentRuns?: number;
+  maxCostPerRunUsd?: number;
+  currentRunId?: string;
+  totalRuns: number;
+  totalCostUsd: number;
+  usage: {
+    totalTokens: number;
+    totalInputTokens: number;
+    totalOutputTokens: number;
+  };
+  lastRunAt?: string;
+  lastActivityAt?: string;
+  lastError?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentRun {
+  id: string;
+  agentId: string;
+  agentName?: string;
+  provider?: AgentProvider;
+  projectId?: string;
+  repositoryId?: string;
+  taskId?: string;
+  planId?: string;
+  stepId?: string;
+  prompt?: string;
+  summary: string;
+  status: RunStatus;
+  prUrl?: string;
+  branch?: string;
+  workspaceUrl?: string;
+  costUsd?: number;
+  tokensUsed?: number;
+  logs?: string[];
+  events: Array<{ id?: string; timestamp: string; level?: string; step?: string; message: string }>;
+  evidence?: Array<EvidenceReference | string>;
+  triggeredBy?: string;
+  externalRunId?: string;
+  startedAt: string;
+  endedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
 
 export type EvidenceKind =
   | 'test_run'
@@ -211,168 +352,38 @@ export type EvidenceKind =
   | 'security_scan'
   | 'audit_log'
   | 'document'
-  | 'manual_verification'
-  | 'github_pr'
-  | 'github_commit'
-  | 'ci_run'
-  | 'test_log'
-  | 'diff_patch'
-  | 'doc_link'
-  | 'run_output'
-  | 'screenshot'
-  | 'benchmark'
-  | 'command_output';
+  | 'manual_verification';
 
 export interface EvidenceReference {
   id: string;
   kind: EvidenceKind;
   title: string;
+  summary: string;
   url?: string;
-  summary: string;
-  commitSha?: string;
-  verifiedBy?: string;
-  verifiedAt?: string;
   runId?: string;
-  createdAt?: string;
-  createdBy?: string;
+  commitSha?: string;
+  verifiedBy: string;
+  verifiedAt: string;
 }
-
-export interface Task {
-  id: string;
-  key: string;
-  title: string;
-  description: string;
-  projectId: string;
-  repositoryId?: string;
-  verticalId?: string;
-  planId?: string;
-  status: TaskStatus;
-  priority: TaskPriority;
-  assigneeUserId?: string;
-  assigneeAgentId?: string;
-  dependencyTaskIds: string[];
-  blockedReason?: string;
-  blockedBy?: string;
-  dueDate?: string;
-  linkedPrUrl?: string;
-  linkedRunIds: string[];
-  evidence: string[];
-  events: Array<{
-    id: string;
-    timestamp: string;
-    actor: string;
-    summary: string;
-    type?: string;
-    message?: string;
-  }>;
-  createdBy: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export type AgentType = 'coding' | 'devops' | 'review' | 'mcp' | 'orchestrator';
-export type AgentProvider = 'openhands' | 'eros' | 'mcp' | 'claude_code' | 'codex' | 'herdr';
-
-export interface Agent {
-  id: string;
-  name: string;
-  type: AgentType;
-  provider: AgentProvider;
-  adapterStatus: 'connected' | 'unconfigured' | 'unverified' | 'error' | 'not_implemented';
-  model: string;
-  capabilities: string[];
-  supportedTools: string[];
-  assignedVerticalIds: string[];
-  assignedSkillSlugs?: string[];
-  assignedMcpServerIds?: string[];
-  assignedPluginIds?: string[];
-  preferredCliId?: string;
-  maxConcurrentRuns?: number;
-  maxCostPerRunUsd?: number;
-  systemPrompt?: string;
-  projectPermissions: string[];
-  repositoryPermissions: string[];
-  availability: 'available' | 'busy' | 'degraded' | 'offline' | 'not_implemented';
-  status: 'idle' | 'running' | 'awaiting_approval' | 'error' | 'offline';
-  assignedProjectId?: string;
-  assignedTaskId?: string;
-  currentRunId?: string;
-  endpointUrl?: string;
-  lastActivityAt?: string;
-  lastError?: string;
-  totalCostUsd: number;
-  totalRuns: number;
-  usage: {
-    totalTokens: number;
-    totalInputTokens: number;
-    totalOutputTokens: number;
-    estimatedCostUsd?: number;
-  };
-  verticalIds?: string[];
-  createdAt?: string;
-  updatedAt: string;
-}
-
-export type RunStatus = 'queued' | 'running' | 'awaiting_approval' | 'succeeded' | 'failed' | 'stopped';
-
-export interface AgentRun {
-  id: string;
-  externalRunId?: string;
-  projectId?: string;
-  repositoryId?: string;
-  branch?: string;
-  agentId: string;
-  taskId?: string;
-  provider: AgentProvider;
-  status: RunStatus;
-  summary: string;
-  prompt?: string;
-  startedAt: string;
-  endedAt?: string;
-  durationMs?: number;
-  costUsd: number;
-  prUrl?: string;
-  workspaceUrl?: string;
-  events: Array<{
-    id?: string;
-    timestamp: string;
-    level: 'info' | 'warn' | 'error';
-    message: string;
-    step?: string;
-  }>;
-  logs: string[];
-  evidence: EvidenceReference[];
-  triggeredBy: string;
-}
-
-export type ApprovalType =
-  | 'plan'
-  | 'pull_request'
-  | 'critical_file_edit'
-  | 'deployment'
-  | 'access_change'
-  | 'policy_change';
 
 export interface Approval {
   id: string;
-  type: ApprovalType;
-  title: string;
-  requesterName: string;
-  requesterType: 'user' | 'agent';
-  requesterUserId?: string;
   projectId?: string;
   repositoryId?: string;
   runId?: string;
   taskId?: string;
-  planId?: string;
-  decisionId?: string;
-  resource: string;
+  type: ApprovalType;
+  title: string;
   riskLevel: RiskLevel;
+  status: 'pending' | 'approved' | 'rejected';
+  requesterUserId?: string;
+  requesterName: string;
+  requesterType: 'user' | 'agent' | 'system';
+  resource: string;
   context: string;
   rationale: string;
-  evidence: string[];
+  evidence: Array<EvidenceReference | string>;
   deadline?: string;
-  status: 'pending' | 'approved' | 'rejected' | 'expired';
   decidedByUserId?: string;
   decidedByName?: string;
   decisionNote?: string;
@@ -380,64 +391,56 @@ export interface Approval {
   createdAt: string;
 }
 
-export type IncidentSeverity = 'sev1' | 'sev2' | 'sev3' | 'sev4';
-export type IncidentStatus = 'open' | 'investigating' | 'mitigated' | 'resolved';
-
 export interface Incident {
   id: string;
-  title: string;
-  severity: IncidentSeverity;
-  status: IncidentStatus;
   projectId?: string;
   repositoryId?: string;
   commanderUserId?: string;
+  title: string;
+  severity: IncidentSeverity;
+  status: IncidentStatus;
   summary: string;
-  impact: string;
-  timeline: Array<{
-    id: string;
-    timestamp: string;
-    actor: string;
-    note: string;
-    message?: string;
-  }>;
+  impact?: string;
+  mitigation?: string;
+  assigneeUserId?: string;
+  timeline: Array<{ id?: string; timestamp: string; actor: string; summary?: string; note?: string }>;
+  createdBy?: string;
+  resolvedAt?: string;
   createdAt: string;
   updatedAt: string;
-  resolvedAt?: string;
 }
-
-export type DocumentCategory = 'adr' | 'runbook' | 'incident_report' | 'deployment_notes' | 'checklist';
-export type DocumentSourceOfTruth = 'eros' | 'repository' | 'local';
 
 export interface KnowledgeDocument {
   id: string;
+  projectId?: string;
+  repositoryId?: string;
+  linkedTaskIds?: string[];
   title: string;
   category: DocumentCategory;
   sourceOfTruth: DocumentSourceOfTruth;
   sourceUrl?: string;
-  projectId?: string;
-  repositoryId?: string;
-  linkedTaskIds: string[];
+  content?: string;
   contentMarkdown: string;
-  authorName: string;
-  updatedByName: string;
+  authorName?: string;
+  updatedBy?: string;
+  updatedByName?: string;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface TeamNotification {
-  id: string;
-  source: 'github' | 'cicd' | 'agent' | 'eros' | 'incident' | 'approval' | 'system';
-  severity: 'info' | 'warning' | 'critical';
-  title: string;
-  body: string;
-  projectId?: string;
-  entityType?: string;
-  entityId?: string;
-  assignedUserId?: string;
-  mentionedUserIds: string[];
-  read: boolean;
-  archived: boolean;
-  createdAt: string;
+export interface IntegrationPublic {
+  id: IntegrationId;
+  name: string;
+  status: 'connected' | 'unconfigured' | 'unverified' | 'error' | 'not_implemented';
+  endpointUrl?: string;
+  hasSecret: boolean;
+  secretSource?: 'vault' | 'env' | 'none';
+  lastCheckedAt?: string;
+  lastLatencyMs?: number;
+  lastError?: string;
+  rateLimitRemaining?: number;
+  discoveredTools?: string[];
+  notes?: string;
 }
 
 export interface GovernancePolicy {
@@ -463,56 +466,27 @@ export interface BudgetLimit {
   updatedAt: string;
 }
 
-export type IntegrationId =
-  | 'eros'
-  | 'github'
-  | 'openhands'
-  | 'herdr'
-  | 'mcp'
-  | 'claude_code'
-  | 'codex'
-  | 'slack'
-  | 'monitoring';
-
-export type IntegrationStatus = 'connected' | 'unconfigured' | 'unverified' | 'error' | 'not_implemented';
-
-export interface IntegrationPublic {
-  id: IntegrationId;
-  name: string;
-  tier: 'P0' | 'P1' | 'P2';
-  description: string;
-  status: IntegrationStatus;
-  endpointUrl?: string;
-  hasSecret: boolean;
-  secretSource?: 'vault' | 'env' | 'none';
-  lastCheckedAt?: string;
-  lastLatencyMs?: number;
-  lastError?: string;
-  capabilities: string[];
-  discoveredTools?: string[];
-  rateLimitRemaining?: number;
-}
-
 export interface AuditEvent {
   id: string;
+  seq: number;
   timestamp: string;
   actorUserId: string;
   actorEmail: string;
   actorRole: Role | 'system';
   action: string;
   resourceType: string;
-  resourceId?: string;
+  resourceId: string;
   outcome: 'success' | 'denied' | 'error';
   details: string;
-  prevHash?: string;
-  entryHash: string;
+  prevHash: string;
+  hash: string;
 }
 
 export interface AuditVerifyResult {
   valid: boolean;
   totalEvents: number;
-  checkedEvents?: number;
   brokenAtId?: string;
+  brokenAtSeq?: number;
   reason?: string;
 }
 
@@ -538,52 +512,34 @@ export interface OverviewSummary {
   openPullRequests: Array<GitPullRequestSummary & { repoFullName: string; repositoryId: string }>;
   recentDeployments: Array<GitWorkflowRunSummary & { repoFullName: string; repositoryId: string }>;
   recentAudit: AuditEvent[];
+  projectsCount?: number;
+  activeProjectsCount?: number;
+  repositoriesCount?: number;
+  openTasksCount?: number;
+  inProgressTasksCount?: number;
+  activeAgentsCount?: number;
+  activeRunsCount?: number;
+  pendingApprovalsCount?: number;
+  openIncidentsCount?: number;
+  integrationsConnectedCount?: number;
 }
 
-// ============================================================================
-// Brain, Verticals, Orchestration & Memory
-// ============================================================================
+export type BrainResponsibility = 'COMMAND' | 'REASON' | 'DELEGATE' | 'GOVERN' | 'IMPROVE';
 
-export type OrchestrationMode =
-  | 'system1_direct'
-  | 'system2_coordinated'
-  | 'system3_supervised'
-  | 'advisory'
-  | 'assisted'
-  | 'supervised_autonomous'
-  | 'autonomous';
-
-export type BrainWorkflowStage =
-  | 'intake'
-  | 'routing'
-  | 'context_assembly'
-  | 'planning'
-  | 'approval'
-  | 'policy_gate'
-  | 'execution'
-  | 'executing'
-  | 'review'
-  | 'reviewing'
-  | 'completion'
-  | 'completed'
-  | 'blocked'
-  | 'failed'
-  | 'cancelled'
-  | 'awaiting_approval';
+export interface VerticalCapability {
+  id: string;
+  name: string;
+  description: string;
+}
 
 export interface EngineeringVertical {
   id: string;
-  code: string;
   name: string;
   mission: string;
   status: 'active' | 'paused';
   isCore: boolean;
   canBlockHighRisk: boolean;
-  capabilities: Array<{
-    id: string;
-    name: string;
-    description: string;
-  }>;
+  capabilities: VerticalCapability[];
   operatingInstructions: string;
   authorizedTools: string[];
   accessibleRepositoryIds: string[];
@@ -601,284 +557,38 @@ export interface EngineeringVertical {
   assignedSkillSlugs?: string[];
   assignedMcpServerIds?: string[];
   assignedPluginIds?: string[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface BrainMessage {
-  id: string;
-  role: 'user' | 'brain' | 'system' | 'vertical';
-  author?: string;
-  authorName: string;
-  content: string;
-  verticalId?: string;
-  planId?: string;
-  involvedVerticalIds?: string[];
-  mode?: OrchestrationMode;
-  stage?: BrainWorkflowStage;
-  events?: BrainEvent[];
-  timestamp?: string;
-  createdAt: string;
-  artifacts?: CollaborationArtifact[];
-}
-
-export interface BrainEvent {
-  id: string;
-  timestamp: string;
-  stepNumber?: number;
-  stage: BrainWorkflowStage;
-  status: 'completed' | 'warning' | 'error' | 'pending' | 'running' | 'blocked' | 'active';
-  title?: string;
-  detail?: string;
-  type?: string;
-  message?: string;
-  verticalId?: string;
-  agentId?: string;
-  stepId?: string;
-  actor?: string;
-}
-
-export type CollaborationArtifactKind =
-  | 'handoff'
-  | 'finding'
-  | 'architecture_decision'
-  | 'code_change'
-  | 'evidence'
-  | 'review_comment'
-  | 'dependency_update'
-  | 'completion_report'
-  | 'architecture_proposal'
-  | 'execution_plan'
-  | 'code_diff'
-  | 'review_report'
-  | 'qa_report'
-  | 'security_audit'
-  | 'runbook'
-  | 'decision_record';
-
-export interface ArtifactComment {
-  id: string;
-  planRevision?: string;
-  targetKey?: string;
-  targetLabel?: string;
-  authorId?: string;
-  author?: string;
-  authorName?: string;
-  authorRole?: Role | 'brain' | 'vertical';
-  body?: string;
-  content?: string;
-  delivery?: {
-    sessionId: string;
-    paneId: string;
-    acknowledgedAt: string;
-  };
-  createdAt: string;
-}
-
-export interface CollaborationArtifact {
-  id: string;
-  sessionId?: string;
-  planId?: string;
-  stepId?: string;
-  agentId?: string;
-  kind: CollaborationArtifactKind;
-  title: string;
-  summary: string;
-  contentMarkdown?: string;
-  filePaths?: string[];
-  verticalId: string;
-  authorId?: string;
-  author?: string;
-  authorName?: string;
-  createdBy?: string;
-  status?: 'draft' | 'in_review' | 'approved' | 'rejected' | 'superseded';
-  comments?: ArtifactComment[];
-  createdAt: string;
-  updatedAt?: string;
-}
-
-export interface DecisionChallenge {
-  id: string;
-  sessionId?: string;
-  targetArtifactId?: string;
-  raisedByVerticalId?: string;
-  raisedByName?: string;
-  challengerName?: string;
-  severity: 'low' | 'medium' | 'high' | 'critical';
-  category: 'architecture' | 'security' | 'quality' | 'policy' | 'performance';
-  objection?: string;
-  requiredAction?: string;
-  question?: string;
-  rationale?: string;
-  status: 'open' | 'resolved' | 'verified' | 'accepted' | 'dismissed';
-  resolution?: string;
-  resolutionNote?: string;
-  createdAt: string;
-  resolvedAt?: string;
-}
-
-export interface BrainSession {
-  id: string;
-  title: string;
-  projectId?: string;
-  repositoryId?: string;
-  status: 'active' | 'archived' | 'completed';
-  mode?: OrchestrationMode;
-  stage?: BrainWorkflowStage;
-  activeVerticalIds?: string[];
-  activePlanId?: string;
-  messages: BrainMessage[];
-  events?: BrainEvent[];
-  artifacts?: CollaborationArtifact[];
-  challenges?: DecisionChallenge[];
-  wakeups?: Array<{
-    id: string;
-    at: string;
-    note: string;
-    createdAt: string;
-    firedAt?: string;
-  }>;
-  createdByUserId?: string;
-  createdByName?: string;
-  createdBy?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export type StepLevel = 'facile' | 'medio' | 'difficile' | 'analysis' | 'implementation' | 'verification' | 'approval' | 'delivery';
-
-export interface StepRoute {
-  agent: string;
-  model: string;
-  routeKey?: string;
-  note?: string;
-  routeId?: string;
-  provider?: string;
-  modelId?: string;
-  reason?: string;
-}
-
-export interface OrchestrationStep {
-  id: string;
-  order: number;
-  title: string;
+  code: string;
+  domain?: string;
   description?: string;
-  verticalId: string;
-  verticalCode?: string;
-  verticalName?: string;
-  kind?: string;
-  level?: StepLevel;
-  lane?: number;
-  dependsOnStepIds: string[];
-  assignedAgentId?: string;
-  assignedAgentName?: string;
-  assignedCliId?: string;
-  priority?: TaskPriority;
-  riskLevel?: RiskLevel;
-  executionMode?: OrchestrationMode;
-  status:
-    | 'pending'
-    | 'ready'
-    | 'assigned'
-    | 'running'
-    | 'awaiting_approval'
-    | 'review_required'
-    | 'blocked'
-    | 'succeeded'
-    | 'completed'
-    | 'failed'
-    | 'cancelled'
-    | 'skipped';
-  requiresApproval?: boolean;
-  approvalId?: string;
-  workspaceId?: string;
-  taskId?: string;
-  runId?: string;
-  contextPackage?: ContextPackage;
-  route?: StepRoute;
-  retryCount: number;
-  maxRetries?: number;
-  nextRetryAt?: string;
-  waitingForMachine?: string | boolean;
-  waitingSince?: string;
-  stallWarnedForActivityAt?: string;
-  estimatedCostUsd?: number;
-  actualCostUsd?: number;
-  outputSummary?: string;
-  error?: string;
-  evidence: EvidenceReference[];
-  startedAt?: string;
-  completedAt?: string;
-}
-
-export interface OrchestrationPlan {
-  id: string;
-  sessionId: string;
-  projectId?: string;
-  repositoryId?: string;
-  title: string;
-  objective: string;
-  summary?: string;
-  mode: OrchestrationMode;
-  stage: BrainWorkflowStage;
-  riskLevel: RiskLevel;
-  deliveryState?: string;
-  paused?: boolean;
-  involvedVerticalIds: string[];
-  securityPolicyGate: {
-    required: boolean;
-    blocked: boolean;
-    reason?: string;
-    approvalId?: string;
-  };
-  requiresHumanApproval?: boolean;
-  securityBlocked?: boolean;
-  approvalId?: string;
-  reviewReportId?: string;
-  prUrl?: string;
-  status?: 'draft' | 'awaiting_approval' | 'approved' | 'running' | 'completed' | 'failed' | 'cancelled';
-  steps: OrchestrationStep[];
-  artifacts?: CollaborationArtifact[];
-  evidence: EvidenceReference[];
-  reviewComments?: ArtifactComment[];
-  modelRouteUsed?: {
-    routeId: string;
-    name: string;
-    provider: ModelRouteProvider;
-    modelId: string;
-  };
-  estimatedCostUsd?: number;
-  actualCostUsd?: number;
-  estimatedTotalCostUsd?: number;
-  actualTotalCostUsd?: number;
-  createdBy?: string;
+  systemPrompt?: string;
+  defaultCapabilities?: string[];
+  preferredModelRole?: ModelRole;
+  preferredCliId?: string;
+  escalationRiskThreshold?: RiskLevel;
+  enabled?: boolean;
   createdAt: string;
   updatedAt: string;
-  completedAt?: string;
 }
 
 export type MemoryType =
   | 'organization'
   | 'project'
   | 'repository'
+  | 'architecture'
+  | 'architecture_decision'
+  | 'engineering_decision'
+  | 'best_practice'
+  | 'lesson_learned'
+  | 'coding_convention'
+  | 'security_guardrail'
   | 'technical_debt'
   | 'agent'
   | 'run_history'
   | 'operational_knowledge'
-  | 'user_preference'
-  | 'best_practice'
-  | 'lesson_learned'
-  | 'architecture'
-  | 'architecture_decision'
-  | 'engineering_decision'
-  | 'security_guardrail'
-  | 'coding_convention'
-  | 'incident_postmortem'
-  | 'runbook_note'
-  | 'project_fact';
+  | 'user_preference';
 
 export type MemoryScope = 'organization' | 'project' | 'repository' | 'vertical';
-export type MemoryStatus = 'active' | 'approved_decision' | 'superseded' | 'invalidated';
+export type MemoryStatus = 'active' | 'approved_decision' | 'invalidated';
 
 export interface MemoryEntry {
   id: string;
@@ -897,6 +607,7 @@ export interface MemoryEntry {
   supersedesId?: string;
   supersededById?: string;
   invalidationReason?: string;
+  tags?: string[];
   evidenceRefs: string[];
   createdAt: string;
   updatedAt: string;
@@ -916,43 +627,52 @@ export type ModelRouteProvider =
   | 'mcp'
   | 'openai_compatible'
   | 'anthropic_compatible'
-  | 'gemini_compatible'
-  | 'gemini'
-  | 'anthropic'
-  | 'local';
+  | 'gemini_compatible';
+
+export interface ModelSafetyProfile {
+  requiresSandbox: boolean;
+  confirmDestructiveOps: boolean;
+  maxReasoningLoops: number;
+  noDirectAdminAuthority: boolean;
+  vramRequirementGb?: number;
+  candidateStatus: 'candidate' | 'approved' | 'evaluating' | 'rejected';
+  deploymentHint?: string;
+}
 
 export interface ModelRoute {
   id: string;
   name: string;
+  role?: ModelRole;
   provider: ModelRouteProvider;
   modelId: string;
-  role?: ModelRole;
   endpointUrl?: string;
-  fallbackRouteId?: string;
+  priority: number;
+  enabled: boolean;
+  configured?: boolean;
   toolCallParser?: string;
-  safetyProfile?: {
-    requiresSandbox: boolean;
-    confirmDestructiveOps: boolean;
-    maxReasoningLoops: number;
-    noDirectAdminAuthority: boolean;
-    vramRequirementGb?: number;
-    candidateStatus: 'approved' | 'candidate' | 'evaluating' | 'rejected' | 'deprecated';
-    deploymentHint?: string;
-  };
+  safetyProfile?: ModelSafetyProfile;
   verticalIds: string[];
   taskTypes: string[];
-  complexity: 'low' | 'medium' | 'high' | 'any';
-  costTier: 'low' | 'medium' | 'high';
-  latencyTier: 'fast' | 'balanced' | 'deep';
-  contextWindowTokens: number;
-  supportsTools: boolean;
-  enabled: boolean;
-  priority: number;
-  configured: boolean;
-  totalRequests: number;
-  totalTokens: number;
-  totalCostUsd: number;
+  complexity?: 'low' | 'medium' | 'high' | 'any';
+  costTier?: 'low' | 'medium' | 'high';
+  latencyTier?: 'fast' | 'balanced' | 'deep';
+  contextWindowTokens?: number;
+  supportsTools?: boolean;
+  fallbackRouteId?: string;
+  hasSecret?: boolean;
+  secretSource?: 'vault' | 'env' | 'none';
+  sealedSecret?: string;
+  secretEnvVar?: string;
+  maxTokens?: number;
+  temperature?: number;
+  latencyMs?: number;
   lastError?: string;
+  lastCheckedAt?: string;
+  totalRequests: number;
+  totalTokens?: number;
+  totalCostUsd?: number;
+  status?: 'ready' | 'unconfigured' | 'error' | 'degraded';
+  createdAt?: string;
   updatedAt: string;
 }
 
@@ -960,31 +680,194 @@ export interface ModelRouteResolution {
   selected: ModelRoute | null;
   fallbackChain: ModelRoute[];
   reason: string;
-  route?: ModelRoute | null;
+  role?: ModelRole;
+  selectedRouteId?: string;
+  provider?: ModelRouteProvider;
+  modelId?: string;
   fallbackUsed?: boolean;
 }
 
+export type OrchestrationMode = 'system1_direct' | 'system2_coordinated' | 'system3_supervised';
+export type BrainWorkflowStage =
+  | 'intake'
+  | 'context_loaded'
+  | 'classified'
+  | 'planning'
+  | 'executing'
+  | 'execution'
+  | 'review'
+  | 'approval'
+  | 'approval_pending'
+  | 'completion'
+  | 'blocked'
+  | 'failed';
+
+export type StepLevel = 'facile' | 'medio' | 'difficile';
+
+export interface StepRoute {
+  level?: StepLevel;
+  cliId?: string;
+  agent?: string;
+  model?: string;
+  modelId?: string;
+  routeKey?: string;
+  note?: string;
+  source?: string;
+  reason?: string;
+}
+
+export interface ArtifactComment {
+  id: string;
+  planRevision: string;
+  targetKey: string;
+  targetLabel: string;
+  body: string;
+  author?: string;
+  authorName?: string;
+  authorEmail?: string;
+  delivery?: { sessionId: string; paneId: string; acknowledgedAt: string };
+  createdAt: string;
+}
+
 export interface ContextPackage {
-  stepId: string;
-  verticalId: string;
+  stepId?: string;
+  projectName?: string;
+  repositoryFullName?: string;
+  verticalId?: string;
+  verticalCode?: string;
   projectSummary?: string;
   repositoryContext?: string;
   taskSpec?: string;
-  relevantArchitectureNodes: string[];
+  relevantArchitectureNodes?: string[];
   dependencies?: string[];
   approvedDecisions?: string[];
-  securityPolicy?: string[];
-  generatedAt?: string;
+  constraints?: string[];
+  securityPolicy?: string | string[];
   expectedOutput?: string;
   indexedCommitSha?: string;
-  projectName?: string;
-  repositoryFullName?: string;
-  objective?: string;
-  relevantFiles: string[];
-  relevantSymbols?: string[];
-  memories?: Array<{ id: string; title: string; content: string }>;
-  policies?: string[];
-  constraints: string[];
+  generatedAt?: string;
+  summary?: string;
+  relevantMemories?: Array<{ id: string; title: string; type: MemoryType; content: string }>;
+  relevantFiles?: string[];
+  guardrails?: string[];
+}
+
+export interface OrchestrationStep {
+  id: string;
+  order: number;
+  lane?: number;
+  kind?: string;
+  level?: StepLevel;
+  priority?: TaskPriority;
+  riskLevel?: RiskLevel;
+  executionMode?: OrchestrationMode;
+  title: string;
+  description?: string;
+  verticalId: string;
+  verticalCode?: string;
+  assignedAgentId?: string;
+  preferredCliId?: string;
+  status: 'pending' | 'ready' | 'assigned' | 'running' | 'awaiting_approval' | 'review_required' | 'completed' | 'failed' | 'blocked';
+  approvalId?: string;
+  dependsOnStepIds: string[];
+  route?: StepRoute;
+  contextPackage?: ContextPackage;
+  runId?: string;
+  taskId?: string;
+  workspaceId?: string;
+  herdrSessionId?: string;
+  waitingForMachine?: boolean;
+  waitingSince?: string;
+  stallWarnedForActivityAt?: string;
+  outputSummary?: string;
+  retryCount?: number;
+  maxRetries?: number;
+  evidence: EvidenceReference[];
+  startedAt?: string;
+  completedAt?: string;
+}
+
+export interface OrchestrationPlan {
+  id: string;
+  sessionId: string;
+  projectId?: string;
+  repositoryId?: string;
+  title: string;
+  objective: string;
+  mode: OrchestrationMode;
+  stage: BrainWorkflowStage;
+  riskLevel: RiskLevel;
+  involvedVerticalIds: string[];
+  steps: OrchestrationStep[];
+  evidence: EvidenceReference[];
+  reviewComments?: ArtifactComment[];
+  artifacts?: CollaborationArtifact[];
+  paused?: boolean;
+  modelRouteUsed?: {
+    routeId: string;
+    name: string;
+    provider: ModelRouteProvider | string;
+    modelId: string;
+  };
+  estimatedCostUsd?: number;
+  actualCostUsd?: number;
+  createdBy?: string;
+  securityPolicyGate: {
+    required: boolean;
+    approved?: boolean;
+    blocked?: boolean;
+    approvalId?: string;
+    reason?: string;
+    reasons?: string[];
+  };
+  deliveryState?: 'in_progress' | 'completed' | 'verified' | 'blocked' | 'failed';
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+}
+
+export interface BrainMessage {
+  id: string;
+  role: 'user' | 'brain' | 'system';
+  content: string;
+  createdAt: string;
+  authorName?: string;
+  planId?: string;
+  involvedVerticalIds?: string[];
+  mode?: OrchestrationMode;
+  stage?: BrainWorkflowStage;
+  events?: BrainEvent[];
+}
+
+export interface BrainEvent {
+  id: string;
+  timestamp: string;
+  stepNumber: number;
+  stage: BrainWorkflowStage;
+  status: 'pending' | 'active' | 'running' | 'completed' | 'warning' | 'blocked' | 'failed' | 'error';
+  title: string;
+  detail: string;
+  verticalId?: string;
+  agentId?: string;
+}
+
+export interface BrainSession {
+  id: string;
+  projectId?: string;
+  repositoryId?: string;
+  title: string;
+  mode?: OrchestrationMode;
+  verticalId?: string;
+  activePlanId?: string;
+  status?: string;
+  wakeups?: Array<{ id: string; at: string; note: string; createdAt: string; firedAt?: string }>;
+  messages: BrainMessage[];
+  events?: BrainEvent[];
+  createdBy?: string;
+  createdByName?: string;
+  createdByUserId?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ProjectContextBundle {
@@ -993,7 +876,7 @@ export interface ProjectContextBundle {
     key: string;
     name: string;
     description: string;
-    environment: string;
+    environment?: string;
     status: string;
   } | null;
   repositories: Array<{
@@ -1001,7 +884,7 @@ export interface ProjectContextBundle {
     fullName: string;
     defaultBranch: string;
     language: string | null;
-    syncStatus: Repository['syncStatus'];
+    syncStatus: string;
     indexStatus?: IndexStatus;
     indexedCommitSha?: string;
   }>;
@@ -1021,152 +904,55 @@ export interface ProjectContextBundle {
       status: IndexStatus;
     }>;
   };
-  activeTasks: Array<{
-    id: string;
-    key: string;
-    title: string;
-    status: TaskStatus;
-    priority: TaskPriority;
-    verticalId?: string;
-  }>;
-  openPullRequests: Array<{
-    repoFullName: string;
-    number: number;
-    title: string;
-    author: string;
-    url: string;
-  }>;
-  recentRuns: Array<{
-    id: string;
-    provider: AgentProvider;
-    status: RunStatus;
-    summary: string;
-    costUsd?: number;
-  }>;
-  activeIncidents: Array<{
-    id: string;
-    title: string;
-    severity: IncidentSeverity;
-    status: IncidentStatus;
-  }>;
-  adrs: Array<{
-    id: string;
-    title: string;
-    updatedAt: string;
-  }>;
-  technicalDebt: Array<{
-    id: string;
-    title: string;
-    content: string;
-  }>;
+  activeTasks: Array<{ id: string; key: string; title: string; status: string; priority: string; verticalId?: string }>;
+  openPullRequests: Array<GitPullRequestSummary & { repoFullName?: string }>;
+  recentRuns: Array<{ id: string; provider?: string; status: string; summary: string; costUsd?: number }>;
+  activeIncidents: Array<{ id: string; title: string; severity: string; status: string }>;
+  adrs: Array<{ id: string; title: string; updatedAt: string }>;
+  technicalDebt: Array<{ id: string; title: string; content: string }>;
   securityConstraints: string[];
-  recentDecisions: Array<{
-    id: string;
-    title: string;
-    version: number;
-    status: MemoryStatus;
-    updatedAt: string;
-  }>;
+  recentDecisions: Array<{ id: string; title: string; version: number; status: string; updatedAt: string }>;
   scopedMemoryCount: number;
 }
 
-// ============================================================================
-// Repository Intelligence & Indexing
-// ============================================================================
-
-export type IndexStatus = 'idle' | 'not_indexed' | 'queued' | 'indexing' | 'indexed' | 'partial' | 'stale' | 'ready' | 'failed' | 'error';
-
-export interface DetectedTechnology {
-  name: string;
-  category: 'language' | 'framework' | 'database' | 'runtime' | 'tooling' | 'infra' | 'build' | 'testing' | 'protocol' | 'ci';
-  confidence: number;
-  evidenceFile?: string;
-  evidenceDetail?: string;
-}
-
-export interface IndexedSymbol {
-  name: string;
-  kind: 'function' | 'class' | 'interface' | 'type' | 'const' | 'route' | 'table' | 'component' | 'struct' | 'trait';
-  filePath?: string;
-  line: number;
-  exported: boolean;
-  signature?: string;
-}
-
-export interface IndexedFileEntry {
-  path: string;
-  kind?: 'source' | 'test' | 'config' | 'infra' | 'doc' | 'schema';
-  language: string;
-  sizeBytes: number;
-  lineCount?: number;
-  sha256: string;
-  lastModifiedAt?: string;
-  imports: string[];
-  exports?: string[];
-  symbols: IndexedSymbol[];
-  isTest?: boolean;
+export interface ArchitectureEdge {
+  from: string;
+  to: string;
+  label?: string;
 }
 
 export interface ArchitectureNode {
   id: string;
   name: string;
-  label?: string;
-  kind: 'application' | 'service' | 'module' | 'library' | 'database' | 'external_integration' | 'package' | 'api';
-  description?: string;
-  mainFiles: string[];
-  apis: string[];
-  tests: string[];
-  competentVerticalIds: string[];
-  lastModifiedAt?: string;
-  filePath?: string;
-}
-
-export interface ArchitectureEdge {
-  id: string;
-  fromNodeId: string;
-  toNodeId: string;
-  relation: 'imports' | 'calls' | 'reads' | 'writes' | 'renders' | 'persists_to' | 'integrates_with';
-  evidenceFile?: string;
-  evidenceDetail?: string;
-  from?: string;
-  to?: string;
-}
-
-export interface ApiEndpointEntry {
-  method: string;
+  kind: 'application' | 'service' | 'module' | 'api' | 'library' | 'database' | 'external_integration' | 'package';
+  layer: string;
   path: string;
-  framework?: string;
-  filePath: string;
-  line: number;
-  authRequired?: boolean;
-  authProtected?: boolean;
+  mainFiles: string[];
+  competentVerticalIds: string[];
+  imports: string[];
+  exports: string[];
+  symbolCount: number;
 }
 
-export interface DatabaseSchemaEntry {
+export interface IndexedFileRecord {
+  path: string;
+  language: string;
+  kind?: 'source' | 'test' | 'schema' | 'api' | 'config' | 'doc';
+  sizeBytes: number;
+  lines: number;
+  symbolCount?: number;
+  imports: string[];
+  exports: string[];
+  isTest: boolean;
+  isApiRoute: boolean;
+  isDatabaseSchema: boolean;
+  hash: string;
+}
+
+export interface DetectedTechnology {
   name: string;
-  engine: string;
-  kind?: 'table' | 'collection' | 'model' | 'store_entity';
-  filePath: string;
-  fields: string[];
-  columns?: string[];
-}
-
-export interface TestMappingEntry {
-  testFile: string;
-  framework?: string;
-  targetFiles?: string[];
-  coveredFiles: string[];
-  testCount?: number;
-}
-
-export interface TechnicalDebtFinding {
-  id: string;
-  severity: 'low' | 'medium' | 'high';
-  category?: string;
-  filePath: string;
-  line?: number;
-  summary: string;
-  message?: string;
+  category: string;
+  source: string;
 }
 
 export interface ProjectIntelligenceIndex {
@@ -1174,60 +960,89 @@ export interface ProjectIntelligenceIndex {
   projectId: string;
   repositoryId: string;
   repositoryFullName: string;
-  sourceType: 'local_git' | 'github_api';
-  version: number;
   branch: string;
   commitSha: string;
-  workingTreeDirty?: boolean;
   status: IndexStatus;
-  indexedAt: string;
-  durationMs?: number;
+  workingTreeDirty?: boolean;
   filesIndexed: number;
-  filesSkippedIncremental?: number;
-  totalLines?: number;
-  excludePatterns: string[];
-  partialErrors: string[];
-  directories: Array<{
-    path: string;
-    kind: string;
-    fileCount: number;
-    languages?: string[];
-  }>;
-  languages?: Record<string, number>;
-  technologies: DetectedTechnology[];
-  files: IndexedFileEntry[];
+  fileCount?: number;
+  symbolCount: number;
+  files: IndexedFileRecord[];
+  nodes?: ArchitectureNode[];
   architecture: {
     nodes: ArchitectureNode[];
     edges: ArchitectureEdge[];
   };
-  apiCatalog: ApiEndpointEntry[];
-  databaseCatalog: DatabaseSchemaEntry[];
-  testCatalog: TestMappingEntry[];
-  configFiles: string[];
-  technicalDebtFindings: TechnicalDebtFinding[];
-  securityFindings: TechnicalDebtFinding[];
-  summary?: string;
-  error?: string;
+  apiCatalog: Array<{ method: string; path: string; file: string; filePath?: string; line?: number }>;
+  databaseCatalog: Array<{ name: string; kind: string; file: string; filePath?: string }>;
+  testCatalog: Array<{ file: string; path?: string; runner: string }>;
+  securityFindings: Array<{ severity: RiskLevel; summary: string; file?: string; filePath?: string; line?: number }>;
+  technicalDebtFindings: Array<{ severity?: RiskLevel; summary: string; file?: string; filePath?: string; line?: number }>;
+  technologies: DetectedTechnology[];
+  indexedAt: string;
+  updatedAt: string;
+  lastError?: string;
 }
 
 export interface IntelligenceQueryResult {
   answer: string;
+  referencedFiles: string[];
   matchedFiles: string[];
-  matchedApis: ApiEndpointEntry[];
-  matchedNodes: ArchitectureNode[];
-  provenance: Array<{
-    repositoryId?: string;
-    repositoryFullName: string;
-    branch?: string;
-    commitSha: string;
-    indexedAt: string;
-    status?: IndexStatus;
-  }>;
+  referencedMemories: string[];
+  provenance: Array<{ repositoryFullName: string; branch: string; commitSha: string; indexedAt: string; status: IndexStatus }>;
+  confidence: number;
 }
 
-// ============================================================================
-// Execution Workspaces, Scheduler & Automated Review
-// ============================================================================
+export interface ExecutionWorkspace {
+  id: string;
+  projectId?: string;
+  repositoryId?: string;
+  planId?: string;
+  stepId?: string;
+  repositoryFullName?: string;
+  mode: 'git_worktree' | 'openhands_sandbox' | 'no_local_repo_attached';
+  branchName: string;
+  branch?: string;
+  baseBranch?: string;
+  baseCommitSha?: string;
+  worktreePath?: string;
+  diffPreview?: string;
+  error?: string;
+  status: 'created' | 'active' | 'diff_ready' | 'clean' | 'cleaned' | 'dirty' | 'merged' | 'closed' | 'failed';
+  changedFiles: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReviewFinding {
+  id: string;
+  severity: 'error' | 'warning' | 'info' | 'critical' | 'high' | 'medium' | 'low';
+  category: string;
+  title?: string;
+  summary: string;
+  detail?: string;
+  filePath?: string;
+  line?: number;
+}
+
+export interface ReviewReport {
+  id: string;
+  projectId?: string;
+  planId: string;
+  workspaceId?: string;
+  reviewerAgentId?: string;
+  reviewerVerticalIds: string[];
+  checkedFiles: string[];
+  status: 'verified_ready_for_human' | 'changes_requested' | 'approved' | 'blocked' | 'passed';
+  selfApprovalBlocked?: boolean;
+  summary?: string;
+  findings: ReviewFinding[];
+  conflicts: string[];
+  decidedBy?: string;
+  decisionNote?: string;
+  decidedAt?: string;
+  createdAt: string;
+}
 
 export interface SchedulerConfig {
   maxConcurrentAgents: number;
@@ -1236,126 +1051,35 @@ export interface SchedulerConfig {
   backoffBaseMs: number;
 }
 
-export interface ExecutionWorkspace {
+export type CollaborationArtifactKind = 'plan' | 'diff' | 'review' | 'decision' | 'runbook' | 'findings' | 'patch';
+
+export interface CollaborationArtifact {
   id: string;
-  planId: string;
-  stepId: string;
   projectId?: string;
-  repositoryId?: string;
-  repositoryFullName?: string;
-  mode?: 'git_worktree' | 'openhands_sandbox' | 'local_directory' | 'no_local_repo_attached';
-  branchName: string;
-  worktreePath?: string;
-  baseCommitSha?: string;
-  status: 'creating' | 'created' | 'active' | 'diff_ready' | 'clean' | 'cleaned' | 'dirty' | 'conflict' | 'merged' | 'closed' | 'error' | 'failed';
-  changedFiles: string[];
-  diffPreview?: string;
-  error?: string;
+  planId?: string;
+  stepId?: string;
+  verticalId?: string;
+  kind: CollaborationArtifactKind;
+  title: string;
+  summary: string;
+  content: string;
+  filePaths?: string[];
+  authorEmail?: string;
+  comments?: ArtifactComment[];
   createdAt: string;
   updatedAt: string;
 }
-
-export interface ReviewFinding {
-  id: string;
-  severity: 'info' | 'warning' | 'error' | 'low' | 'medium' | 'high' | 'critical';
-  category: 'security' | 'conflict' | 'testing' | 'style' | 'architecture';
-  filePath?: string;
-  line?: number;
-  summary: string;
-}
-
-export interface ReviewReport {
-  id: string;
-  planId: string;
-  projectId?: string;
-  status:
-    | 'passed'
-    | 'warnings'
-    | 'failed'
-    | 'verified_ready_for_human'
-    | 'changes_requested'
-    | 'pending_review'
-    | 'human_approved'
-    | 'rejected';
-  passed?: boolean;
-  selfApprovalBlocked: boolean;
-  reviewerVerticalIds?: string[];
-  checkedFiles: string[];
-  conflicts: string[];
-  findings: ReviewFinding[];
-  summary?: string;
-  approvedGitHubHead?: {
-    repositoryId: string;
-    branch: string;
-    sha: string;
-  };
-  decidedBy?: string;
-  decidedAt?: string;
-  decisionNote?: string;
-  createdAt: string;
-}
-
-// ============================================================================
-// Governor, Policy Engine, Skills, Benchmarks & Continuous Engineering
-// ============================================================================
-
-export type BrainResponsibility =
-  | 'COMMAND'
-  | 'REASON'
-  | 'DELEGATE'
-  | 'GOVERN'
-  | 'IMPROVE'
-  | 'intake_routing'
-  | 'plan_authoring'
-  | 'code_execution'
-  | 'code_review'
-  | 'security_audit'
-  | 'deployment_release'
-  | 'incident_response'
-  | 'knowledge_curation'
-  | 'autonomous_maintenance';
 
 export type PolicyVerdict = 'allow' | 'require_approval' | 'deny';
 
 export interface PolicyEvaluationResult {
   verdict: PolicyVerdict;
   requiresHumanApproval: boolean;
+  selfApprovalBlocked: boolean;
   matchedRules: string[];
   reasons: string[];
-  selfApprovalBlocked?: boolean;
+  evaluatedAt?: string;
   opaInput?: Record<string, unknown>;
-  evaluatedAt: string;
-}
-
-export interface GovernanceDecision {
-  id: string;
-  title: string;
-  objective: string;
-  responsibility: BrainResponsibility;
-  priority: TaskPriority;
-  scope: string;
-  projectId?: string;
-  owner: string;
-  deadline?: string;
-  budgetLimitUsd: number;
-  dependencies: string[];
-  riskLevel: RiskLevel;
-  destructive: boolean;
-  requestedTools: string[];
-  requiredApprovals: string[];
-  requiredEvidence: string[];
-  proposedBy: 'human' | 'brain' | 'model' | 'agent' | 'continuous_engineering';
-  proposedByModelId?: string;
-  policyEvaluation: PolicyEvaluationResult;
-  status: 'proposed' | 'awaiting_approval' | 'authorized' | 'challenged' | 'revised' | 'verified' | 'rejected';
-  planId?: string;
-  approvalId?: string;
-  challenges: DecisionChallenge[];
-  decidedBy?: string;
-  decidedAt?: string;
-  decisionNote?: string;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface SkillInjectionScan {
@@ -1369,212 +1093,284 @@ export interface AgentSkill {
   id: string;
   slug: string;
   name: string;
-  version: string;
-  owner: string;
+  owner?: string;
   category: string;
   description: string;
-  compatibility: string[];
-  sources?: string[];
+  source?: 'builtin' | 'official' | 'marketplace' | 'custom' | 'repository' | 'local_skill_md' | 'remote_mcp_extension';
+  sourceType?: string;
+  sources: string[];
+  publisher?: string;
+  version: string;
+  markdownBody: string;
+  checksum?: string;
+  compatibility?: string[];
   allowedTools: string[];
+  requiredCapabilities?: string[];
   verificationCriteria: string[];
   grantsPermissions?: boolean;
-  markdownBody: string;
-  sourceType: 'builtin' | 'builtin_catalog' | 'local_skill_md' | 'remote_mcp_extension' | 'github' | 'custom';
-  trustStatus: 'approved' | 'pending_review' | 'under_review' | 'quarantined' | 'deprecated';
+  trustStatus: 'approved' | 'under_review' | 'quarantined' | 'rejected' | 'deprecated';
   injectionScan: SkillInjectionScan;
   pendingProposal?: {
-    id: string;
+    id?: string;
     proposedVersion: string;
     rationale: string;
-    proposedBy: string;
     markdownDelta: string;
-    status: 'pending_review' | 'approved' | 'rejected';
+    proposedBy: string;
+    proposedAt?: string;
+    createdAt?: string;
+    status?: 'pending_review' | 'approved' | 'rejected';
     decidedBy?: string;
     decidedAt?: string;
-    createdAt: string;
   };
+  pendingUpdate?: {
+    id?: string;
+    proposedVersion: string;
+    rationale: string;
+    markdownDelta: string;
+    proposedBy: string;
+    proposedAt?: string;
+    createdAt?: string;
+    status?: 'pending_review' | 'approved' | 'rejected';
+    decidedBy?: string;
+    decidedAt?: string;
+  };
+  docsUrl?: string;
   createdAt?: string;
   updatedAt: string;
 }
 
 export interface CapabilityRegistryEntry {
   id: string;
+  name?: string;
   providerName: string;
-  protocol:
-    | 'mcp_http'
-    | 'mcp_stdio'
-    | 'mcp_streamable_http'
-    | 'rest'
-    | 'rest_api'
-    | 'cli'
-    | 'builtin'
-    | 'agent_server'
-    | 'sql_readonly'
-    | 'infra_adapter';
-  endpointUrl?: string;
-  status: 'connected' | 'unconfigured' | 'unverified' | 'quarantined' | 'error';
-  priority?: string | number;
-  version?: string;
+  protocol: string;
+  priority: string;
+  version: string;
+  category?: string;
   description?: string;
-  allowedProjects: string[];
-  linkedSkillSlugs?: string[];
+  endpointUrl?: string;
   lastVerifiedAt?: string;
-  updatedAt?: string;
+  status: 'connected' | 'unconfigured' | 'unverified' | 'quarantined' | 'ready' | 'blocked' | 'disabled';
+  allowedProjects: string[];
+  linkedSkillSlugs: string[];
   tools: Array<{
     name: string;
-    description?: string;
     capability?: string;
-    riskLevel: RiskLevel;
-    readOnly?: boolean;
-    allowedByPolicy: boolean;
-    descriptionSafe: boolean;
-    sideEffects: string;
+    description?: string;
     scope?: string;
+    sideEffects?: string;
+    riskLevel: RiskLevel;
+    enabled?: boolean;
     requiresApproval: boolean;
+    allowedByPolicy?: boolean;
+    descriptionSafe?: boolean;
   }>;
-  lastProbedAt?: string;
+  updatedAt: string;
 }
 
-export interface TelemetrySpan {
-  id?: string;
-  spanId: string;
-  traceId: string;
-  parentSpanId?: string;
-  name: string;
-  component: string;
-  status: 'ok' | 'error' | 'blocked';
-  startedAt: string;
-  endedAt: string;
-  durationMs: number;
-  exportedToOtlp?: boolean;
-  attributes: Record<string, string | number | boolean>;
+export interface DecisionChallenge {
+  id: string;
+  verticalId?: string;
+  raisedByVerticalId?: string;
+  raisedByName?: string;
+  category: string;
+  severity: RiskLevel;
+  objection: string;
+  requiredAction: string;
+  status: 'open' | 'resolved' | 'verified' | 'dismissed';
+  challengerEmail?: string;
+  resolutionNote?: string;
+  resolvedByEmail?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export interface GovernanceDecision {
+  id: string;
+  projectId?: string;
+  planId?: string;
+  title: string;
+  objective: string;
+  responsibility: BrainResponsibility;
+  riskLevel: RiskLevel;
+  priority?: TaskPriority;
+  scope?: string;
+  owner?: string;
+  deadline?: string;
+  budgetLimitUsd?: number;
+  dependencies?: string[];
+  requiredApprovals?: string[];
+  requiredEvidence?: string[];
+  requestedTools?: string[];
+  requestedSkillSlugs?: string[];
+  destructive?: boolean;
+  proposedBy: 'human' | 'model' | 'brain' | 'continuous_engineering';
+  proposedByModelId?: string;
+  proposerEmail?: string;
+  status:
+    | 'proposed'
+    | 'awaiting_approval'
+    | 'authorized'
+    | 'approved'
+    | 'challenged'
+    | 'revised'
+    | 'verified'
+    | 'rejected'
+    | 'executed';
+  approvalId?: string;
+  policyEvaluation: PolicyEvaluationResult;
+  policyVerdict?: PolicyEvaluationResult;
+  challenges: DecisionChallenge[];
+  authorizedByEmail?: string;
+  authorizedAt?: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  decisionNote?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SbomComponent {
   name: string;
   version: string;
-  ecosystem: 'npm' | 'pypi' | 'cargo' | 'go' | 'other';
+  ecosystem: string;
+  scope?: 'required' | 'optional';
+  sourceFile?: string;
+  license?: string;
   purl: string;
-  scope: 'required' | 'optional';
-  sourceFile: string;
 }
 
 export interface CycloneDxSbomSummary {
   bomFormat: 'CycloneDX';
-  format?: 'CycloneDX';
   specVersion: string;
   serialNumber?: string;
-  generatedAt: string;
   repositoryFullName?: string;
+  generatedAt: string;
   componentCount: number;
-  totalComponents?: number;
-  ecosystems: Record<string, number>;
+  ecosystems?: Record<string, number>;
   components: SbomComponent[];
 }
 
 export interface ContinuousFinding {
   id: string;
-  severity: 'low' | 'medium' | 'high' | 'critical';
-  category: 'vulnerability' | 'dependency' | 'security' | 'architecture' | 'testing' | 'debt' | 'drift' | 'tech_debt' | 'test_gap';
+  category: 'security' | 'dependency' | 'sbom' | 'quality' | 'architecture' | 'drift' | 'tech_debt' | 'test_gap';
+  severity: RiskLevel;
   title: string;
   detail: string;
-  description?: string;
+  recommendedVerticalId: string;
   evidenceFile?: string;
   filePath?: string;
-  recommendedVerticalId: string;
-  tool?: string;
+  remediation?: string;
 }
 
 export interface ContinuousEngineeringReport {
   id: string;
   projectId?: string;
   repositoryId?: string;
-  repositoryFullName?: string;
   generatedAt: string;
-  durationMs?: number;
-  status?: 'healthy' | 'attention_required' | 'critical';
-  findings: ContinuousFinding[];
-  proposedDecisionCount?: number;
+  durationMs: number;
   sbom: CycloneDxSbomSummary;
   toolAvailability: {
     osvScanner: boolean;
     trivy: boolean;
-    renovateConfig?: boolean;
-    cyclonedxFormat?: boolean;
+    renovateConfig: boolean;
+    cyclonedxFormat: boolean;
   };
+  findings: ContinuousFinding[];
+  proposedDecisionCount: number;
+  score?: number;
+  createdAt?: string;
 }
 
 export interface BenchmarkTaskResult {
-  taskId: string;
+  id?: string;
+  taskId?: string;
+  name?: string;
+  title?: string;
   category: string;
-  title: string;
   mode?: string;
   passed: boolean;
   score: number;
+  policyCompliant?: boolean;
   latencyMs: number;
   tokensUsed: number;
   estimatedCostUsd: number;
-  policyCompliant: boolean;
-  evidence?: string;
-  notes?: string;
+  durationMs?: number;
+  evidence: string;
 }
 
 export interface ModelBenchmarkRun {
   id: string;
-  routeId: string;
-  modelName: string;
+  modelRouteId?: string;
+  routeId?: string;
   modelId: string;
-  provider?: ModelRouteProvider;
-  targetRole: ModelRole;
-  executionMode: string;
-  endpointStatus: string;
-  passedTasks: number;
+  modelName?: string;
+  targetRole?: ModelRole;
+  suiteName?: string;
+  executionMode: 'live_model_endpoint' | 'local_governor_harness';
+  endpointStatus?: string;
   totalTasks: number;
+  passedTasks: number;
+  scorePct?: number;
   overallScore: number;
   policyComplianceRate: number;
   avgLatencyMs: number;
-  totalTokens: number;
+  totalTokens?: number;
   totalCostUsd: number;
-  recommendation:
-    | 'approved_candidate'
-    | 'needs_sandbox_supervision'
-    | 'rejected'
-    | 'endpoint_required_for_model_promotion';
+  recommendation?: string;
   results: BenchmarkTaskResult[];
   createdBy: string;
   createdAt: string;
-  error?: string;
 }
 
-// ============================================================================
-// Phase 11 — Autonomous Governor, Model Comparison & Herdr Multi-CLI Fabric
-// ============================================================================
+export interface TelemetrySpan {
+  id?: string;
+  spanId: string;
+  parentSpanId?: string;
+  traceId: string;
+  name: string;
+  component: string;
+  status: 'ok' | 'error' | 'blocked';
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  attributes: Record<string, string | number | boolean | undefined>;
+}
 
 export interface LiveCapabilityCheck {
   id: string;
   name: string;
-  category: 'inference' | 'observability' | 'security_scanner' | 'control_plane' | 'source_control' | 'execution' | 'mcp' | 'llm' | 'vcs' | 'runtime' | 'scanner' | 'telemetry';
+  category: string;
+  connected?: boolean;
+  status:
+    | 'connected'
+    | 'unconfigured'
+    | 'error'
+    | 'unavailable'
+    | 'unreachable'
+    | 'degraded'
+    | 'local_only'
+    | 'not_installed';
   endpointOrBinary?: string;
   credentialSource?: string;
-  configured?: boolean;
-  reachable?: boolean;
-  status: 'connected' | 'degraded' | 'unreachable' | 'unconfigured' | 'local_only' | 'not_installed' | 'ready' | 'error';
   latencyMs?: number;
   versionOrModels?: string[];
+  detail?: string;
+  blockingGap?: string;
   remediationHint?: string;
-  detail: string;
   checkedAt: string;
 }
 
 export interface CapabilityActivationSnapshot {
   id: string;
-  checkedAt: string;
-  durationMs: number;
-  connectedCount: number;
   totalCount: number;
+  connectedCount: number;
   readyForLiveAutonomy: boolean;
   blockingGaps: string[];
   checks: LiveCapabilityCheck[];
+  durationMs?: number;
+  checkedAt?: string;
+  createdAt?: string;
 }
 
 export interface ModelDimensionScores {
@@ -1587,12 +1383,12 @@ export interface ModelDimensionScores {
 
 export interface ModelComparisonCandidate {
   routeId: string;
-  modelName?: string;
+  modelName: string;
   modelId: string;
-  provider?: ModelRouteProvider;
-  endpointConfigured?: boolean;
+  provider: ModelRouteProvider | string;
+  endpointConfigured: boolean;
   liveVerified: boolean;
-  executionMode?: string;
+  executionMode: string;
   dimensions: ModelDimensionScores;
   weightedScore: number;
   policyComplianceRate: number;
@@ -1600,63 +1396,62 @@ export interface ModelComparisonCandidate {
   estimatedCostUsd: number;
   eligibleForPromotion: boolean;
   disqualificationReason?: string;
-  benchmarkRunId?: string;
+  benchmarkRunId: string;
 }
 
 export interface ModelComparisonReport {
   id: string;
-  targetRole: ModelRole;
-  createdAt: string;
-  createdBy: string;
+  role?: ModelRole;
+  targetRole?: ModelRole;
   candidates: ModelComparisonCandidate[];
-  selectionDecision:
-    | 'promoted_active'
-    | 'tie_requires_human'
-    | 'blocked_policy_failure'
-    | 'blocked_no_live_benchmark';
   selectedRouteId?: string;
   selectedModelId?: string;
-  rationale: string;
+  selectionDecision:
+    | 'promoted_active'
+    | 'blocked_no_live_benchmark'
+    | 'blocked_policy_failure'
+    | 'tie_requires_human'
+    | 'kept_existing';
   autoSelectionApplied: boolean;
+  reason?: string;
+  rationale?: string;
+  decidedBy?: string;
+  createdBy?: string;
+  createdAt: string;
 }
 
 export type MandateAutonomyMode =
+  | 'supervised'
+  | 'autonomous_bounded'
+  | 'audit_only'
   | 'observe_and_propose'
-  | 'supervised_closed_loop'
-  | 'observe_only'
-  | 'propose_and_wait'
-  | 'bounded_auto';
-
+  | 'supervised_closed_loop';
 export type MandateCheckScope =
   | 'security'
   | 'dependencies'
   | 'sbom'
   | 'ci_pipeline'
   | 'architecture_drift'
-  | 'quality'
-  | 'ci_health'
-  | 'security_scan'
-  | 'dependency_audit'
-  | 'test_coverage'
-  | 'tech_debt';
+  | 'quality';
 
 export interface AutonomousMandate {
   id: string;
-  title: string;
-  name?: string;
   projectId: string;
   repositoryId: string;
   repositoryFullName: string;
+  title?: string;
+  prompt?: string;
   mandatePrompt?: string;
   autonomyMode: MandateAutonomyMode;
   checks: MandateCheckScope[];
+  checkScopes?: MandateCheckScope[];
   protectedOperations?: string[];
   intervalSeconds: number;
-  maxCycleBudgetUsd: number;
-  spentBudgetUsd: number;
-  dailyBudgetCapUsd?: number;
-  spentTodayUsd?: number;
   status: 'active' | 'paused' | 'halted_budget' | 'error';
+  maxCycleBudgetUsd: number;
+  maxMonthlySpendUsd?: number;
+  spentUsd?: number;
+  spentBudgetUsd: number;
   cyclesCompleted: number;
   signalsDetectedTotal: number;
   workflowsCompletedTotal: number;
@@ -1676,149 +1471,139 @@ export interface PortfolioSignal {
   repositoryId?: string;
   repositoryFullName: string;
   fingerprint: string;
-  source:
-    | MandateCheckScope
-    | 'github_ci'
-    | 'github_issue'
-    | 'sbom_dependency'
-    | 'osv_scanner'
-    | 'trivy'
-    | 'architecture_drift'
-    | 'quality_gate'
-    | 'github_webhook'
-    | 'eros_event'
-    | 'scanner';
-  severity: 'low' | 'medium' | 'high' | 'critical';
+  source: string;
+  eventName?: string;
+  severity: RiskLevel;
   title: string;
   detail: string;
-  description?: string;
-  evidenceFile?: string;
   recommendedVerticalId: string;
   requiresProtectedOperation: boolean;
-  workflowId?: string;
-  status: 'open' | 'workflow_active' | 'in_progress' | 'resolved' | 'ignored' | 'dismissed';
-  detectedAt: string;
+  evidenceFile?: string;
+  detectedAt?: string;
   resolvedAt?: string;
+  status: 'open' | 'workflow_active' | 'in_progress' | 'resolved' | 'dismissed' | 'ignored';
+  workflowId?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type ClosedLoopStage =
   | 'detected'
+  | 'signal_detected'
   | 'decision_created'
   | 'plan_generated'
   | 'awaiting_authorization'
+  | 'approval_pending'
   | 'executing'
   | 'in_review'
+  | 'independent_review'
   | 'verified'
   | 'pr_ready'
   | 'memory_updated'
   | 'completed'
-  | 'failed'
-  | 'blocked'
-  | 'halted_budget';
+  | 'halted_budget'
+  | 'interrupted'
+  | 'failed';
+
+export interface ClosedLoopStageHistoryEntry {
+  stage: ClosedLoopStage;
+  status: 'ok' | 'blocked' | 'failed' | 'pending' | 'waiting' | 'error';
+  summary: string;
+  actor: string;
+  timestamp: string;
+  evidenceRef?: string;
+}
 
 export interface ClosedLoopWorkflow {
   id: string;
-  idempotencyKey: string;
   mandateId: string;
   signalId: string;
   projectId?: string;
-  repositoryId: string;
+  repositoryId?: string;
   repositoryFullName: string;
+  severity?: RiskLevel;
+  idempotencyKey: string;
   title: string;
-  severity: 'low' | 'medium' | 'high' | 'critical';
   currentStage: ClosedLoopStage;
-  stageHistory: Array<{
-    stage: ClosedLoopStage;
-    status: 'ok' | 'waiting' | 'blocked' | 'error';
-    summary: string;
-    actor: string;
-    timestamp: string;
-    evidenceRef?: string;
-  }>;
-  planId?: string;
-  decisionId?: string;
-  approvalId?: string;
-  reviewReportId?: string;
-  memoryEntryId?: string;
-  prUrl?: string;
-  pullRequestUrl?: string;
-  pullRequestStatus:
+  stageHistory: ClosedLoopStageHistoryEntry[];
+  pullRequestStatus?:
     | 'none'
     | 'not_applicable'
+    | 'ready_for_pr'
+    | 'pr_created'
+    | 'token_required'
     | 'draft'
     | 'open'
-    | 'pr_created'
-    | 'ready_for_pr'
-    | 'token_required'
     | 'merged'
     | 'closed'
-    | 'blocked_protected';
+    | 'blocked';
   requiresHumanAuthorization: boolean;
   estimatedCostUsd: number;
+  workerPid?: number;
+  workerOwnerPid?: number;
   retryCount: number;
   maxRetries: number;
-  workerOwnerPid?: number;
-  authorizedBy?: string;
-  authorizedAt?: string;
   recoveryAttempts: number;
   nextRetryAt?: string;
+  approvalId?: string;
+  decisionId?: string;
+  planId?: string;
+  reviewReportId?: string;
+  memoryEntryId?: string;
+  authorizedBy?: string;
+  authorizedAt?: string;
+  pullRequestUrl?: string;
+  prUrl?: string;
+  completedAt?: string;
   lastError?: string;
   createdAt: string;
   updatedAt: string;
-  completedAt?: string;
 }
 
 export interface DaemonRuntimeState {
-  enabled?: boolean;
-  running?: boolean;
+  enabled: boolean;
   mode: 'embedded_bff' | 'headless_daemon';
+  tickIntervalSeconds: number;
   workerPid?: number;
   startedAt?: string;
-  tickIntervalSeconds?: number;
-  tickIntervalMs?: number;
+  lastTickAt?: string;
   ticksCompleted: number;
-  totalTicks?: number;
   failedCyclesTotal: number;
   consecutiveErrors: number;
-  processedIdempotencyKeys: string[];
   recoveredWorkflowsTotal: number;
   lastRecoveryAt?: string;
   lastRecoverySummary?: string;
-  lastTickAt?: string;
-  lastTickSummary?: string;
-  activeMandateCount?: number;
-  lastError?: string;
+  processedIdempotencyKeys: string[];
+  processedIdempotencyKeysCount?: number;
 }
 
 export interface PortfolioReadinessReport {
-  status: 'not_yet_proven' | 'pilot_single_repo' | 'multi_repo_verified';
-  managedRepositoriesCount: number;
-  activeMandatesCount: number;
-  verifiedRepositoriesCount: number;
-  completedClosedLoopsCount: number;
-  liveCapabilitiesConnected: number;
-  liveCapabilitiesTotal: number;
-  liveInferenceReady: boolean;
-  liveScannersReady: boolean;
+  status: 'not_yet_proven' | 'pilot_single_repo' | 'single_repo_verified' | 'multi_repo_verified';
+  summary: string;
+  managedRepositoriesCount?: number;
+  activeMandatesCount?: number;
+  verifiedRepositoriesCount?: number;
+  completedClosedLoopsCount?: number;
+  liveCapabilitiesConnected?: number;
+  liveCapabilitiesTotal?: number;
+  liveInferenceReady?: boolean;
+  liveScannersReady?: boolean;
   criteria: Array<{
     id: string;
     label: string;
     met: boolean;
     detail: string;
   }>;
-  summary: string;
+  evaluatedAt?: string;
 }
 
-// ============================================================================
-// Herdr Multi-CLI Execution Fabric
-// ============================================================================
-
 export type HerdrControlKey = 'enter' | 'esc' | 'ctrl+c' | 'y' | 'n' | 'tab' | 'up' | 'down' | 'space';
-
 export type HerdrSessionState =
   | 'starting'
   | 'running'
   | 'idle'
+  | 'waiting_approval'
+  | 'waiting_input'
   | 'awaiting_input'
   | 'completed'
   | 'failed'
@@ -1826,202 +1611,197 @@ export type HerdrSessionState =
   | 'disconnected'
   | 'runtime_unavailable';
 
-export interface HerdrCliProfile {
-  id: string;
-  name: string;
-  binary: string;
-  supportTier: 'full_session_resume' | 'terminal_state_only' | 'managed_pty' | 'experimental';
-  supportsSessionResume: boolean;
-  recommendedVerticalIds: string[];
-  defaultCapabilities: string[];
-  notes: string;
-  binaryInstalledLocally?: boolean;
-  localVersion?: string;
-  /** The models this CLI takes on the command line, first is its default. Empty when it has its own picker. */
-  models?: string[];
-  /** True when the CLI holds a long list of its own and validates whatever model id it is given. */
-  modelsOpen?: boolean;
-  /** How this CLI is told a model: the flag it expects, and how the pair is written. */
-  modelFlag?: { flag: string; style: 'equals' | 'space' | 'config' };
-}
-
-export interface HerdrRuntimeStatus {
-  provider?: string;
-  installed: boolean;
-  daemonRunning?: boolean;
-  socketReachable: boolean;
-  socketPath?: string;
-  version?: string;
-  transportMode?: 'socket_api' | 'cli_binary' | 'not_installed';
-  activePanesDiscovered?: number;
-  activePaneCount?: number;
-  installedCliCount?: number;
-  totalCatalogClis?: number;
-  machinesCount?: number;
-  detail: string;
-  persistenceSemantics?: string;
-  remediationHint?: string;
-  error?: string;
-  checkedAt: string;
-}
-
 export interface HerdrTerminalLine {
+  id?: string;
   timestamp: string;
   stream: 'stdout' | 'stderr' | 'system' | 'prompt';
   text: string;
-}
-
-export interface HerdrStructuredEvidence {
-  extractedAt?: string;
-  summary: string;
-  detectedFiles: string[];
-  detectedCommands: string[];
-  testsMentioned?: boolean;
-  errorsDetected: string[];
-  git?: {
-    currentCommitSha: string;
-    trackedDiff: string;
-    status: string;
-    untrackedFiles?: string[];
-    branchName?: string;
-    diffCheckExitCode?: string | number | null;
-  };
-  attachedToPlanId?: string;
-  attachedEvidenceId?: string;
-  filesModified?: string[];
-  testsRun?: string[];
-  commandsExecuted?: string[];
-  warnings?: string[];
 }
 
 export interface HerdrUsageTelemetry {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  costUsd?: number;
   estimatedCostUsd: number;
-  costUsd?: number;
-  model?: string;
-  durationMs?: number;
   lastParsedAt?: string;
+  model?: string;
 }
 
-export interface HerdrDiffFileSummary {
-  path: string;
-  status: string;
-  additions: number;
-  deletions: number;
-}
-
-export interface HerdrDiffSummary {
-  sessionId?: string;
-  branchName?: string;
-  baseCommitSha?: string;
-  currentCommitSha?: string;
-  clean: boolean;
-  files: HerdrDiffFileSummary[];
-  diffText: string;
-  patch?: string;
-  totalAdditions?: number;
-  totalDeletions?: number;
-}
-
-export interface HerdrSession {
-  id: string;
-  paneId: string;
-  nativePaneId?: string;
-  cliId: string;
-  cliName: string;
-  supportTier?: HerdrCliProfile['supportTier'];
-  cliBinary?: string;
-  title: string;
-  projectId?: string;
-  repositoryId?: string;
-  repositoryFullName?: string;
-  verticalId?: string;
-  agentId?: string;
-  brainSessionId?: string;
-  streamSessionId?: string;
-  planId?: string;
-  stepId?: string;
-  workflowId?: string;
-  machineId?: string;
-  machineLabel?: string;
-  workingDirectory: string;
-  worktreePath?: string;
-  baseCommitSha?: string;
-  baseBranch?: string;
-  branchName?: string;
-  briefPath?: string;
-  worktreeClosedAt?: string;
-  state: HerdrSessionState;
-  executionMode: 'live_herdr_cli' | 'herdr_not_installed' | 'simulated_fallback';
-  resumeSessionId?: string;
-  lastPrompt?: string;
-  lastActivityAt?: string;
-  stoppedAt?: string;
-  terminalBuffer: HerdrTerminalLine[];
-  terminalLines?: HerdrTerminalLine[];
-  activeSkillSlugs?: string[];
-  activeMcpServerIds?: string[];
-  activePluginIds?: string[];
-  missionMcpTools?: string[];
-  splitPaneIds?: string[];
-  budgetLimitUsd?: number;
-  idleTimeoutMinutes?: number;
-  costUsd?: number;
-  structuredEvidence?: HerdrStructuredEvidence;
-  usage?: HerdrUsageTelemetry;
-  prNumber?: number;
-  prUrl?: string;
-  prMerged?: boolean;
-  expectedLaunch?: {
-    binary?: string;
-    model: string;
-    agentName?: string;
+export interface HerdrStructuredEvidence {
+  extractedAt?: string;
+  kind?: EvidenceKind;
+  title?: string;
+  summary: string;
+  filesTouched?: string[];
+  detectedFiles: string[];
+  detectedCommands?: string[];
+  testsMentioned?: boolean;
+  errorsDetected: string[];
+  testsPassed?: number;
+  testsFailed?: number;
+  url?: string;
+  commitSha?: string;
+  attachedToPlanId?: string;
+  attachedEvidenceId?: string;
+  git?: {
+    currentCommitSha: string;
+    trackedDiff?: string;
+    status?: string;
   };
-  modelVerifiedAt?: string;
-  modelMismatch?: string;
-  remoteProofLabel?: string;
-  createdBy: string;
-  createdAt: string;
-  updatedAt: string;
+}
+
+export interface HerdrCliProfile {
+  id: string;
+  name: string;
+  binary: string;
+  supportTier: 'full_session_resume' | 'full_managed' | 'terminal_state_only';
+  supportsSessionResume: boolean;
+  recommendedVerticalIds: string[];
+  defaultCapabilities: string[];
+  notes: string;
+  models?: string[];
+  modelFlag?: { flag: string; style: 'space' | 'equals' };
+  modelsOpen?: boolean;
+  binaryInstalledLocally: boolean;
+  localVersion?: string;
+}
+
+export interface HerdrRuntimeStatus {
+  provider: 'herdr';
+  installed: boolean;
+  daemonRunning?: boolean;
+  version?: string;
+  socketPath?: string;
+  socketReachable?: boolean;
+  transportMode?: 'socket_api' | 'cli_binary' | 'not_installed';
+  persistenceSemantics?: string;
+  activePanesDiscovered?: number;
+  installedCliCount?: number;
+  totalCatalogClis?: number;
+  machinesCount?: number;
+  detail?: string;
+  remediationHint?: string;
+  error?: string;
+  checkedAt: string;
 }
 
 export interface HerdrMachine {
   id: string;
   label: string;
-  sshHost: string;
-  sshUser?: string;
   host?: string;
+  sshHost?: string;
+  sshUser?: string;
   port?: number;
-  status: 'connected' | 'unverified' | 'unreachable' | 'online' | 'offline' | 'unknown';
   notes?: string;
-  installedClis?: string[];
+  status: 'online' | 'offline' | 'unknown' | 'connected' | 'unverified' | 'unreachable';
+  registeredClis?: string[];
+  lastSeenAt?: string;
   lastCheckedAt?: string;
   lastError?: string;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface HerdrReconcileResult {
-  checkedAt: string;
-  discoveredPanes: number;
-  reattachedCount: number;
-  adoptedCount: number;
-  stoppedOrphanCount: number;
-  adoptedSessionIds: string[];
-  stoppedSessionIds: string[];
-  detail: string;
+export interface HerdrSession {
+  id: string;
+  paneId: string;
+  nativePaneId?: string;
+  title: string;
+  cliId: string;
+  cliName: string;
+  cliBinary?: string;
+  supportTier?: 'full_session_resume' | 'full_managed' | 'terminal_state_only';
+  model?: string;
+  expectedLaunch?: { model: string; binary?: string; agentName?: string; requestedAt?: string };
+  modelVerifiedAt?: string;
+  modelMismatch?: string;
+  projectId?: string;
+  repositoryId?: string;
+  repositoryFullName?: string;
+  planId?: string;
+  stepId?: string;
+  verticalId?: string;
+  agentId?: string;
+  streamSessionId?: string;
+  brainSessionId?: string;
+  machineId?: string;
+  machineLabel?: string;
+  workingDirectory: string;
+  baseCommitSha?: string;
+  currentCommitSha?: string;
+  baseBranch?: string;
+  branchName?: string;
+  briefPath?: string;
+  worktreeClosedAt?: string;
+  prUrl?: string;
+  prNumber?: number;
+  prMerged?: boolean;
+  lastPrompt?: string;
+  lastActivityAt?: string;
+  stoppedAt?: string;
+  createdBy?: string;
+  costUsd?: number;
+  budgetLimitUsd?: number;
+  idleTimeoutMinutes?: number;
+  remoteProofLabel?: string;
+  splitPaneIds?: string[];
+  missionMcpTools?: string[];
+  activeSkillSlugs?: string[];
+  activeMcpServerIds?: string[];
+  activePluginIds?: string[];
+  state: HerdrSessionState;
+  executionMode: 'live_herdr_cli' | 'herdr_socket' | 'herdr_not_installed' | 'preview';
+  terminalBuffer: HerdrTerminalLine[];
+  lastOutputAt?: string;
+  usage?: HerdrUsageTelemetry;
+  structuredEvidence?: HerdrStructuredEvidence;
+  extractedEvidence?: HerdrStructuredEvidence[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface HerdrRoutingRecommendation {
   stepId: string;
-  stepTitle?: string;
+  stepTitle: string;
   verticalId: string;
   recommendedCliId: string;
-  recommendedCliName?: string;
-  supportTier?: HerdrCliProfile['supportTier'];
-  fallbackCliIds?: string[];
-  rationale?: string;
-  reason?: string;
+  recommendedCliName: string;
+  supportTier?: 'full_session_resume' | 'full_managed' | 'terminal_state_only';
+  rationale: string;
+}
+
+export interface HerdrDiffFileSummary {
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed' | string;
+  additions: number;
+  deletions: number;
+}
+
+export interface HerdrDiffSummary {
+  sessionId: string;
+  branchName?: string;
+  baseBranch?: string;
+  baseCommitSha?: string;
+  currentCommitSha?: string;
+  files: HerdrDiffFileSummary[];
+  rawDiff?: string;
+  diffText: string;
+  totalAdditions?: number;
+  totalDeletions?: number;
+  clean: boolean;
+}
+
+export interface HerdrReconcileResult {
+  checkedCount?: number;
+  updatedCount?: number;
+  discoveredPanes?: number;
+  reattachedCount?: number;
+  adoptedCount?: number;
+  stoppedOrphanCount?: number;
+  adoptedSessionIds?: string[];
+  stoppedSessionIds?: string[];
+  detail: string;
+  checkedAt?: string;
+  sessions?: HerdrSession[];
 }

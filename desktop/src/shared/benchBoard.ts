@@ -1,10 +1,17 @@
-/** What the bench page shows (KS-3): the route table, the result per model and the provider state, all read from files. */
+export interface BenchRouteEntry {
+  agent: string;
+  model: string;
+  points?: number;
+  seconds?: number;
+  state: string;
+}
+
 export interface BenchRouteRow {
   key: string;
   kind: string;
   level: string;
   duration: string;
-  entries: Array<{ agent: string; model: string; points?: number; seconds?: number; state: string }>;
+  entries: BenchRouteEntry[];
 }
 
 export interface BenchModelRow {
@@ -27,10 +34,9 @@ export interface BenchLastRun {
 export interface BenchBoard {
   tableFound: boolean;
   tableCreatedAt?: string;
+  nextRunAt?: string;
   routes: BenchRouteRow[];
   models: BenchModelRow[];
   engines: Array<{ name: string; state: string }>;
   lastRun?: BenchLastRun;
-  /** Next scheduled morning run, when the job is configured. */
-  nextRunAt?: string;
 }
