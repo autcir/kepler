@@ -62,23 +62,40 @@ jobs:
         # install it is a dependency we do not need for 0.1.0.
         run: pnpm build:electron && pnpm exec electron-builder --linux AppImage deb --x64 --publish never
 
-      # An unsigned preview must not update itself: no app-update.yml inside any of the two packages.
+      # An unsigned preview must not update itself: no app-update.yml and no update feed inside any of
+      # the two packages. The fuses are read without --asar-integrity, which Electron supports on macOS
+      # and Windows only: on Linux the fuse stays off by design (scripts/sign.cjs, fusesFor).
       - name: Verify
         working-directory: desktop
         run: |
-          appimage=$(ls dist/Kepler-*-linux-x86_64.AppImage)
-          deb=$(ls dist/kepler_*_amd64.deb)
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          appimage=dist/Kepler-$version-linux-x86_64.AppImage
+          deb=dist/kepler_${version}_amd64.deb
           test -s "$appimage" && test -s "$deb"
           test ! -e dist/preview-linux.yml
-          test ! -e dist/linux-unpacked/resources/app-update.yml
-          rm -rf "${RUNNER_TEMP}/squashfs-root"
-          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/desktop/$appimage" --appimage-extract > /dev/null)
-          test ! -e "${RUNNER_TEMP}/squashfs-root/resources/app-update.yml"
-          node scripts/fuses.mjs dist/linux-unpacked/kepler --asar-integrity
-          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
+          node scripts/fuses.mjs dist/linux-unpacked/kepler
+          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt VDO_TERMINAL_LICENSES.txt LGPL-3.0.txt GPL-3.0.txt Inter-OFL.txt GeistMono-OFL.txt; do
             test -s "dist/linux-unpacked/resources/licenses/$f" || { echo "::error::the package is missing licenses/$f."; exit 1; }
           done
-          ls -l dist/Kepler-*-linux-x86_64.AppImage dist/kepler_*_amd64.deb
+
+          # The AppImage, unpacked on the runner.
+          rm -rf "${RUNNER_TEMP}/squashfs-root"
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/desktop/$appimage" --appimage-extract > /dev/null)
+          app="${RUNNER_TEMP}/squashfs-root/resources"
+          test ! -e "$app/app-update.yml"
+          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
+            test -s "$app/licenses/$f" || { echo "::error::the AppImage is missing licenses/$f."; exit 1; }
+          done
+
+          # The deb, with ar and tar only: dpkg-deb is not on every machine that can run this job.
+          rm -rf "${RUNNER_TEMP}/deb"
+          mkdir -p "${RUNNER_TEMP}/deb"
+          (cd "${RUNNER_TEMP}/deb" && ar p "$GITHUB_WORKSPACE/desktop/$deb" "$(ar t "$GITHUB_WORKSPACE/desktop/$deb" | grep '^data.tar')" > data.tar && tar -xf data.tar)
+          test ! -e "${RUNNER_TEMP}/deb/opt/Kepler/resources/app-update.yml"
+          test -s "${RUNNER_TEMP}/deb/opt/Kepler/resources/licenses/LICENSE"
+
+          ls -l "$appimage" "$deb"
 
       - uses: actions/upload-artifact@v4
         with:
