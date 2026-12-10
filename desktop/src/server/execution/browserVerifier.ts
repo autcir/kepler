@@ -276,7 +276,7 @@ export function getChromeDevToolsMcpStatus(store: CommandCenterStore): ChromeDev
     installed: true,
     enabled: srv.enabled,
     command: srv.command || 'npx -y chrome-devtools-mcp@latest',
-    status: srv.status ?? 'unverified',
+    status: srv.status,
     tools: srv.tools,
     lastTestedAt: srv.lastTestedAt,
     lastError: srv.lastError,

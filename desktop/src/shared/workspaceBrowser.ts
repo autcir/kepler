@@ -1,6 +1,5 @@
 export interface WorkspaceBrowserState {
   url: string;
-  title?: string;
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -8,49 +7,43 @@ export interface WorkspaceBrowserState {
 }
 
 export interface BrowserReviewEvidence {
-  id: string;
-  url: string;
-  title?: string;
+  file: string;
   capturedAt: string;
-  screenshotDataUrl?: string;
-  consoleErrors?: string[];
-  notes?: string;
+  page?: string;
+  phase?: 'before' | 'after';
+  outcome?: 'pass' | 'fail';
+  baseCommitSha?: string;
 }
 
 export interface WorkspaceBrowserBridge {
-  getState: () => Promise<WorkspaceBrowserState>;
-  navigate: (url: string) => Promise<WorkspaceBrowserState>;
-  goBack: () => Promise<WorkspaceBrowserState>;
-  goForward: () => Promise<WorkspaceBrowserState>;
-  reload: () => Promise<WorkspaceBrowserState>;
-  stop: () => Promise<WorkspaceBrowserState>;
-  setBounds: (bounds: { x: number; y: number; width: number; height: number; visible: boolean }) => Promise<void>;
-  captureEvidence: (note?: string) => Promise<BrowserReviewEvidence>;
-  onState?: (listener: (state: WorkspaceBrowserState) => void) => () => void;
+  layout(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void>;
+  navigate(url: string): Promise<void>;
+  action(action: 'back' | 'forward' | 'reload' | 'stop'): Promise<void>;
+  selection(): Promise<{ url: string; text: string }>;
+  enableAgent(): Promise<{ configPath: string; mcpScriptPath: string; origin?: string }>;
+  disableAgent(): Promise<void>;
+  saveEvidence(
+    sessionId: string,
+    context?: { phase?: 'before' | 'after'; outcome?: 'pass' | 'fail'; baseCommitSha?: string },
+  ): Promise<string>;
+  listEvidence(sessionId: string): Promise<BrowserReviewEvidence[]>;
+  revealEvidence(sessionId: string, file: string): Promise<void>;
+  close(): Promise<void>;
+  onState(cb: (state: WorkspaceBrowserState) => void): () => void;
 }
 
-export function isPreviewLoopback(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    const host = parsed.hostname.toLowerCase();
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
-  } catch {
-    return false;
-  }
+export function isPreviewLoopback(url: URL): boolean {
+  return url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
 }
 
-export function previewUrl(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const candidate = /^https?:\/\//i.test(trimmed)
-    ? trimmed
-    : /^(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/i.test(trimmed)
-      ? `http://${trimmed}`
-      : `https://${trimmed}`;
+export function previewUrl(raw: string): URL | null {
   try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    return parsed.href;
+    const parsed = new URL(raw);
+    // Credentials in the URL would be handed to every page the preview opens.
+    if (parsed.username || parsed.password) return null;
+    if (parsed.protocol === 'https:') return parsed;
+    if (parsed.protocol === 'http:' && isPreviewLoopback(parsed)) return parsed;
+    return null;
   } catch {
     return null;
   }

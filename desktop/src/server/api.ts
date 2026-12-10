@@ -971,8 +971,8 @@ export function createApiRouter(
       }
     }
 
-    openPullRequests.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
-    recentDeployments.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+    openPullRequests.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    recentDeployments.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
     const pendingApprovals = visibleApprovals.filter((a) => a.status === 'pending');
     const activeIncidents = visibleIncidents.filter((i) => i.status !== 'resolved');
