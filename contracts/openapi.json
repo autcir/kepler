@@ -3311,6 +3311,78 @@
         }
       }
     },
+    "/api/v1/runs/{run_id}/dispatch": {
+      "post": {
+        "tags": [
+          "orchestrator"
+        ],
+        "operationId": "dispatch_run",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "description": "Run identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Workers started; follow the run event stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An order is invalid, or the run has no repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/runs/{run_id}/events": {
       "get": {
         "tags": [
@@ -6033,6 +6105,65 @@
           "verified_integrations": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "DispatchPayload": {
+        "type": "object",
+        "required": [
+          "orders"
+        ],
+        "properties": {
+          "orders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The orders to run. Each one must pass `POST /orders/validate` first."
+          }
+        }
+      },
+      "DispatchResponse": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "tasks"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DispatchedTask"
+            }
+          }
+        }
+      },
+      "DispatchedTask": {
+        "type": "object",
+        "required": [
+          "task_id",
+          "order_index",
+          "title",
+          "agent"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "order_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },

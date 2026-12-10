@@ -75,6 +75,7 @@ use crate::{
         brain::api::delete_organization_entry,
         orchestrator::api::orchestrate,
         orchestrator::api::validate_orders,
+        orchestrator::api::dispatch_run,
         knowledge::index_repo,
         knowledge::list_repos,
         knowledge::query_graph,
