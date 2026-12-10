@@ -57,6 +57,7 @@ import {
   type InstalledPlugin,
 } from '../../../../shared/storeCatalog';
 import { modelChoiceAfterCliChange, modelChoicesForCli } from '../modelChoices';
+import { switchPopoverKind, togglePopoverKind, type PopoverState } from '../popoverSwitch';
 import {
   detectComposerTrigger,
   filterMentions,
@@ -220,15 +221,13 @@ export function AntigravityComposer({
     onChangePermissionMode?.(next);
   };
 
-  const [openPopover, setOpenPopover] = useState<{ kind: ComposerPopoverKind; anchor: HTMLElement } | null>(null);
+  const [openPopover, setOpenPopover] = useState<PopoverState<ComposerPopoverKind> | null>(null);
   const popoverKind = openPopover?.kind ?? null;
   const closePopover = (): void => setOpenPopover(null);
   const togglePopover = (kind: ComposerPopoverKind, anchor: HTMLElement): void =>
-    setOpenPopover((current) => (current?.kind === kind ? null : { kind, anchor }));
-  // Switching kind keeps the anchor of the button that opened the menu: the row that asks for the
-  // switch lives inside the menu and unmounts with it.
+    setOpenPopover((current) => togglePopoverKind(current, kind, anchor));
   const switchPopover = (kind: ComposerPopoverKind): void =>
-    setOpenPopover((current) => (current ? { kind, anchor: current.anchor } : null));
+    setOpenPopover((current) => switchPopoverKind(current, kind));
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [dismissedTrigger, setDismissedTrigger] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
