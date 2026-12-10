@@ -9,6 +9,8 @@ name: release
 on:
   push:
     tags: ['v*']
+    # A beta tag is not a release: no draft, no AppImage named after a preview.
+    tags-ignore: ['*-beta.*', '*-rc.*']
   workflow_dispatch:
 
 permissions:
