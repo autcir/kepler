@@ -43,6 +43,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { ClientBrainAttachment } from '../apiClient';
+import { AnchoredMenu } from '../components/AnchoredMenu';
 import type {
   Agent,
   AgentSkill,
@@ -56,6 +57,7 @@ import {
   type InstalledPlugin,
 } from '../../../../shared/storeCatalog';
 import { modelChoiceAfterCliChange, modelChoicesForCli } from '../modelChoices';
+import { switchPopoverKind, togglePopoverKind, type PopoverState } from '../popoverSwitch';
 import {
   detectComposerTrigger,
   filterMentions,
@@ -66,7 +68,7 @@ import {
 
 export type ComposerMode = 'planning' | 'fast';
 export type ComposerPermissionMode = 'ask_always' | 'ask_edits' | 'autonomous' | 'full_access';
-type OpenPopover = null | 'quick' | 'mode' | 'model' | 'permissions' | 'cli' | 'vertical' | 'agent' | 'stack';
+type ComposerPopoverKind = 'quick' | 'mode' | 'model' | 'permissions' | 'cli' | 'vertical' | 'agent' | 'stack';
 
 const PERMISSION_OPTIONS: Array<{
   id: ComposerPermissionMode;
@@ -219,7 +221,13 @@ export function AntigravityComposer({
     onChangePermissionMode?.(next);
   };
 
-  const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
+  const [openPopover, setOpenPopover] = useState<PopoverState<ComposerPopoverKind> | null>(null);
+  const popoverKind = openPopover?.kind ?? null;
+  const closePopover = (): void => setOpenPopover(null);
+  const togglePopover = (kind: ComposerPopoverKind, anchor: HTMLElement): void =>
+    setOpenPopover((current) => togglePopoverKind(current, kind, anchor));
+  const switchPopover = (kind: ComposerPopoverKind): void =>
+    setOpenPopover((current) => switchPopoverKind(current, kind));
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [dismissedTrigger, setDismissedTrigger] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -491,20 +499,9 @@ export function AntigravityComposer({
     setHighlightIdx(0);
   }, [triggerSignature]);
 
-  useEffect(() => {
-    if (!openPopover) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
-        setOpenPopover(null);
-      }
-    };
-    window.addEventListener('mousedown', handleOutside);
-    return () => window.removeEventListener('mousedown', handleOutside);
-  }, [openPopover]);
-
   const applySlashWorkflow = (wf: SlashWorkflowItem) => {
     setDismissedTrigger(null);
-    setOpenPopover(null);
+    closePopover();
     if (wf.mode === 'action') {
       if (wf.actionId === 'btw') {
         onChangePrompt('/btw ');
@@ -537,7 +534,7 @@ export function AntigravityComposer({
   };
 
   const insertTriggerChar = (ch: '/' | '@') => {
-    setOpenPopover(null);
+    closePopover();
     const trimmed = dockPrompt;
     const next = trimmed.length === 0 || /\s$/.test(trimmed) ? `${trimmed}${ch}` : `${trimmed} ${ch}`;
     onChangePrompt(next);
@@ -574,9 +571,9 @@ export function AntigravityComposer({
       }
     }
 
-    if (e.key === 'Escape' && openPopover) {
+    if (e.key === 'Escape' && popoverKind) {
       e.preventDefault();
-      setOpenPopover(null);
+      closePopover();
       return;
     }
 
@@ -590,7 +587,7 @@ export function AntigravityComposer({
 
   const handleFormSubmit = (e: FormEvent) => {
     e.preventDefault();
-    setOpenPopover(null);
+    closePopover();
     void onSubmit();
   };
 
@@ -664,15 +661,15 @@ export function AntigravityComposer({
       )}
 
       {/* + Add Context & Actions Popover */}
-      {openPopover === 'quick' && (
-        <div className="ag-popover-menu kp-popover-responsive" style={{ left: 12 }} role="menu" aria-label="Add context or action">
+      {popoverKind === 'quick' && (
+        <AnchoredMenu anchor={openPopover?.anchor ?? null} onClose={closePopover} label="Add context or action" className="kp-popover-responsive">
           <div className="ag-popover-head">Context &amp; Actions</div>
           {onChangeAttachments && (
             <button
               type="button"
               className="ag-popover-item"
               onClick={() => {
-                setOpenPopover(null);
+                closePopover();
                 fileInputRef.current?.click();
               }}
             >
@@ -707,7 +704,7 @@ export function AntigravityComposer({
             type="button"
             className="ag-popover-item"
             onClick={() => {
-              setOpenPopover(null);
+              closePopover();
               onChangeMode('planning');
               onChangePrompt('/swarm ');
               textareaRef.current?.focus();
@@ -726,7 +723,7 @@ export function AntigravityComposer({
               type="button"
               className="ag-popover-item"
               onClick={() => {
-                setOpenPopover(null);
+                closePopover();
                 onOpenBrowser();
               }}
             >
@@ -744,7 +741,7 @@ export function AntigravityComposer({
               type="button"
               className="ag-popover-item"
               onClick={() => {
-                setOpenPopover(null);
+                closePopover();
                 onOpenRepoStudy();
               }}
             >
@@ -762,7 +759,7 @@ export function AntigravityComposer({
               type="button"
               className="ag-popover-item"
               onClick={() => {
-                setOpenPopover(null);
+                closePopover();
                 onOpenAgentStudio('agent');
               }}
             >
@@ -780,7 +777,7 @@ export function AntigravityComposer({
             className="ag-popover-item"
             disabled={busy || !canManage}
             onClick={() => {
-              setOpenPopover(null);
+              closePopover();
               void onSpawnSquad();
             }}
           >
@@ -797,7 +794,7 @@ export function AntigravityComposer({
             className="ag-popover-item"
             disabled={busy}
             onClick={() => {
-              setOpenPopover(null);
+              closePopover();
               void onProbeCapabilities();
             }}
           >
@@ -813,7 +810,7 @@ export function AntigravityComposer({
             type="button"
             className="ag-popover-item"
             onClick={() => {
-              setOpenPopover(null);
+              closePopover();
               onOpenMandateForm();
             }}
           >
@@ -825,19 +822,19 @@ export function AntigravityComposer({
               </span>
             </span>
           </button>
-        </div>
+        </AnchoredMenu>
       )}
 
       {/* Plan / Fast Execution Mode Popover */}
-      {openPopover === 'mode' && (
-        <div className="ag-popover-menu kp-popover-responsive" style={{ left: 46 }} role="menu" aria-label="Execution mode">
+      {popoverKind === 'mode' && (
+        <AnchoredMenu anchor={openPopover?.anchor ?? null} onClose={closePopover} label="Execution mode" className="kp-popover-responsive">
           <div className="ag-popover-head">Execution Mode</div>
           <button
             type="button"
             className={`ag-popover-item ${composerMode === 'planning' ? 'active' : ''}`}
             onClick={() => {
               onChangeMode('planning');
-              setOpenPopover(null);
+              closePopover();
             }}
           >
             <span className="ag-popover-item-left">
@@ -854,7 +851,7 @@ export function AntigravityComposer({
             className={`ag-popover-item ${composerMode === 'fast' ? 'active' : ''}`}
             onClick={() => {
               onChangeMode('fast');
-              setOpenPopover(null);
+              closePopover();
             }}
           >
             <span className="ag-popover-item-left">
@@ -885,12 +882,12 @@ export function AntigravityComposer({
               </button>
             </>
           )}
-        </div>
+        </AnchoredMenu>
       )}
 
       {/* Dynamic Multi-Model Picker Popover */}
-      {openPopover === 'model' && (
-        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 60 }} role="menu" aria-label="Select AI model">
+      {popoverKind === 'model' && (
+        <AnchoredMenu anchor={openPopover?.anchor ?? null} onClose={closePopover} label="Select AI model" className="ag-popover-tall kp-popover-responsive">
           <div className="ag-popover-head">
             <span>Model Router ({dynamicModels.length})</span>
             <span className="cc-mono">{modelChoices.mode === 'cli-models' ? 'CLI list' : modelChoices.mode === 'open-models' ? 'Open list' : modelChoices.mode === 'own-picker' ? 'CLI picks' : 'All routes'}</span>
@@ -905,7 +902,7 @@ export function AntigravityComposer({
                 className={`ag-popover-item ${active ? 'active' : ''}`}
                 onClick={() => {
                   onChangeModelId?.(m.id, m.routeId);
-                  setOpenPopover(null);
+                  closePopover();
                 }}
               >
                 <span className="ag-popover-item-left">
@@ -926,7 +923,7 @@ export function AntigravityComposer({
               type="button"
               className="ag-popover-item"
               onClick={() => {
-                setOpenPopover(null);
+                closePopover();
                 onOpenModelSettings();
               }}
             >
@@ -947,7 +944,7 @@ export function AntigravityComposer({
               <button
                 type="button"
                 className="ag-popover-item"
-                onClick={() => setOpenPopover('cli')}
+                onClick={() => switchPopover('cli')}
               >
                 <span className="ag-popover-item-left">
                   <Terminal size={13} />
@@ -959,12 +956,12 @@ export function AntigravityComposer({
               </button>
             </>
           )}
-        </div>
+        </AnchoredMenu>
       )}
 
       {/* 4-Level Permissions Popover */}
-      {openPopover === 'permissions' && (
-        <div className="ag-popover-menu kp-popover-responsive" style={{ left: 160, minWidth: 300 }} role="menu" aria-label="Agent permissions">
+      {popoverKind === 'permissions' && (
+        <AnchoredMenu anchor={openPopover?.anchor ?? null} onClose={closePopover} label="Agent permissions" className="kp-popover-responsive">
           <div className="ag-popover-head">
             <span>Execution Permissions</span>
             <span className="cc-mono">EROS</span>
@@ -981,7 +978,7 @@ export function AntigravityComposer({
                   if (opt.id === 'autonomous' || opt.id === 'full_access') {
                     onChangeMode('planning');
                   }
-                  setOpenPopover(null);
+                  closePopover();
                 }}
               >
                 <span className="ag-popover-item-left">
@@ -1015,12 +1012,12 @@ export function AntigravityComposer({
             <ShieldAlert size={13} style={{ color: 'var(--cc-ok)', flexShrink: 0 }} />
             <span>Kepler Command Guard remains permanently active across all levels.</span>
           </div>
-        </div>
+        </AnchoredMenu>
       )}
 
       {/* Dynamic Context Stack Popover (Skills, MCP, Plugins, Brain Lessons) */}
-      {openPopover === 'stack' && (
-        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 210, minWidth: 320 }} role="menu" aria-label="Dynamic context stack">
+      {popoverKind === 'stack' && (
+        <AnchoredMenu anchor={openPopover?.anchor ?? null} onClose={closePopover} label="Dynamic context stack" className="ag-popover-tall kp-popover-responsive">
           <div className="ag-popover-head">
             <span>Dynamic Context Stack</span>
             <span className="cc-mono">Per turn</span>
@@ -1133,7 +1130,7 @@ export function AntigravityComposer({
               type="button"
               className="ag-popover-item"
               onClick={() => {
-                setOpenPopover(null);
+                closePopover();
                 onOpenMarket();
               }}
             >
@@ -1148,7 +1145,7 @@ export function AntigravityComposer({
               type="button"
               className="ag-popover-item"
               onClick={() => {
-                setOpenPopover(null);
+                closePopover();
                 onOpenRepoStudy();
               }}
             >
@@ -1158,12 +1155,12 @@ export function AntigravityComposer({
               </span>
             </button>
           )}
-        </div>
+        </AnchoredMenu>
       )}
 
       {/* 13 Herdr CLI Picker Popover */}
-      {openPopover === 'cli' && (
-        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 100 }} role="menu" aria-label="Select Herdr CLI engine">
+      {popoverKind === 'cli' && (
+        <AnchoredMenu anchor={openPopover?.anchor ?? null} onClose={closePopover} label="Select Herdr CLI engine" className="ag-popover-tall kp-popover-responsive">
           <div className="ag-popover-head">
             <span>CLI Runtime ({herdrCatalog.length})</span>
             <span className="cc-mono">Execution</span>
@@ -1177,7 +1174,7 @@ export function AntigravityComposer({
                 className={`ag-popover-item ${active ? 'active' : ''}`}
                 onClick={() => {
                   selectCli(cli.id);
-                  setOpenPopover(null);
+                  closePopover();
                 }}
               >
                 <span className="ag-popover-item-left">
@@ -1193,12 +1190,12 @@ export function AntigravityComposer({
               </button>
             );
           })}
-        </div>
+        </AnchoredMenu>
       )}
 
       {/* Unified Agent & Specialist Vertical Picker Popover */}
-      {(openPopover === 'vertical' || openPopover === 'agent') && (
-        <div className="ag-popover-menu ag-popover-tall kp-popover-responsive" style={{ left: 220, minWidth: 320 }} role="menu" aria-label="Select agent or specialist">
+      {(popoverKind === 'vertical' || popoverKind === 'agent') && (
+        <AnchoredMenu anchor={openPopover?.anchor ?? null} onClose={closePopover} label="Select agent or specialist" className="ag-popover-tall kp-popover-responsive">
           {agents.length > 0 && onChangeAgentId && (
             <>
               <div className="ag-popover-head">
@@ -1208,7 +1205,7 @@ export function AntigravityComposer({
                     type="button"
                     className="kp-ag-subtle-btn"
                     onClick={() => {
-                      setOpenPopover(null);
+                      closePopover();
                       onOpenAgentStudio('agent');
                     }}
                   >
@@ -1221,7 +1218,7 @@ export function AntigravityComposer({
                 className={`ag-popover-item ${!selectedAgentId ? 'active' : ''}`}
                 onClick={() => {
                   onChangeAgentId('');
-                  setOpenPopover(null);
+                  closePopover();
                 }}
               >
                 <span className="ag-popover-item-left">
@@ -1243,7 +1240,7 @@ export function AntigravityComposer({
                     onClick={() => {
                       onChangeAgentId(agent.id);
                       if (agent.assignedVerticalIds[0]) onChangeVerticalId(agent.assignedVerticalIds[0]);
-                      setOpenPopover(null);
+                      closePopover();
                     }}
                   >
                     <span className="ag-popover-item-left">
@@ -1276,7 +1273,7 @@ export function AntigravityComposer({
                 onClick={() => {
                   onChangeAgentId?.('');
                   onChangeVerticalId(v.id);
-                  setOpenPopover(null);
+                  closePopover();
                 }}
               >
                 <span className="ag-popover-item-left">
@@ -1295,7 +1292,7 @@ export function AntigravityComposer({
               </button>
             );
           })}
-        </div>
+        </AnchoredMenu>
       )}
 
       {attachments.length > 0 && (
@@ -1369,21 +1366,21 @@ export function AntigravityComposer({
         <div className="kp-ag-composer-left">
           <button
             type="button"
-            className={`kp-ag-control-btn ${openPopover === 'quick' ? 'active' : ''}`}
+            className={`kp-ag-control-btn ${popoverKind === 'quick' ? 'active' : ''}`}
             aria-label="Add context or actions"
-            aria-expanded={openPopover === 'quick'}
+            aria-expanded={popoverKind === 'quick'}
             title="Attach files, mention context, study repo, or create agent"
-            onClick={() => setOpenPopover((p) => (p === 'quick' ? null : 'quick'))}
+            onClick={(event) => togglePopover('quick', event.currentTarget)}
           >
             <Plus size={15} aria-hidden="true" />
           </button>
 
           <button
             type="button"
-            className={`kp-ag-control-btn ${openPopover === 'mode' ? 'active' : ''}`}
+            className={`kp-ag-control-btn ${popoverKind === 'mode' ? 'active' : ''}`}
             aria-label="Execution mode"
-            aria-expanded={openPopover === 'mode'}
-            onClick={() => setOpenPopover((p) => (p === 'mode' ? null : 'mode'))}
+            aria-expanded={popoverKind === 'mode'}
+            onClick={(event) => togglePopover('mode', event.currentTarget)}
           >
             <span>{composerMode === 'planning' ? 'Plan' : 'Fast'}</span>
             <ChevronDown size={12} aria-hidden="true" />
@@ -1391,10 +1388,10 @@ export function AntigravityComposer({
 
           <button
             type="button"
-            className={`kp-ag-control-btn ${openPopover === 'model' ? 'active' : ''}`}
+            className={`kp-ag-control-btn ${popoverKind === 'model' ? 'active' : ''}`}
             aria-label="Dynamic AI model"
-            aria-expanded={openPopover === 'model'}
-            onClick={() => setOpenPopover((p) => (p === 'model' ? null : 'model'))}
+            aria-expanded={popoverKind === 'model'}
+            onClick={(event) => togglePopover('model', event.currentTarget)}
           >
             <Cpu size={13} aria-hidden="true" />
             <span className="ag-picker-truncate">{activeModel?.label || 'Auto (Bench)'}</span>
@@ -1403,11 +1400,11 @@ export function AntigravityComposer({
 
           <button
             type="button"
-            className={`kp-ag-control-btn ${openPopover === 'permissions' ? 'active' : ''}`}
+            className={`kp-ag-control-btn ${popoverKind === 'permissions' ? 'active' : ''}`}
             aria-label="Execution permissions"
-            aria-expanded={openPopover === 'permissions'}
+            aria-expanded={popoverKind === 'permissions'}
             title={`Permissions: ${activePermission.label}`}
-            onClick={() => setOpenPopover((p) => (p === 'permissions' ? null : 'permissions'))}
+            onClick={(event) => togglePopover('permissions', event.currentTarget)}
           >
             <ShieldCheck size={13} aria-hidden="true" />
             <span className="ag-picker-truncate">{activePermission.shortLabel}</span>
@@ -1416,10 +1413,10 @@ export function AntigravityComposer({
 
           <button
             type="button"
-            className={`kp-ag-control-btn ${openPopover === 'vertical' || openPopover === 'agent' ? 'active' : ''}`}
+            className={`kp-ag-control-btn ${popoverKind === 'vertical' || popoverKind === 'agent' ? 'active' : ''}`}
             aria-label="Active agent or specialist"
-            aria-expanded={openPopover === 'vertical' || openPopover === 'agent'}
-            onClick={() => setOpenPopover((p) => (p === 'vertical' ? null : 'vertical'))}
+            aria-expanded={popoverKind === 'vertical' || popoverKind === 'agent'}
+            onClick={(event) => togglePopover('vertical', event.currentTarget)}
           >
             <Bot size={13} aria-hidden="true" />
             <span className="ag-picker-truncate">
@@ -1430,11 +1427,11 @@ export function AntigravityComposer({
 
           <button
             type="button"
-            className={`kp-ag-control-btn ${openPopover === 'stack' ? 'active' : ''}`}
+            className={`kp-ag-control-btn ${popoverKind === 'stack' ? 'active' : ''}`}
             aria-label="Dynamic context stack"
-            aria-expanded={openPopover === 'stack'}
+            aria-expanded={popoverKind === 'stack'}
             title="Toggle active Plugins, MCP Servers, Skills & Brain Rules"
-            onClick={() => setOpenPopover((p) => (p === 'stack' ? null : 'stack'))}
+            onClick={(event) => togglePopover('stack', event.currentTarget)}
           >
             <Plug size={13} aria-hidden="true" />
             <span className="ag-picker-truncate">Stack ({totalDynamicStackCount})</span>
