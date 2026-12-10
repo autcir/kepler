@@ -28,7 +28,7 @@ The Linux job refuses to build when the tag does not match the version, when the
 
 | Step | Where | Automatic |
 | --- | --- | --- |
-| Linux AppImage, deb, rpm | self-hosted runner `soliso-autcir-kepler` | yes, on the tag |
+| Linux AppImage and deb | self-hosted runner `soliso-autcir-kepler` | yes, on the tag |
 | Draft release | same runner, after the build | yes, empty until the maintainer publishes |
 | Mac zip and dmg | maintainer's Mac | no |
 | Windows installer | maintainer's machine | no |

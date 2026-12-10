@@ -58,16 +58,17 @@ jobs:
 
       - name: Build the packages
         working-directory: desktop
-        run: pnpm build:electron && pnpm exec electron-builder --linux --x64 --publish never
+        # AppImage and deb only: the rpm target needs rpmbuild on the host, and asking the CI machine to
+        # install it is a dependency we do not need for 0.1.0.
+        run: pnpm build:electron && pnpm exec electron-builder --linux AppImage deb --x64 --publish never
 
-      # An unsigned preview must not update itself: no app-update.yml inside any of the three packages.
+      # An unsigned preview must not update itself: no app-update.yml inside any of the two packages.
       - name: Verify
         working-directory: desktop
         run: |
           appimage=$(ls dist/Kepler-*-linux-x86_64.AppImage)
           deb=$(ls dist/kepler_*_amd64.deb)
-          rpm=$(ls dist/kepler-*.x86_64.rpm)
-          test -s "$appimage" && test -s "$deb" && test -s "$rpm"
+          test -s "$appimage" && test -s "$deb"
           test ! -e dist/preview-linux.yml
           test ! -e dist/linux-unpacked/resources/app-update.yml
           rm -rf "${RUNNER_TEMP}/squashfs-root"
@@ -77,7 +78,7 @@ jobs:
           for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
             test -s "dist/linux-unpacked/resources/licenses/$f" || { echo "::error::the package is missing licenses/$f."; exit 1; }
           done
-          ls -l dist/Kepler-*-linux-x86_64.AppImage dist/kepler_*_amd64.deb dist/kepler-*.x86_64.rpm
+          ls -l dist/Kepler-*-linux-x86_64.AppImage dist/kepler_*_amd64.deb
 
       - uses: actions/upload-artifact@v4
         with:
@@ -85,7 +86,6 @@ jobs:
           path: |
             desktop/dist/Kepler-*-linux-x86_64.AppImage
             desktop/dist/kepler_*_amd64.deb
-            desktop/dist/kepler-*.x86_64.rpm
           if-no-files-found: error
           retention-days: 30
 
