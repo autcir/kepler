@@ -11,6 +11,7 @@ decision that is replaced keeps its file and gains a `Superseded by` line.
 | [0004](0004-license.md) | Accepted | Apache-2.0 |
 | [0005](0005-autonomous-engineering-architecture.md) | Accepted | Autonomous Engineering Environment architecture, Herd upstream integration, and Universal Agent Runtime |
 | [0006](0006-kepler-consolidation-and-k12-k20.md) | Accepted (0001 supersedes the split) | Consolidation into one repository: desktop UI in `desktop/`, `herdr`, Electron Rust sidecar, K12–K20 engines |
+| [0008](0008-cli-launch-profiles.md) | Accepted | A CLI runs from a launch profile: model flag plus session environment, the key by name only |
 
 Template:
 

@@ -1,4 +1,4 @@
-# 0007: CLI launch profiles
+# 0008: CLI launch profiles
 
 - **Status:** Accepted
 - **Date:** 2026-12-10

@@ -43,4 +43,4 @@ Additionally, Kepler selectively integrates capabilities from four external refe
 
 - No duplicate React agent UI is built; new capabilities (`Knowledge Graph`, `Skills`, `Research Lab`, `Creative Studio`) integrate into `desktop/` using its existing `DESIGN.md` tokens and components.
 - All K12–K20 engines live as focused Rust crates in `kepler/crates/` backed by PostgreSQL migrations and OpenAPI contracts.
-- How a CLI is launched, and where an API key lives, is [0007](0007-cli-launch-profiles.md): a launch profile, never a provider in the runtime.
+- How a CLI is launched, and where an API key lives, is [0008](0008-cli-launch-profiles.md): a launch profile, never a provider in the runtime.
