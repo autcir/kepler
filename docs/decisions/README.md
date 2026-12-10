@@ -10,7 +10,7 @@ decision that is replaced keeps its file and gains a `Superseded by` line.
 | [0003](0003-session-transport.md) | Proposed | HttpOnly cookie sessions for the browser, bearer for API clients |
 | [0004](0004-license.md) | Accepted | Apache-2.0 |
 | [0005](0005-autonomous-engineering-architecture.md) | Accepted | Autonomous Engineering Environment architecture, Herd upstream integration, and Universal Agent Runtime |
-| [0006](0006-kepler-consolidation-and-k12-k20.md) | Accepted | Consolidation of `kepler_ui_good`, `kepler`, `herdr`, Electron Rust sidecar, and K12–K20 engines |
+| [0006](0006-kepler-consolidation-and-k12-k20.md) | Accepted (0001 supersedes the split) | Consolidation into one repository: desktop UI in `desktop/`, `herdr`, Electron Rust sidecar, K12–K20 engines |
 
 Template:
 
