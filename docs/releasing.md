@@ -35,6 +35,19 @@ CI runs the check in the Web job, so a pull request that changes one manifest an
 
 The Linux job refuses to build when the tag does not match the version, when the manifests disagree, or when an unsigned package carries `app-update.yml`. An unsigned build must not install its own updates.
 
+## What the runner has to provide
+
+The runner is an Arch Linux machine with the labels `self-hosted`, `soliso`, `autcir`, `kepler`. The
+workflow installs pnpm and the Node dependencies; one system package is required beyond a base Arch
+install:
+
+- `libxcrypt-compat`. The `fpm` that electron-builder bundles carries a portable Ruby linked against
+  the legacy `libcrypt.so.1`; Arch ships only `libcrypt.so.2`, so without the compat package the deb
+  step dies with exit 127 (`ruby: error while loading shared libraries: libcrypt.so.1`). The AppImage
+  is built before the deb and is unaffected. Install it once: `sudo pacman -S libxcrypt-compat`.
+
+Ciro approved that package on 2026-12-10, after the v0.1.0 run stopped exactly there.
+
 ## What is automatic and what is not
 
 | Step | Where | Automatic |
