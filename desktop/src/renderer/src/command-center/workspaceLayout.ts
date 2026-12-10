@@ -27,6 +27,9 @@ export interface WorkspaceLayoutPrefs {
   terminalHeight: number;
   collapsedGroups: Record<LeftNavGroupKey, boolean>;
   focusedProjectId: string | null;
+  /** The model picked in the composer, kept across launches. "auto" is the built-in brain. */
+  modelId?: string;
+  routeId?: string;
 }
 
 export const LAYOUT_STORAGE_KEY = 'kepler:workspace-layout:v3';
@@ -117,6 +120,8 @@ export function parseLayoutPrefs(raw: string | null | undefined): WorkspaceLayou
         typeof parsed.focusedProjectId === 'string' && parsed.focusedProjectId.trim().length > 0
           ? parsed.focusedProjectId.trim()
           : null,
+      modelId: typeof parsed.modelId === 'string' && parsed.modelId.trim().length > 0 ? parsed.modelId : undefined,
+      routeId: typeof parsed.routeId === 'string' && parsed.routeId.trim().length > 0 ? parsed.routeId : undefined,
     };
   } catch {
     return { ...DEFAULT_LAYOUT_PREFS, collapsedGroups: { ...DEFAULT_COLLAPSED_GROUPS } };
@@ -134,6 +139,8 @@ export function serializeLayoutPrefs(prefs: WorkspaceLayoutPrefs): string {
     terminalHeight: clampTerminalHeight(prefs.terminalHeight),
     collapsedGroups: prefs.collapsedGroups,
     focusedProjectId: prefs.focusedProjectId,
+    modelId: prefs.modelId,
+    routeId: prefs.routeId,
   });
 }
 

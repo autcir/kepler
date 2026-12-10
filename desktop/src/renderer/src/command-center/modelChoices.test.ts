@@ -67,10 +67,10 @@ const routes: RouteLike[] = [
 ];
 
 describe('model choices for the selected CLI', () => {
-  it('offers only the fixed list of Claude Code, never a Gemini route', () => {
+  it('offers the fixed list of Claude Code plus Auto, never a Gemini route', () => {
     const choices = modelChoicesForCli(claude, routes);
     expect(choices.mode).toBe('cli-models');
-    expect(choices.choices.map((choice) => choice.id)).toEqual(['sonnet', 'opus', 'haiku']);
+    expect(choices.choices.map((choice) => choice.id)).toEqual(['auto', 'sonnet', 'opus', 'haiku']);
     expect(choices.choices.some((choice) => choice.id === 'gemini-4-hydrogen')).toBe(false);
   });
 
@@ -83,6 +83,28 @@ describe('model choices for the selected CLI', () => {
     const sonnet = choices.choices.find((choice) => choice.id === 'sonnet');
     expect(sonnet?.routeId).toBeUndefined();
     expect(sonnet?.provider).toBe('Claude Code');
+  });
+
+  it('matches a bare CLI alias to the exact model a route names', () => {
+    const anthropicRoute: RouteLike = {
+      id: 'route-sonnet',
+      name: 'Claude Sonnet 5',
+      provider: 'anthropic',
+      modelId: 'claude-sonnet-5',
+      enabled: true,
+    };
+    const choices = modelChoicesForCli(claude, [anthropicRoute]);
+    const sonnet = choices.choices.find((choice) => choice.routeId === 'route-sonnet');
+    expect(sonnet?.id).toBe('claude-sonnet-5');
+    expect(sonnet?.label).toBe('Claude Sonnet 5');
+    // Opus has no route here, so it stays the bare CLI alias and Auto is still available.
+    expect(choices.choices.find((choice) => choice.id === 'haiku')?.routeId).toBeUndefined();
+    expect(choices.choices.some((choice) => choice.id === 'auto')).toBe(true);
+  });
+
+  it('keeps Auto selected when a CLI change would otherwise pick an unroutable model', () => {
+    const claudeChoices = modelChoicesForCli(claude, routes);
+    expect(modelChoiceAfterCliChange(claudeChoices, 'auto')).toEqual({ id: 'auto', routeId: undefined });
   });
 
   it('offers the enabled routes for a CLI with an open model list', () => {

@@ -319,8 +319,6 @@ export function MissionControlView({
   const [agentStudioMode, setAgentStudioMode] = useState<AgentStudioMode>('agent');
 
   // Mammouth-style Dynamic Model & Live Context Stack controls
-  const [selectedModelId, setSelectedModelId] = useState<string>('auto');
-  const [selectedRouteId, setSelectedRouteId] = useState<string | undefined>(undefined);
   const [permissionMode, setPermissionMode] = useState<ComposerPermissionMode>('ask_edits');
   const [activeSkillSlugs, setActiveSkillSlugs] = useState<string[] | null>(null);
   const [activeMcpIds, setActiveMcpIds] = useState<string[] | null>(null);
@@ -385,6 +383,10 @@ export function MissionControlView({
       // Ignore storage quota restrictions.
     }
   }, [layoutPrefs]);
+
+  // The model is a choice, not a default: the one picked stays across launches. "auto" is the built-in brain.
+  const [selectedModelId, setSelectedModelId] = useState<string>(() => layoutPrefs.modelId ?? 'auto');
+  const [selectedRouteId, setSelectedRouteId] = useState<string | undefined>(layoutPrefs.routeId);
 
   useEffect(() => {
     const leftMq = window.matchMedia('(max-width: 819px)');
@@ -2265,6 +2267,7 @@ export function MissionControlView({
       onChangeModelId={(nextModelId, nextRouteId) => {
         setSelectedModelId(nextModelId);
         setSelectedRouteId(nextRouteId);
+        setLayoutPrefs((prev) => ({ ...prev, modelId: nextModelId || 'auto', routeId: nextRouteId }));
       }}
       modelRoutes={modelRoutes}
       dockCliId={dockCliId}
@@ -2554,6 +2557,7 @@ export function MissionControlView({
         activeView={activeView}
         centerMode={centerMode}
         settingsTab={hubTabs.settings}
+        orchestratorOpen={activeView === 'plugins' && hubTabs.customSub === 'custom_agents'}
         organizationName={organizationName}
         currentUser={currentUser}
         userInitials={userInitials}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -55,6 +56,8 @@ export interface KeplerLeftSidebarProps {
   activeView: string;
   centerMode: string;
   settingsTab?: string;
+  /** True while the Agents hub (studio, roster, runs, CLIs) is open inside Plugins. */
+  orchestratorOpen?: boolean;
   organizationName: string;
   currentUser: UserPublic;
   userInitials: string;
@@ -123,6 +126,7 @@ export function KeplerLeftSidebar({
   width,
   activeView,
   centerMode,
+  orchestratorOpen = false,
   organizationName,
   focusedProjectId,
   collapsedGroups,
@@ -214,7 +218,7 @@ export function KeplerLeftSidebar({
       return centerMode === 'automations' || centerMode === 'workflows' || activeView === 'automations';
     }
     if (id === 'plugins') {
-      return centerMode === 'plugins' || activeView === 'plugins';
+      return !orchestratorOpen && (centerMode === 'plugins' || activeView === 'plugins');
     }
     if (id === 'editor') return centerMode === 'editor';
     if (id === 'projects') return activeView === 'projects';
@@ -458,6 +462,15 @@ export function KeplerLeftSidebar({
           </button>
           <button
             type="button"
+            className={`kp-nav-item ${orchestratorOpen ? 'active' : ''}`}
+            onClick={() => onNavigateView('agents', 'agents')}
+            aria-label="Orchestrator"
+            title="Orchestrator: agents, runs, CLIs"
+          >
+            <Bot size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             className={`kp-nav-item ${isNavActive('editor') ? 'active' : ''}`}
             onClick={() => onSetCenterMode('editor')}
             aria-label="Workspace Editor"
@@ -605,6 +618,18 @@ export function KeplerLeftSidebar({
             <span className="kp-ag-nav-row-left">
               <LayoutGrid size={15} aria-hidden="true" />
               <span className="kp-ag-nav-row-label">Plugins</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`kp-ag-nav-row ${orchestratorOpen ? 'active' : ''}`}
+            onClick={() => onNavigateView('agents', 'agents')}
+            title="Orchestrator: agent studio, roster, runs, CLIs"
+          >
+            <span className="kp-ag-nav-row-left">
+              <Bot size={15} aria-hidden="true" />
+              <span className="kp-ag-nav-row-label">Orchestrator</span>
             </span>
           </button>
         </nav>

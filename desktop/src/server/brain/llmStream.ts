@@ -37,6 +37,7 @@ import { collectWorkspaceFiles, resolveConfinedRepoPath, searchWorkspaceCodebase
 import { inspectLiveBrowserUrl, recordBrowserVerifierSubagent } from '../execution/browserVerifier';
 import { runParallelSwarmOrchestration } from './swarmOrchestrator';
 import { boardAgent, boardDirFor, callBoardTool } from './swarmBoardTools';
+import { runsOnClaudeSubscription, runClaudeSubscription } from './cliChat';
 
 /**
  * Compacts long Brain conversation histories into a structured digest of earlier turns
@@ -229,6 +230,27 @@ function resolveConfiguredModelRoutes(store: CommandCenterStore): Array<{ route:
     }
   }
   return resolved;
+}
+
+/**
+ * A CLI names a model by family ("sonnet"), a configured route names the exact API model
+ * ("claude-sonnet-5"). They are the same key, so the request finds the route instead of falling
+ * back to the built-in Gemini.
+ */
+const CLI_MODEL_FAMILY = /^(sonnet|opus|haiku)$/i;
+
+function routeForRequest(
+  routes: Array<{ route: ModelRoute; apiKey: string }>,
+  requestedRouteId: string | undefined,
+  requestedModelId: string,
+): { route: ModelRoute; apiKey: string } | undefined {
+  if (requestedRouteId) return routes.find((r) => r.route.id === requestedRouteId);
+  if (!requestedModelId) return undefined;
+  const exact = routes.find((r) => r.route.modelId === requestedModelId || r.route.id === requestedModelId);
+  if (exact) return exact;
+  if (!CLI_MODEL_FAMILY.test(requestedModelId)) return undefined;
+  const family = `claude-${requestedModelId.toLowerCase()}`;
+  return routes.find((r) => r.route.modelId.toLowerCase().startsWith(family));
 }
 
 const SAFE_TOOL_CHECKS: Record<string, { bin: string; args: string[] }> = {
@@ -1959,11 +1981,7 @@ export async function runStreamingBrainTurn(
   const geminiClient = getGeminiClient();
   const allModelRoutes = resolveConfiguredModelRoutes(store);
   const requestedModelId = input.modelId?.trim() || (agent?.model && agent.model !== 'unspecified' ? agent.model : '');
-  const requestedRoute = input.routeId
-    ? allModelRoutes.find((r) => r.route.id === input.routeId)
-    : requestedModelId
-      ? allModelRoutes.find((r) => r.route.modelId === requestedModelId || r.route.id === requestedModelId)
-      : undefined;
+  const requestedRoute = routeForRequest(allModelRoutes, input.routeId, requestedModelId);
   const modelRoutes = requestedRoute
     ? [requestedRoute, ...allModelRoutes.filter((r) => r.route.id !== requestedRoute.route.id)]
     : allModelRoutes;
@@ -1975,7 +1993,7 @@ export async function runStreamingBrainTurn(
   let fullResponse = '';
   let thinkingTrace = '';
   let usedModel = preferExternalRouteFirst ? requestedRoute!.route.modelId : selectedGeminiModel;
-  let usedProvider = preferExternalRouteFirst ? requestedRoute!.route.provider : 'gemini';
+  let usedProvider: string = preferExternalRouteFirst ? requestedRoute!.route.provider : 'gemini';
   let totalToolRounds = 0;
   let inputTokens: number | undefined;
   let outputTokens: number | undefined;
@@ -1994,7 +2012,48 @@ export async function runStreamingBrainTurn(
   };
 
   try {
-    const isParallelSwarm = Boolean(input.swarmMode) || /^\/swarm\b/i.test(input.prompt.trim());
+    // A model the user picked is the model that answers, or nothing does. Substituting the built-in Gemini
+    // made the header say one model while another one ran; say what is missing instead.
+    const asksForRoutedModel =
+      Boolean(requestedModelId) &&
+      requestedModelId !== 'auto' &&
+      !ALLOWED_BUILTIN_GEMINI_MODELS.has(requestedModelId);
+    // Claude Code answers its own models with the subscription the person is signed into: no key, no route.
+    const runsClaudeCli = runsOnClaudeSubscription(input.cliId, requestedModelId);
+    if (asksForRoutedModel && !requestedRoute && !runsClaudeCli) {
+      throw new Error(
+        `No key or route for "${requestedModelId}". Add it in Settings → Models & Keys, or pick Auto in the model menu.`,
+      );
+    }
+
+    if (runsClaudeCli) {
+      const cliPrompt = priorTurns.length
+        ? [
+            'The conversation so far, for context:',
+            ...priorTurns.slice(-8).map((turn) => `${turn.role === 'user' ? 'User' : 'Assistant'}: ${turn.content.slice(0, 2000)}`),
+            '',
+            'New user message:',
+            input.prompt,
+          ].join('\n')
+        : input.prompt;
+      sendSse(res, 'thinking', { text: `Claude Code answers with ${requestedModelId} on your subscription...` });
+      const cli = await runClaudeSubscription({
+        prompt: cliPrompt,
+        model: requestedModelId,
+        cwd: localRoot ?? process.cwd(),
+        onDelta: (text) => sendSse(res, 'delta', { text }),
+        onNote: (text) => sendSse(res, 'thinking', { text }),
+      });
+      fullResponse = cli.text;
+      usedModel = cli.model;
+      usedProvider = 'claude-code';
+      thinkingTrace = `Answered by Claude Code ${cli.model} on your subscription in ${(cli.durationMs / 1000).toFixed(1)} s${
+        cli.costUsd ? ` ($${cli.costUsd.toFixed(4)} of plan usage)` : ''
+      }.`;
+      handled = true;
+    }
+
+    const isParallelSwarm = !handled && (Boolean(input.swarmMode) || /^\/swarm\b/i.test(input.prompt.trim()));
     if (isParallelSwarm) {
       const swarmRes = await runParallelSwarmOrchestration({
         store,
