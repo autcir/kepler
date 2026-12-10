@@ -1,8 +1,10 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { boardBinary, callBoardTool } from './brain/swarmBoardTools';
 import {
   buildEdges,
   listSwarmBoards,
@@ -25,6 +27,11 @@ function root(): string {
 afterEach(() => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+// Only when somebody built the crate: the reader must agree with the writer, not with a copy of
+// what we believe the writer says.
+const rustBinary = boardBinary();
+const rustRunnable = spawnSync(rustBinary, ['--help'], { stdio: 'ignore', timeout: 10_000 }).status === 0;
 
 function writeSwarm(base: string, id: string, files: { board: string; roster?: unknown; plan?: unknown }) {
   const dir = join(base, id);
@@ -168,6 +175,24 @@ describe('readSwarmBoard', () => {
     expect(board.channels[1]).toMatchObject({ topic: 'The lexer', members: ['parser'] });
     expect(board.posts).toHaveLength(1);
     expect(board.posts[0].channel).toBe('lexer');
+  });
+
+  it.skipIf(!rustRunnable)('reads a board the Rust binary wrote', async () => {
+    const base = root();
+    const dir = join(base, 'real-run');
+    await callBoardTool({ dir, agent: 'parser', role: 'worker', tool: 'swarm', args: { action: 'status' } });
+    await callBoardTool({
+      dir,
+      agent: 'coordinator',
+      role: 'coordinator',
+      tool: 'post_message',
+      args: { text: '@parser the lexer is yours' },
+    });
+    const board = readSwarmBoard(base, 'real-run');
+    expect(board.head).toBe(1);
+    expect(board.posts[0]).toMatchObject({ agent: 'coordinator', text: '@parser the lexer is yours', channel: 'main' });
+    expect(board.posts[0].mentions).toEqual(['parser']);
+    expect(board.members.map((member) => member.name).sort()).toEqual(['coordinator', 'parser']);
   });
 
   it('refuses a directory outside the root and a board that does not exist', () => {
