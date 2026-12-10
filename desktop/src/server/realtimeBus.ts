@@ -1,103 +1,98 @@
 import { randomUUID } from 'node:crypto';
 import type { Response } from 'express';
 
-export interface RealtimeEventPayload {
+export interface RealtimeBusEvent {
   id: string;
   type: string;
+  scope: string;
   timestamp: string;
-  scope?: string;
-  data?: unknown;
+  payload?: unknown;
 }
 
 interface Subscriber {
   id: string;
   userId: string;
   res: Response;
-  heartbeat: NodeJS.Timeout;
+  heartbeatTimer: NodeJS.Timeout;
 }
 
-class RealtimeBus {
-  private readonly subscribers = new Set<Subscriber>();
+class RealtimeEventBus {
+  private readonly subscribers = new Map<string, Subscriber>();
 
-  subscribe(userId: string, res: Response): () => void {
-    res.status(200);
+  subscribe(userId: string, res: Response): string {
+    const id = `sse-${randomUUID().slice(0, 8)}`;
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders?.();
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
 
-    const subId = randomUUID();
-    const writeFrame = (evt: RealtimeEventPayload) => {
-      if (res.writableEnded) return;
-      try {
-        res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
-      } catch {
-        cleanup();
-      }
-    };
-
-    const heartbeat = setInterval(() => {
-      if (res.writableEnded) {
-        cleanup();
-        return;
-      }
-      try {
-        res.write(`: heartbeat ${Date.now()}\n\n`);
-      } catch {
-        cleanup();
-      }
-    }, 20_000);
-    heartbeat.unref?.();
-
-    const sub: Subscriber = { id: subId, userId, res, heartbeat };
-    this.subscribers.add(sub);
-
-    const cleanup = () => {
-      clearInterval(heartbeat);
-      this.subscribers.delete(sub);
-    };
-
-    res.on('close', cleanup);
-    res.on('error', cleanup);
-
-    writeFrame({
-      id: `rt-${randomUUID().slice(0, 8)}`,
-      type: 'connected',
+    const hello: RealtimeBusEvent = {
+      id,
+      type: 'system:connected',
+      scope: 'global',
       timestamp: new Date().toISOString(),
-      scope: userId,
+      payload: { subscriberId: id },
+    };
+    try {
+      res.write(`event: ${hello.type}\ndata: ${JSON.stringify(hello)}\n\n`);
+    } catch {
+      return id;
+    }
+
+    const heartbeatTimer = setInterval(() => {
+      try {
+        res.write(`: keepalive ${Date.now()}\n\n`);
+      } catch {
+        this.unsubscribe(id);
+      }
+    }, 15_000);
+    heartbeatTimer.unref?.();
+
+    const sub: Subscriber = { id, userId, res, heartbeatTimer };
+    this.subscribers.set(id, sub);
+
+    res.on('close', () => {
+      this.unsubscribe(id);
+    });
+    res.on('error', () => {
+      this.unsubscribe(id);
     });
 
-    return cleanup;
+    return id;
   }
 
-  publish(type: string, scope?: string, data?: unknown): void {
-    const evt: RealtimeEventPayload = {
-      id: `rt-${randomUUID().slice(0, 8)}`,
-      type,
-      timestamp: new Date().toISOString(),
-      scope,
-      data,
-    };
-    const frame = `event: ${type}\ndata: ${JSON.stringify(evt)}\n\n`;
-    for (const sub of [...this.subscribers]) {
-      if (sub.res.writableEnded) {
-        clearInterval(sub.heartbeat);
-        this.subscribers.delete(sub);
-        continue;
-      }
-      try {
-        sub.res.write(frame);
-      } catch {
-        clearInterval(sub.heartbeat);
-        this.subscribers.delete(sub);
-      }
-    }
+  unsubscribe(id: string): void {
+    const sub = this.subscribers.get(id);
+    if (!sub) return;
+    clearInterval(sub.heartbeatTimer);
+    this.subscribers.delete(id);
   }
 
   getConnectedCount(): number {
     return this.subscribers.size;
   }
+
+  publish(type: string, scope = 'global', payload?: unknown): void {
+    if (this.subscribers.size === 0) return;
+    const event: RealtimeBusEvent = {
+      id: `evt-${randomUUID().slice(0, 8)}`,
+      type,
+      scope,
+      timestamp: new Date().toISOString(),
+      payload,
+    };
+    const frame = `id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+    for (const [id, sub] of this.subscribers.entries()) {
+      try {
+        sub.res.write(frame);
+      } catch {
+        this.unsubscribe(id);
+      }
+    }
+  }
 }
 
-export const realtimeBus = new RealtimeBus();
+export const realtimeBus = new RealtimeEventBus();

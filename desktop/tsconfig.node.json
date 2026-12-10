@@ -2,22 +2,22 @@
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
-    "moduleResolution": "bundler",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023"],
+    "types": ["node"],
     "strict": true,
-    "noEmit": true,
     "skipLibCheck": true,
-    "allowImportingTsExtensions": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "types": ["node"]
+    "noEmit": true
   },
   "include": [
     "server.ts",
     "daemon.ts",
-    "vite.web.config.ts",
-    "vitest.config.ts",
     "src/server/**/*.ts",
-    "src/shared/**/*.ts",
-    "scripts/testTimeout.ts"
-  ]
+    "src/shared/**/*.ts"
+  ],
+  "exclude": ["src/server/**/*.test.ts"]
 }

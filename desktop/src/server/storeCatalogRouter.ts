@@ -1,121 +1,93 @@
 import { randomUUID } from 'node:crypto';
 import express, { type Router } from 'express';
-import type { AgentSkill, MemoryEntry } from '../shared/commandCenter';
 import {
   CURATED_MCP_CATALOG,
+  CURATED_OFFICIAL_SKILLS_CATALOG,
   CURATED_PLUGIN_CATALOG,
-  type CuratedMcpCatalogItem,
-  type CuratedPluginCatalogItem,
   type InstalledMcpServer,
   type InstalledPlugin,
   type JsonHookEvent,
   type KeplerJsonHook,
+  type LiveMarketplaceItem,
   type OfficialMarketSource,
-  type RepoStudyReportRecord,
 } from '../shared/storeCatalog';
-import {
-  getChromeDevToolsMcpStatus,
-  inspectLiveBrowserUrl,
-  recordBrowserVerifierSubagent,
-} from './execution/browserVerifier';
+import type { AgentSkill } from '../shared/commandCenter';
 import { scanUntrustedSkillContent } from './governor/skillsCatalog';
-import {
-  fetchTrustedRawSkillMarkdown,
-  isTrustedRawSkillUrl,
-  searchUnifiedOfficialMarketplace,
-} from './integrations/marketplaceRegistries';
+import { safeFetchWithRetry } from './integrations/httpClient';
 import { probeMcpServer } from './integrations/mcp';
-import { getMcpStdioPoolStats, probeMcpStdioServer } from './integrations/mcpStdio';
-import { type AuthedRequest, nowIso, paramStr, type RouterHelpers, str, strArr } from './routerHelpers';
-import { redactSecrets, sealSecret, unsealSecret, validateExternalUrl } from './security';
+import { probeStdioMcpServer } from './integrations/mcpStdio';
+import { nowIso, paramStr, type AuthedRequest, type RouterHelpers, str, strArr } from './routerHelpers';
+import { redactSecrets, sanitizeHttpUrl, validateExternalUrl } from './security';
 import type { CommandCenterStore } from './store';
 
-export function createStoreCatalogRouter(options: {
+const VALID_HOOK_EVENTS: readonly JsonHookEvent[] = [
+  'pre_tool_call',
+  'post_tool_call',
+  'pre_commit',
+  'post_turn',
+  'on_browser_inspect',
+];
+
+export function createStoreCatalogRouter(opts: {
   store: CommandCenterStore;
   requirePerm: RouterHelpers['requirePerm'];
   allowHostWorkspace: boolean;
 }): Router {
-  const { store, requirePerm, allowHostWorkspace } = options;
   const router = express.Router();
+  const { store, requirePerm } = opts;
 
-  // -------------------------------------------------------------------------
-  // MCP Servers & Stdio Pool
-  // -------------------------------------------------------------------------
-
-  router.get('/store/mcp/pool', requirePerm('read', 'store'), (_req, res) => {
-    const raw = getMcpStdioPoolStats();
+  router.get('/store/mcp', requirePerm('read', 'integration'), (_req, res) => {
+    const state = store.getState();
     res.json({
-      activeConnections: raw.activeConnections,
-      maxConnections: raw.maxConnections,
-      entries: raw.entries.map((entry, idx) => ({
-        serverId: `stdio-${idx + 1}`,
-        command: entry.command,
-        toolCount: entry.cachedToolCount,
-        lastUsedAt: entry.lastUsedAt,
-      })),
-    });
-  });
-
-  router.get('/store/mcp', requirePerm('read', 'store'), (_req, res) => {
-    res.json({
-      servers: store.getState().installedMcpServers,
+      servers: state.installedMcpServers,
       curatedCatalog: CURATED_MCP_CATALOG,
     });
   });
 
-  router.post('/store/mcp', requirePerm('integrations:write', 'store'), (req: AuthedRequest, res) => {
+  router.post('/store/mcp', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const user = req.autcirUser!;
     const state = store.getState();
-    const curatedSlug = str(req.body?.curatedSlug, 80);
-    const curated = curatedSlug
-      ? CURATED_MCP_CATALOG.find((c: CuratedMcpCatalogItem) => c.slug === curatedSlug)
-      : undefined;
-    const slug = (curated?.slug || str(req.body?.slug, 80) || str(req.body?.name, 80))
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-    if (!slug) {
-      res.status(400).json({ error: 'MCP server slug or name is required.' });
-      return;
-    }
+    const curatedSlug = str(req.body?.curatedSlug, 100);
+    const curated = curatedSlug ? CURATED_MCP_CATALOG.find((c) => c.slug === curatedSlug) : undefined;
 
+    const slug = curated?.slug || str(req.body?.slug, 100) || `mcp-${randomUUID().slice(0, 8)}`;
     const existing = state.installedMcpServers.find((s) => s.slug === slug);
     if (existing) {
       res.json({ server: existing, alreadyInstalled: true });
       return;
     }
 
-    const transport = req.body?.transport === 'http' ? 'http' : curated?.transport ?? 'stdio';
-    const command = str(req.body?.command, 260) || curated?.defaultCommand;
-    const endpointUrl = str(req.body?.endpointUrl, 500) || curated?.defaultEndpointUrl;
-    if (transport === 'http' && endpointUrl) {
-      const check = validateExternalUrl(endpointUrl, {
-        allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
-      });
-      if (!check.ok) {
-        res.status(400).json({ error: check.error || 'Invalid MCP HTTP endpoint URL.' });
+    const transport: 'http' | 'stdio' =
+      curated?.transport ?? (req.body?.transport === 'stdio' ? 'stdio' : 'http');
+    const endpointRaw = str(req.body?.endpointUrl, 400) || curated?.defaultEndpointUrl || '';
+    let endpointUrl: string | undefined;
+    if (endpointRaw) {
+      const checked = validateExternalUrl(endpointRaw);
+      if (!checked.ok) {
+        res.status(400).json({ error: checked.error });
         return;
       }
+      endpointUrl = checked.url.toString();
     }
 
     const ts = nowIso();
     const server: InstalledMcpServer = {
-      id: `mcp-${randomUUID().slice(0, 8)}`,
+      id: `mcp-${randomUUID().slice(0, 10)}`,
       slug,
       name: curated?.name || str(req.body?.name, 120) || slug,
-      category: (curated?.category || str(req.body?.category, 30) || 'general') as InstalledMcpServer['category'],
-      description: curated?.description || str(req.body?.description, 400) || 'Custom MCP server',
+      description: curated?.description || str(req.body?.description, 400) || 'MCP Tool Server',
+      category: curated?.category ?? 'code',
       transport,
-      command: transport === 'stdio' ? command : undefined,
-      endpointUrl: transport === 'http' ? endpointUrl : undefined,
-      tools: Array.isArray(req.body?.tools) ? strArr(req.body.tools, 50, 80) : [...(curated?.tools ?? [])],
+      endpointUrl,
+      command: curated?.defaultCommand || str(req.body?.command, 200) || undefined,
+      args: curated?.defaultArgs ?? (Array.isArray(req.body?.args) ? strArr(req.body.args, 20, 120) : undefined),
+      secretEnvVar: curated?.secretEnvVar || str(req.body?.secretEnvVar, 80) || undefined,
+      hasSecret: false,
       enabled: true,
-      source: curated ? 'curated' : req.body?.source === 'registry' ? 'registry' : 'custom',
-      status: curated?.secretEnvVar && !process.env[curated.secretEnvVar] ? 'unconfigured' : 'ready',
-      hasSecret: Boolean(curated?.secretEnvVar && process.env[curated.secretEnvVar]),
-      secretEnvVar: curated?.secretEnvVar,
+      status: transport === 'stdio' ? 'connected' : endpointUrl ? 'unconfigured' : 'unconfigured',
+      tools: curated?.tools ?? strArr(req.body?.tools, 50, 120),
       mcpAppSpec: curated?.mcpAppSpec,
-      createdAt: ts,
+      installedAt: ts,
       updatedAt: ts,
     };
 
@@ -124,17 +96,17 @@ export function createStoreCatalogRouter(options: {
       actorUserId: user.id,
       actorEmail: user.email,
       actorRole: user.role,
-      action: 'store_mcp:install',
-      resourceType: 'mcp_server',
+      action: 'store:mcp:install',
+      resourceType: 'integration',
       resourceId: server.id,
       outcome: 'success',
-      details: `Installed MCP server "${server.name}" (${server.transport})`,
+      details: `Installed MCP server ${server.slug}`,
     });
     store.save();
     res.status(201).json({ server });
   });
 
-  router.patch('/store/mcp/:id', requirePerm('integrations:write', 'store'), (req: AuthedRequest, res) => {
+  router.patch('/store/mcp/:id', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const id = paramStr(req.params.id);
     const server = store.getState().installedMcpServers.find((s) => s.id === id);
     if (!server) {
@@ -142,69 +114,69 @@ export function createStoreCatalogRouter(options: {
       return;
     }
     if (typeof req.body?.enabled === 'boolean') server.enabled = req.body.enabled;
-    if (typeof req.body?.command === 'string') server.command = str(req.body.command, 260) || undefined;
     if (typeof req.body?.endpointUrl === 'string') {
-      const nextUrl = str(req.body.endpointUrl, 500);
-      if (nextUrl) {
-        const check = validateExternalUrl(nextUrl, {
-          allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
-        });
-        if (!check.ok) {
-          res.status(400).json({ error: check.error || 'Invalid MCP endpoint URL.' });
+      const trimmed = req.body.endpointUrl.trim();
+      if (trimmed) {
+        const checked = validateExternalUrl(trimmed);
+        if (!checked.ok) {
+          res.status(400).json({ error: checked.error });
           return;
         }
+        server.endpointUrl = checked.url.toString();
+      } else {
+        server.endpointUrl = undefined;
       }
-      server.endpointUrl = nextUrl || undefined;
     }
-    if (Array.isArray(req.body?.tools)) server.tools = strArr(req.body.tools, 60, 80);
+    if (typeof req.body?.command === 'string') server.command = str(req.body.command, 200) || undefined;
+    if (Array.isArray(req.body?.tools)) server.tools = strArr(req.body.tools, 60, 120);
     server.updatedAt = nowIso();
+    if (!server.enabled) server.status = 'disabled';
     store.save();
     res.json({ server });
   });
 
-  router.post('/store/mcp/:id/probe', requirePerm('integrations:write', 'store'), async (req: AuthedRequest, res) => {
+  router.post('/store/mcp/:id/probe', requirePerm('integrations:write', 'integration'), async (req: AuthedRequest, res) => {
     const id = paramStr(req.params.id);
     const server = store.getState().installedMcpServers.find((s) => s.id === id);
     if (!server) {
       res.status(404).json({ error: 'MCP server not found' });
       return;
     }
-    const secret = server.sealedSecret ? unsealSecret(server.sealedSecret) : server.secretEnvVar ? process.env[server.secretEnvVar] || null : null;
+    const started = Date.now();
     let ok = false;
-    let latencyMs = 0;
-    let lastError: string | undefined;
+    let errDetail: string | undefined;
 
-    if (server.transport === 'stdio') {
-      if (!server.command) {
-        lastError = 'Stdio MCP command is missing.';
-      } else {
-        const result = await probeMcpStdioServer(server.command, {
-          secret,
-          secretEnvVar: server.secretEnvVar,
-        });
-        ok = result.ok;
-        latencyMs = result.latencyMs;
-        lastError = result.error;
-        if (result.tools.length > 0) server.tools = result.tools;
-      }
+    if (server.transport === 'stdio' && server.command) {
+      const env: Record<string, string> = {};
+      const secret = store.getMcpServerSecret(server.id);
+      if (secret && server.secretEnvVar) env[server.secretEnvVar] = secret;
+      const probe = await probeStdioMcpServer({
+        serverId: server.id,
+        command: server.command,
+        args: server.args ?? [],
+        env,
+      });
+      ok = probe.ok;
+      if (probe.tools?.length) server.tools = probe.tools.map((t) => t.name);
+      if (!probe.ok) errDetail = probe.error;
+    } else if (server.endpointUrl) {
+      const secret = store.getMcpServerSecret(server.id);
+      const probe = await probeMcpServer(server.endpointUrl, secret ?? undefined);
+      ok = probe.ok;
+      if (!probe.ok) errDetail = probe.error;
     } else {
-      const result = await probeMcpServer(server.endpointUrl, secret);
-      ok = result.ok;
-      latencyMs = result.latencyMs;
-      lastError = result.error;
-      if (result.tools && result.tools.length > 0) server.tools = result.tools;
+      errDetail = 'No endpoint URL or command configured.';
     }
 
-    server.lastTestedAt = nowIso();
-    server.lastLatencyMs = latencyMs;
-    server.lastError = ok ? undefined : redactSecrets(lastError || 'MCP probe failed');
-    server.status = ok ? 'connected' : 'error';
-    server.updatedAt = nowIso();
+    server.lastProbedAt = nowIso();
+    server.status = !server.enabled ? 'disabled' : ok ? 'connected' : 'error';
+    server.lastError = errDetail ? redactSecrets(errDetail) : undefined;
+    server.updatedAt = server.lastProbedAt;
     store.save();
-    res.json({ ok, server, latencyMs });
+    res.json({ ok, server, latencyMs: Date.now() - started });
   });
 
-  router.put('/store/mcp/:id/secret', requirePerm('integrations:write', 'store'), (req, res) => {
+  router.put('/store/mcp/:id/secret', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const id = paramStr(req.params.id);
     const server = store.getState().installedMcpServers.find((s) => s.id === id);
     if (!server) {
@@ -213,102 +185,88 @@ export function createStoreCatalogRouter(options: {
     }
     const secret = typeof req.body?.secret === 'string' ? req.body.secret.trim() : '';
     if (!secret) {
-      res.status(400).json({ error: 'Secret value is required.' });
+      res.status(400).json({ error: 'Secret value is required' });
       return;
     }
-    server.sealedSecret = sealSecret(secret);
-    server.hasSecret = true;
     if (typeof req.body?.secretEnvVar === 'string' && req.body.secretEnvVar.trim()) {
-      server.secretEnvVar = str(req.body.secretEnvVar, 64);
+      server.secretEnvVar = str(req.body.secretEnvVar, 80);
     }
-    if (server.status === 'unconfigured') server.status = 'ready';
+    store.setMcpServerSecret(server.id, secret);
+    server.hasSecret = true;
     server.updatedAt = nowIso();
     store.save();
-    res.json({ ok: true, server: { ...server, sealedSecret: undefined } });
+    res.json({ ok: true, server });
   });
 
-  router.delete('/store/mcp/:id/secret', requirePerm('integrations:write', 'store'), (req, res) => {
+  router.delete('/store/mcp/:id/secret', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const id = paramStr(req.params.id);
     const server = store.getState().installedMcpServers.find((s) => s.id === id);
     if (!server) {
       res.status(404).json({ error: 'MCP server not found' });
       return;
     }
-    delete server.sealedSecret;
+    store.setMcpServerSecret(server.id, null);
     server.hasSecret = false;
     server.updatedAt = nowIso();
     store.save();
     res.json({ ok: true, server });
   });
 
-  router.delete('/store/mcp/:id', requirePerm('integrations:write', 'store'), (req, res) => {
+  router.delete('/store/mcp/:id', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const id = paramStr(req.params.id);
-    const list = store.getState().installedMcpServers;
-    const idx = list.findIndex((s) => s.id === id);
+    const state = store.getState();
+    const idx = state.installedMcpServers.findIndex((s) => s.id === id);
     if (idx === -1) {
       res.status(404).json({ error: 'MCP server not found' });
       return;
     }
-    list.splice(idx, 1);
+    state.installedMcpServers.splice(idx, 1);
+    store.setMcpServerSecret(id, null);
     store.save();
     res.json({ ok: true });
   });
 
-  // -------------------------------------------------------------------------
-  // Plugins
-  // -------------------------------------------------------------------------
-
-  router.get('/store/plugins', requirePerm('read', 'store'), (_req, res) => {
+  router.get('/store/plugins', requirePerm('read', 'integration'), (_req, res) => {
+    const state = store.getState();
     res.json({
-      plugins: store.getState().installedPlugins,
+      plugins: state.installedPlugins,
       curatedCatalog: CURATED_PLUGIN_CATALOG,
     });
   });
 
-  router.post('/store/plugins', requirePerm('integrations:write', 'store'), (req: AuthedRequest, res) => {
+  router.post('/store/plugins', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const user = req.autcirUser!;
     const state = store.getState();
-    const curatedSlug = str(req.body?.curatedSlug, 80);
-    const curated = curatedSlug
-      ? CURATED_PLUGIN_CATALOG.find((c: CuratedPluginCatalogItem) => c.slug === curatedSlug)
-      : undefined;
-    const slug = (curated?.slug || str(req.body?.slug, 80) || str(req.body?.name, 80))
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-    if (!slug) {
-      res.status(400).json({ error: 'Plugin slug or name is required.' });
-      return;
-    }
+    const curatedSlug = str(req.body?.curatedSlug, 100);
+    const curated = curatedSlug ? CURATED_PLUGIN_CATALOG.find((p) => p.slug === curatedSlug) : undefined;
+    const slug = curated?.slug || str(req.body?.slug, 100) || `plugin-${randomUUID().slice(0, 8)}`;
+
     const existing = state.installedPlugins.find((p) => p.slug === slug);
     if (existing) {
       res.json({ plugin: existing, alreadyInstalled: true });
       return;
     }
 
-    const envHasSecret = Boolean(curated?.secretEnvVar && process.env[curated.secretEnvVar]);
-    const setupRequired = Boolean(curated?.setupRequired && !envHasSecret);
     const ts = nowIso();
     const plugin: InstalledPlugin = {
-      id: `plg-${randomUUID().slice(0, 8)}`,
+      id: `plg-${randomUUID().slice(0, 10)}`,
       slug,
       name: curated?.name || str(req.body?.name, 120) || slug,
       publisher: curated?.publisher || str(req.body?.publisher, 80) || 'community',
       version: curated?.version || str(req.body?.version, 32) || '1.0.0',
-      description: curated?.description || str(req.body?.description, 400) || 'Custom plugin',
-      category: curated?.category || str(req.body?.category, 40) || 'code',
-      source: curated ? 'curated' : req.body?.source === 'official_market' ? 'official_market' : 'custom',
-      capabilities: Array.isArray(req.body?.capabilities)
-        ? strArr(req.body.capabilities, 30, 80)
-        : [...(curated?.capabilities ?? [])],
+      description: curated?.description || str(req.body?.description, 500) || 'Workspace plugin extension.',
+      category: curated?.category ?? 'editor',
+      source: curated?.builtIn ? 'builtin' : curated ? 'curated' : (req.body?.source ?? 'custom'),
       enabled: true,
-      builtIn: curated?.builtIn,
-      setupRequired: curated?.setupRequired,
-      hasSecret: envHasSecret,
+      configured: !(curated?.setupRequired),
+      hasSecret: false,
       secretEnvVar: curated?.secretEnvVar,
-      docsUrl: curated?.docsUrl || str(req.body?.docsUrl, 400) || undefined,
-      status: setupRequired ? 'setup_required' : 'active',
-      createdAt: ts,
+      setupRequired: curated?.setupRequired,
+      companionMcpSlug: curated?.companionMcpSlug,
+      capabilities: curated?.capabilities ?? strArr(req.body?.capabilities, 20, 80),
+      permissions: curated?.permissions ?? [],
+      docsUrl: sanitizeHttpUrl(curated?.docsUrl || str(req.body?.docsUrl, 300)),
+      installedAt: ts,
       updatedAt: ts,
     };
 
@@ -317,46 +275,30 @@ export function createStoreCatalogRouter(options: {
       actorUserId: user.id,
       actorEmail: user.email,
       actorRole: user.role,
-      action: 'store_plugin:install',
-      resourceType: 'plugin',
+      action: 'store:plugin:install',
+      resourceType: 'integration',
       resourceId: plugin.id,
       outcome: 'success',
-      details: `Installed plugin "${plugin.name}"`,
+      details: `Installed plugin ${plugin.slug}`,
     });
     store.save();
     res.status(201).json({ plugin });
   });
 
-  router.patch('/store/plugins/:id', requirePerm('integrations:write', 'store'), (req, res) => {
+  router.patch('/store/plugins/:id', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const id = paramStr(req.params.id);
     const plugin = store.getState().installedPlugins.find((p) => p.id === id);
     if (!plugin) {
       res.status(404).json({ error: 'Plugin not found' });
       return;
     }
-    if (typeof req.body?.enabled === 'boolean') {
-      plugin.enabled = req.body.enabled;
-      plugin.status = plugin.enabled ? (plugin.setupRequired && !plugin.hasSecret ? 'setup_required' : 'active') : 'disabled';
-    }
-    if (typeof req.body?.endpointUrl === 'string') {
-      const nextUrl = str(req.body.endpointUrl, 500);
-      if (nextUrl) {
-        const check = validateExternalUrl(nextUrl, {
-          allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
-        });
-        if (!check.ok) {
-          res.status(400).json({ error: check.error || 'Invalid plugin endpoint URL.' });
-          return;
-        }
-      }
-      plugin.endpointUrl = nextUrl || undefined;
-    }
+    if (typeof req.body?.enabled === 'boolean') plugin.enabled = req.body.enabled;
     plugin.updatedAt = nowIso();
     store.save();
     res.json({ plugin });
   });
 
-  router.put('/store/plugins/:id/secret', requirePerm('integrations:write', 'store'), (req, res) => {
+  router.put('/store/plugins/:id/secret', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const id = paramStr(req.params.id);
     const plugin = store.getState().installedPlugins.find((p) => p.id === id);
     if (!plugin) {
@@ -365,70 +307,143 @@ export function createStoreCatalogRouter(options: {
     }
     const secret = typeof req.body?.secret === 'string' ? req.body.secret.trim() : '';
     if (!secret) {
-      res.status(400).json({ error: 'Secret value is required.' });
+      res.status(400).json({ error: 'Secret value is required' });
       return;
     }
-    plugin.sealedSecret = sealSecret(secret);
-    plugin.hasSecret = true;
+    store.setPluginSecret(plugin.id, secret);
     if (typeof req.body?.secretEnvVar === 'string' && req.body.secretEnvVar.trim()) {
-      plugin.secretEnvVar = str(req.body.secretEnvVar, 64);
+      plugin.secretEnvVar = str(req.body.secretEnvVar, 80);
     }
-    plugin.status = plugin.enabled ? 'active' : 'disabled';
+    plugin.hasSecret = true;
+    plugin.configured = true;
     plugin.updatedAt = nowIso();
     store.save();
-    res.json({ ok: true, plugin: { ...plugin, sealedSecret: undefined } });
+    res.json({ ok: true, plugin });
   });
 
-  router.delete('/store/plugins/:id/secret', requirePerm('integrations:write', 'store'), (req, res) => {
+  router.delete('/store/plugins/:id/secret', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const id = paramStr(req.params.id);
     const plugin = store.getState().installedPlugins.find((p) => p.id === id);
     if (!plugin) {
       res.status(404).json({ error: 'Plugin not found' });
       return;
     }
-    delete plugin.sealedSecret;
+    store.setPluginSecret(plugin.id, null);
     plugin.hasSecret = false;
-    plugin.status = plugin.setupRequired ? 'setup_required' : plugin.enabled ? 'active' : 'disabled';
+    plugin.configured = !plugin.setupRequired;
     plugin.updatedAt = nowIso();
     store.save();
     res.json({ ok: true, plugin });
   });
 
-  router.delete('/store/plugins/:id', requirePerm('integrations:write', 'store'), (req, res) => {
+  router.delete('/store/plugins/:id', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const id = paramStr(req.params.id);
-    const list = store.getState().installedPlugins;
-    const idx = list.findIndex((p) => p.id === id);
+    const state = store.getState();
+    const idx = state.installedPlugins.findIndex((p) => p.id === id);
     if (idx === -1) {
       res.status(404).json({ error: 'Plugin not found' });
       return;
     }
-    list.splice(idx, 1);
+    if (state.installedPlugins[idx].source === 'builtin') {
+      res.status(400).json({ error: 'Built-in core plugins cannot be removed; disable them instead.' });
+      return;
+    }
+    state.installedPlugins.splice(idx, 1);
+    store.setPluginSecret(id, null);
     store.save();
     res.json({ ok: true });
   });
 
-  // -------------------------------------------------------------------------
-  // Official Marketplace Search & Trusted Skill Installation
-  // -------------------------------------------------------------------------
+  router.get('/store/marketplace/search', requirePerm('read', 'integration'), async (req, res) => {
+    const source = (str(req.query.source, 40) || 'all') as OfficialMarketSource;
+    const query = str(req.query.q, 120);
+    const qLower = query.toLowerCase();
 
-  router.get('/store/marketplace/search', requirePerm('read', 'store'), async (req, res) => {
-    const source = (str(req.query.source, 30) || 'all') as OfficialMarketSource;
-    const q = str(req.query.q, 120);
-    const live = req.query.live !== 'false';
-    const result = await searchUnifiedOfficialMarketplace({ source, query: q, live });
-    res.json(result);
+    const items: LiveMarketplaceItem[] = [];
+    for (const p of CURATED_PLUGIN_CATALOG) {
+      const mappedSource: Exclude<OfficialMarketSource, 'all'> =
+        p.ecosystem === 'google_cloud' ? 'google' : (p.ecosystem ?? 'antigravity');
+      items.push({
+        id: `mkt-plg-${p.slug}`,
+        kind: 'plugin',
+        slug: p.slug,
+        name: p.name,
+        publisher: p.publisher,
+        version: p.version,
+        description: p.description,
+        source: mappedSource,
+        category: p.category,
+        liveFromRegistry: false,
+        builtIn: p.builtIn,
+        setupRequired: p.setupRequired,
+        secretEnvVar: p.secretEnvVar,
+        companionMcpSlug: p.companionMcpSlug,
+        capabilities: p.capabilities,
+        permissions: p.permissions,
+        docsUrl: p.docsUrl,
+      });
+    }
+    for (const m of CURATED_MCP_CATALOG) {
+      items.push({
+        id: `mkt-mcp-${m.slug}`,
+        kind: 'mcp',
+        slug: m.slug,
+        name: m.name,
+        publisher: 'mcp',
+        version: '1.0.0',
+        description: m.description,
+        source: 'mcp_market',
+        category: m.category,
+        liveFromRegistry: false,
+        setupRequired: Boolean(m.secretEnvVar),
+        secretEnvVar: m.secretEnvVar,
+        tools: m.tools,
+        transport: m.transport,
+        command: m.defaultCommand,
+        endpointUrl: m.defaultEndpointUrl,
+        mcpAppSpec: m.mcpAppSpec,
+      });
+    }
+    for (const s of CURATED_OFFICIAL_SKILLS_CATALOG) {
+      items.push({
+        id: `mkt-skl-${s.slug}`,
+        kind: 'skill',
+        slug: s.slug,
+        name: s.name,
+        publisher: s.publisher,
+        version: '1.0.0',
+        description: s.description,
+        source: s.source,
+        category: 'skill',
+        liveFromRegistry: false,
+        tags: s.tags,
+        rawSkillUrl: s.rawUrl,
+        markdownBody: s.markdownBody,
+        docsUrl: s.docsUrl,
+      });
+    }
+
+    const filtered = items.filter((item) => {
+      if (source !== 'all' && item.source !== source) return false;
+      if (!qLower) return true;
+      return `${item.name} ${item.slug} ${item.description} ${item.publisher} ${item.category}`.toLowerCase().includes(qLower);
+    });
+
+    res.json({
+      source,
+      query,
+      liveRegistryReachable: false,
+      items: filtered,
+    });
   });
 
-  router.post('/store/marketplace/install-skill', requirePerm('integrations:write', 'store'), async (req: AuthedRequest, res) => {
+  router.post('/store/marketplace/install-skill', requirePerm('governance:write', 'skill'), async (req: AuthedRequest, res) => {
     const user = req.autcirUser!;
     const state = store.getState();
-    const slug = str(req.body?.slug, 80)
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-    const name = str(req.body?.name, 140);
-    if (!slug || !name) {
-      res.status(400).json({ error: 'Skill slug and name are required.' });
+    const slug = str(req.body?.slug, 100);
+    const name = str(req.body?.name, 140) || slug;
+    if (!slug) {
+      res.status(400).json({ error: 'Skill slug is required' });
       return;
     }
 
@@ -438,46 +453,35 @@ export function createStoreCatalogRouter(options: {
       return;
     }
 
-    const rawSkillUrl = str(req.body?.rawSkillUrl, 500);
-    let markdownBody = str(req.body?.markdownBody, 24000);
+    let markdownBody = str(req.body?.markdownBody, 20_000);
     let fetchedLive = false;
-
-    if (rawSkillUrl) {
-      if (!isTrustedRawSkillUrl(rawSkillUrl)) {
-        res.status(400).json({ error: 'Skill raw URL must originate from a trusted official repository prefix.' });
-        return;
-      }
-      const fetched = await fetchTrustedRawSkillMarkdown(rawSkillUrl);
-      if (fetched) {
-        markdownBody = fetched;
+    const rawSkillUrl = sanitizeHttpUrl(str(req.body?.rawSkillUrl, 400));
+    if (!markdownBody && rawSkillUrl) {
+      const fetched = await safeFetchWithRetry(rawSkillUrl, { timeoutMs: 8_000, maxRetries: 0 });
+      if (fetched.ok && fetched.text) {
+        markdownBody = fetched.text.slice(0, 20_000);
         fetchedLive = true;
       }
     }
-
     if (!markdownBody) {
-      markdownBody = `# ${name}\n\n${str(req.body?.description, 400) || 'Installed official skill module.'}`;
+      markdownBody = `# ${name}\n\n${str(req.body?.description, 500)}`;
     }
 
     const scan = scanUntrustedSkillContent(markdownBody);
     const ts = nowIso();
     const skill: AgentSkill = {
-      id: `skl-${randomUUID().slice(0, 8)}`,
+      id: `skl-${randomUUID().slice(0, 10)}`,
       slug,
       name,
-      owner: str(req.body?.publisher, 80) || 'official_marketplace',
-      category: str(req.body?.tags?.[0], 40) || 'general',
-      description: str(req.body?.description, 400) || `Official skill module (${name})`,
-      source: 'marketplace',
-      publisher: str(req.body?.publisher, 80) || undefined,
+      description: str(req.body?.description, 500) || name,
       version: '1.0.0',
+      category: 'marketplace',
+      sourceType: rawSkillUrl ? 'remote_mcp_extension' : 'local_skill_md',
+      sourceUrl: rawSkillUrl,
       markdownBody,
-      sources: ['marketplace'],
-      allowedTools: [],
-      verificationCriteria: [],
-      grantsPermissions: false,
       trustStatus: scan.safe ? 'approved' : 'quarantined',
+      grantsPermissions: false,
       injectionScan: scan,
-      docsUrl: rawSkillUrl || undefined,
       createdAt: ts,
       updatedAt: ts,
     };
@@ -487,67 +491,75 @@ export function createStoreCatalogRouter(options: {
       actorUserId: user.id,
       actorEmail: user.email,
       actorRole: user.role,
-      action: 'store_skill:install',
-      resourceType: 'agent_skill',
+      action: 'store:marketplace:install_skill',
+      resourceType: 'skill',
       resourceId: skill.id,
-      outcome: 'success',
-      details: `Installed marketplace skill "${skill.slug}" (trustStatus=${skill.trustStatus})`,
+      outcome: scan.safe ? 'success' : 'denied',
+      details: `Installed marketplace skill ${skill.slug} trustStatus=${skill.trustStatus}`,
     });
     store.save();
     res.status(201).json({ skill, fetchedLive });
   });
 
-  // -------------------------------------------------------------------------
-  // JSON Hooks
-  // -------------------------------------------------------------------------
-
-  router.get('/store/hooks', requirePerm('read', 'store'), (_req, res) => {
+  router.get('/store/hooks', requirePerm('read', 'integration'), (_req, res) => {
     res.json({ hooks: store.getState().jsonHooks });
   });
 
-  router.post('/store/hooks', requirePerm('integrations:write', 'store'), (req, res) => {
+  router.post('/store/hooks', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
+    const user = req.autcirUser!;
     const name = str(req.body?.name, 120);
-    const event = str(req.body?.event, 40) as JsonHookEvent;
-    const actionType = str(req.body?.actionType, 40) as KeplerJsonHook['actionType'];
-    if (!name || !event || !actionType) {
-      res.status(400).json({ error: 'Hook name, event, and actionType are required.' });
+    if (!name) {
+      res.status(400).json({ error: 'Hook name is required' });
       return;
     }
-    const targetUrl = str(req.body?.targetUrl, 500) || undefined;
-    if (actionType === 'webhook_post' || actionType === 'webhook') {
-      if (!targetUrl) {
-        res.status(400).json({ error: 'Webhook URL is required for webhook_post hooks.' });
-        return;
-      }
-      const check = validateExternalUrl(targetUrl, {
-        allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
-      });
-      if (!check.ok) {
-        res.status(400).json({ error: check.error || 'Webhook target URL rejected by SSRF policy.' });
-        return;
+    const event = VALID_HOOK_EVENTS.includes(req.body?.event) ? (req.body.event as JsonHookEvent) : 'pre_tool_call';
+    const actionType = ['log', 'require_approval', 'block', 'webhook'].includes(String(req.body?.actionType))
+      ? (String(req.body.actionType) as KeplerJsonHook['actionType'])
+      : 'log';
+
+    let targetUrl: string | undefined;
+    if (actionType === 'webhook') {
+      const rawUrl = str(req.body?.targetUrl, 400);
+      if (rawUrl) {
+        const checked = validateExternalUrl(rawUrl);
+        if (!checked.ok) {
+          res.status(400).json({ error: checked.error });
+          return;
+        }
+        targetUrl = checked.url.toString();
       }
     }
+
     const ts = nowIso();
     const hook: KeplerJsonHook = {
-      id: `hk-${randomUUID().slice(0, 8)}`,
+      id: `hk-${randomUUID().slice(0, 10)}`,
       name,
-      description: str(req.body?.description, 300) || undefined,
+      description: str(req.body?.description, 300) || str(req.body?.note, 300) || `${event} lifecycle guard`,
       event,
-      matcher: str(req.body?.matcher, 160) || '*',
+      matcher: str(req.body?.matcher, 120) || '*',
       actionType,
-      targetUrl,
-      note: str(req.body?.note, 400) || undefined,
+      commandOrUrl: targetUrl || str(req.body?.note, 200) || undefined,
       enabled: req.body?.enabled !== false,
-      triggerCount: 0,
       createdAt: ts,
       updatedAt: ts,
     };
+
     store.getState().jsonHooks.unshift(hook);
+    store.appendAudit({
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'store:hook:create',
+      resourceType: 'integration',
+      resourceId: hook.id,
+      outcome: 'success',
+      details: `Created hook ${hook.name} (${hook.event})`,
+    });
     store.save();
     res.status(201).json({ hook });
   });
 
-  router.patch('/store/hooks/:id', requirePerm('integrations:write', 'store'), (req, res) => {
+  router.patch('/store/hooks/:id', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const id = paramStr(req.params.id);
     const hook = store.getState().jsonHooks.find((h) => h.id === id);
     if (!hook) {
@@ -555,202 +567,30 @@ export function createStoreCatalogRouter(options: {
       return;
     }
     if (typeof req.body?.enabled === 'boolean') hook.enabled = req.body.enabled;
-    if (typeof req.body?.matcher === 'string') hook.matcher = str(req.body.matcher, 160) || '*';
-    if (typeof req.body?.note === 'string') hook.note = str(req.body.note, 400) || undefined;
-    if (typeof req.body?.targetUrl === 'string') {
-      const nextUrl = str(req.body.targetUrl, 500);
-      if (nextUrl) {
-        const check = validateExternalUrl(nextUrl, {
-          allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
-        });
-        if (!check.ok) {
-          res.status(400).json({ error: check.error || 'Invalid webhook URL.' });
-          return;
-        }
+    if (typeof req.body?.matcher === 'string') hook.matcher = str(req.body.matcher, 120) || '*';
+    if (typeof req.body?.note === 'string') hook.description = str(req.body.note, 300);
+    if (typeof req.body?.targetUrl === 'string' && req.body.targetUrl.trim()) {
+      const checked = validateExternalUrl(req.body.targetUrl.trim());
+      if (!checked.ok) {
+        res.status(400).json({ error: checked.error });
+        return;
       }
-      hook.targetUrl = nextUrl || undefined;
+      hook.commandOrUrl = checked.url.toString();
     }
     hook.updatedAt = nowIso();
     store.save();
     res.json({ hook });
   });
 
-  router.delete('/store/hooks/:id', requirePerm('integrations:write', 'store'), (req, res) => {
+  router.delete('/store/hooks/:id', requirePerm('integrations:write', 'integration'), (req: AuthedRequest, res) => {
     const id = paramStr(req.params.id);
-    const list = store.getState().jsonHooks;
-    const idx = list.findIndex((h) => h.id === id);
+    const hooks = store.getState().jsonHooks;
+    const idx = hooks.findIndex((h) => h.id === id);
     if (idx === -1) {
       res.status(404).json({ error: 'Hook not found' });
       return;
     }
-    list.splice(idx, 1);
-    store.save();
-    res.json({ ok: true });
-  });
-
-  // -------------------------------------------------------------------------
-  // Browser Live Inspector & Chrome DevTools MCP Status
-  // -------------------------------------------------------------------------
-
-  router.get('/browser/chrome-mcp-status', requirePerm('read', 'browser'), (_req, res) => {
-    res.json({ chromeMcp: getChromeDevToolsMcpStatus(store) });
-  });
-
-  router.post('/browser/inspect', requirePerm('runs:manage', 'browser'), async (req: AuthedRequest, res) => {
-    const user = req.autcirUser!;
-    const rawUrl = str(req.body?.url, 600);
-    if (!rawUrl) {
-      res.status(400).json({ error: 'URL is required' });
-      return;
-    }
-    try {
-      const inspection = await inspectLiveBrowserUrl(rawUrl, {
-        allowLoopback: allowHostWorkspace,
-        store,
-      });
-      const subagent =
-        req.body?.recordSubagent !== false ? recordBrowserVerifierSubagent(store, inspection, user.email) : undefined;
-      res.json({
-        ok: inspection.ok,
-        inspection,
-        chromeMcp: getChromeDevToolsMcpStatus(store),
-        subagentSessionId: subagent?.id,
-      });
-    } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Browser inspection failed' });
-    }
-  });
-
-  // -------------------------------------------------------------------------
-  // Codebase Repo Study -> Central Brain Memory
-  // -------------------------------------------------------------------------
-
-  router.get('/brain/repo-study', requirePerm('read', 'brain'), (_req, res) => {
-    res.json({ reports: store.getState().repoStudyReports });
-  });
-
-  router.post('/brain/repo-study', requirePerm('projects:write', 'brain'), (req: AuthedRequest, res) => {
-    const user = req.autcirUser!;
-    const state = store.getState();
-    const projectId = str(req.body?.projectId, 80) || undefined;
-    const repositoryId = str(req.body?.repositoryId, 80) || undefined;
-    const repo = repositoryId ? state.repositories.find((r) => r.id === repositoryId) : state.repositories[0];
-    const idx = repo
-      ? state.projectIndexes.find((i) => i.repositoryId === repo.id)
-      : state.projectIndexes[0];
-
-    const files = idx?.files ?? [];
-    const langCounts = new Map<string, number>();
-    for (const f of files) {
-      langCounts.set(f.language, (langCounts.get(f.language) ?? 0) + 1);
-    }
-
-    const report: RepoStudyReportRecord = {
-      id: `rstudy-${randomUUID().slice(0, 8)}`,
-      projectId: projectId ?? repo?.projectId,
-      repositoryId: repo?.id,
-      repoName: repo?.fullName || str(req.body?.githubUrl, 160) || 'attached-workspace',
-      sourceLabel: repo ? 'indexed_repository' : 'workspace_metadata',
-      studiedAt: nowIso(),
-      fileCount: files.length,
-      languages: Array.from(langCounts.entries()).map(([language, count]) => ({ language, files: count })),
-      stackSignals: idx?.technologies.map((t) => t.name) ?? [],
-      insights: [
-        {
-          id: `ins-${randomUUID().slice(0, 8)}`,
-          title: 'Indexed Architecture & API Surface',
-          category: 'architecture',
-          summary: `Observed ${files.length} indexed source files, ${idx?.apiCatalog.length ?? 0} API endpoints, and ${idx?.testCatalog.length ?? 0} test suites.`,
-          rule: 'Preserve contract tests and server-side RBAC checks whenever modifying shared API surfaces.',
-          evidencePaths: files.slice(0, 6).map((f) => f.path),
-          tags: ['architecture', 'contracts'],
-          ingestedToBrain: false,
-        },
-      ],
-    };
-
-    const ingestedMemories: MemoryEntry[] = [];
-    if (req.body?.autoIngestToBrain) {
-      const mTs = nowIso();
-      for (const insight of report.insights) {
-        const entry: MemoryEntry = {
-          id: `mem-${randomUUID().slice(0, 8)}`,
-          type: 'best_practice',
-          title: insight.title,
-          content: `${insight.summary}\nRule: ${insight.rule}`,
-          scope: report.projectId ? 'project' : 'organization',
-          projectId: report.projectId,
-          repositoryId: report.repositoryId,
-          source: 'repo_study',
-          author: user.email,
-          confidence: 0.9,
-          version: 1,
-          status: 'active',
-          evidenceRefs: insight.evidencePaths,
-          createdAt: mTs,
-          updatedAt: mTs,
-        };
-        state.memoryEntries.unshift(entry);
-        insight.ingestedToBrain = true;
-        insight.memoryId = entry.id;
-        ingestedMemories.push(entry);
-      }
-    }
-
-    state.repoStudyReports.unshift(report);
-    store.save();
-    res.status(201).json({ report, ingestedMemories });
-  });
-
-  router.post('/brain/repo-study/:id/ingest', requirePerm('projects:write', 'brain'), (req: AuthedRequest, res) => {
-    const user = req.autcirUser!;
-    const id = paramStr(req.params.id);
-    const report = store.getState().repoStudyReports.find((r) => r.id === id);
-    if (!report) {
-      res.status(404).json({ error: 'Repo study report not found' });
-      return;
-    }
-    const selectedIds = Array.isArray(req.body?.insightIds) ? new Set(strArr(req.body.insightIds, 40, 80)) : null;
-    const ingestedMemories: MemoryEntry[] = [];
-    const mTs = nowIso();
-    for (const insight of report.insights) {
-      if (insight.ingestedToBrain) continue;
-      if (selectedIds && !selectedIds.has(insight.id)) continue;
-      const entry: MemoryEntry = {
-        id: `mem-${randomUUID().slice(0, 8)}`,
-        type: 'best_practice',
-        title: insight.title,
-        content: `${insight.summary}\nRule: ${insight.rule}`,
-        scope: report.projectId ? 'project' : 'organization',
-        projectId: report.projectId,
-        repositoryId: report.repositoryId,
-        source: 'repo_study',
-        author: user.email,
-        confidence: 0.9,
-        version: 1,
-        status: 'active',
-        evidenceRefs: insight.evidencePaths,
-        createdAt: mTs,
-        updatedAt: mTs,
-      };
-      store.getState().memoryEntries.unshift(entry);
-      insight.ingestedToBrain = true;
-      insight.memoryId = entry.id;
-      ingestedMemories.push(entry);
-    }
-    store.save();
-    res.json({ report, ingestedMemories });
-  });
-
-  router.delete('/brain/repo-study/:id', requirePerm('projects:write', 'brain'), (req, res) => {
-    const id = paramStr(req.params.id);
-    const list = store.getState().repoStudyReports;
-    const idx = list.findIndex((r) => r.id === id);
-    if (idx === -1) {
-      res.status(404).json({ error: 'Repo study report not found' });
-      return;
-    }
-    list.splice(idx, 1);
+    hooks.splice(idx, 1);
     store.save();
     res.json({ ok: true });
   });

@@ -1,3 +1,20 @@
+export interface BenchLastRun {
+  startedAt: string;
+  finishedAt: string;
+  exitCode: number | null;
+  durationMs: number;
+  outputTail: string;
+}
+
+export interface BenchModelRow {
+  agent: string;
+  model: string;
+  routes: number;
+  averagePoints?: number;
+  averageSeconds?: number;
+  state: string;
+}
+
 export interface BenchRouteEntry {
   agent: string;
   model: string;
@@ -14,29 +31,12 @@ export interface BenchRouteRow {
   entries: BenchRouteEntry[];
 }
 
-export interface BenchModelRow {
-  agent: string;
-  model: string;
-  routes: number;
-  averagePoints?: number;
-  averageSeconds?: number;
-  state: string;
-}
-
-export interface BenchLastRun {
-  startedAt: string;
-  finishedAt: string;
-  exitCode: number | null;
-  durationMs: number;
-  outputTail: string;
-}
-
 export interface BenchBoard {
   tableFound: boolean;
   tableCreatedAt?: string;
+  lastRun?: BenchLastRun;
   nextRunAt?: string;
   routes: BenchRouteRow[];
   models: BenchModelRow[];
   engines: Array<{ name: string; state: string }>;
-  lastRun?: BenchLastRun;
 }

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import type {
   Agent,
   AgentRun,
@@ -16,7 +16,6 @@ import type {
   ClosedLoopWorkflow,
   ContinuousEngineeringReport,
   DaemonRuntimeState,
-  EngineeringVertical,
   ExecutionWorkspace,
   GovernanceDecision,
   GovernancePolicy,
@@ -45,29 +44,18 @@ import type {
   TeamNotification,
   TelemetrySpan,
   UserPublic,
+  EngineeringVertical,
 } from '../shared/commandCenter';
-import type {
-  InstalledMcpServer,
-  InstalledPlugin,
-  KeplerJsonHook,
-  RepoStudyReportRecord,
-} from '../shared/storeCatalog';
-import type { N8nDraft, WorkflowRun, WorkflowSummary } from '../shared/workflows';
-import { createSpecialistSkills } from './brain/specialistSkills';
+import { CURATED_PLUGIN_CATALOG, type InstalledMcpServer, type InstalledPlugin, type KeplerJsonHook } from '../shared/storeCatalog';
 import { createDefaultVerticals } from './brain/verticals';
+import { createSpecialistSkills } from './brain/specialistSkills';
 import { createDefaultModelRoleRoutes } from './governor/benchmarkHarness';
 import { createDefaultAgentSkills, createDefaultCapabilities } from './governor/skillsCatalog';
-import {
-  configureVaultKeyFile,
-  hashPassword,
-  redactSecrets,
-  sealSecret,
-  unsealSecret,
-} from './security';
+import { decryptSecret, encryptSecret, hashPassword, redactSecrets } from './security';
 import { KeplerSqliteAdapter } from './sqliteStore';
 
 export class WorkspaceWriteConflict extends Error {
-  constructor(message = 'Workspace write conflict detected; please reload state and retry.') {
+  constructor(message: string) {
     super(message);
     this.name = 'WorkspaceWriteConflict';
   }
@@ -77,13 +65,76 @@ export interface StoredUser extends UserPublic {
   passwordHash: string;
 }
 
-export interface StoredIntegration extends IntegrationPublic {
-  sealedSecret?: string;
+export interface StoredWorkflowRecord {
+  id: string;
+  projectId: string;
+  name: string;
+  revision: number;
+  publishedRevision?: number;
+  versions: Array<{
+    version: number;
+    revision: number;
+    graph: {
+      nodes: Array<{ id: string; type: string; version: number; position: { x: number; y: number }; config: Record<string, string> }>;
+      edges: Array<{ source: string; target: string }>;
+    };
+    publishedAt: string;
+  }>;
+  graph: {
+    nodes: Array<{ id: string; type: string; version: number; position: { x: number; y: number }; config: Record<string, string> }>;
+    edges: Array<{ source: string; target: string }>;
+  };
+  schedule?: {
+    version: number;
+    revision: number;
+    intervalMinutes: number;
+    input: unknown;
+    nextAt: string;
+    nextRunAt?: string;
+  } | null;
+  missionGrants?: Array<{ id: string; missionId: string; paneId: string; createdAt: string }>;
+  n8nDrafts?: Array<{
+    id: string;
+    projectId: string;
+    name: string;
+    brief?: string;
+    status: 'draft' | 'verified' | 'published';
+    versionId?: string;
+    lastExecutionId?: string;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+  createdAt: string;
+  updatedAt: string;
 }
 
-export interface OtlpConfig {
-  endpointUrl?: string;
-  sealedAuthHeader?: string;
+export interface StoredWorkflowRunRecord {
+  id: string;
+  workflowId: string;
+  projectId: string;
+  revision: number;
+  version: number | null;
+  mode: 'test' | 'published';
+  trigger: 'manual' | 'inbound' | 'scheduled';
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
+  input: unknown;
+  output?: unknown;
+  error?: string;
+  retryOf?: string;
+  resumedFromCheckpoint?: boolean;
+  missionSessionId?: string;
+  deliveredAt?: string;
+  events: Array<{
+    nodeId: string;
+    nodeType: string;
+    status: 'running' | 'succeeded' | 'failed' | 'skipped';
+    output?: unknown;
+    error?: string;
+    timestamp: string;
+  }>;
+  nodeStates?: Record<string, { status: string; output?: unknown; error?: string }>;
+  startedAt: string;
+  finishedAt?: string;
 }
 
 export interface CommandCenterState {
@@ -92,16 +143,17 @@ export interface CommandCenterState {
   teams: Team[];
   users: StoredUser[];
   teamInvites: TeamInvite[];
-  notifications: TeamNotification[];
   projects: Project[];
   repositories: Repository[];
+  taskSeqByProject: Record<string, number>;
   tasks: Task[];
   agents: Agent[];
   runs: AgentRun[];
   approvals: Approval[];
   incidents: Incident[];
+  notifications: TeamNotification[];
   documents: KnowledgeDocument[];
-  integrations: StoredIntegration[];
+  integrations: IntegrationPublic[];
   policies: GovernancePolicy[];
   budgets: BudgetLimit[];
   auditLogs: AuditEvent[];
@@ -111,7 +163,6 @@ export interface CommandCenterState {
   memoryEntries: MemoryEntry[];
   modelRoutes: ModelRoute[];
   projectIndexes: ProjectIntelligenceIndex[];
-  executionWorkspaces: ExecutionWorkspace[];
   workspaces: ExecutionWorkspace[];
   reviewReports: ReviewReport[];
   governanceDecisions: GovernanceDecision[];
@@ -126,162 +177,139 @@ export interface CommandCenterState {
   portfolioSignals: PortfolioSignal[];
   closedLoopWorkflows: ClosedLoopWorkflow[];
   daemonState: DaemonRuntimeState;
-  herdrMachines: HerdrMachine[];
   herdrSessions: HerdrSession[];
+  herdrMachines: HerdrMachine[];
   verticalCliBindings: Record<string, string>;
-  workflows: WorkflowSummary[];
-  workflowRuns: WorkflowRun[];
-  n8nDrafts: N8nDraft[];
   installedMcpServers: InstalledMcpServer[];
   installedPlugins: InstalledPlugin[];
   jsonHooks: KeplerJsonHook[];
-  repoStudyReports: RepoStudyReportRecord[];
-  otlpConfig?: OtlpConfig;
-  taskSequence: number;
+  workflows: StoredWorkflowRecord[];
+  workflowRuns: StoredWorkflowRunRecord[];
+  otlpConfig: { endpointUrl?: string };
+  secretsVault: Record<string, string>;
 }
 
-function nowIso(): string {
-  return new Date().toISOString();
-}
+const DEFAULT_TS = '2026-01-01T00:00:00.000Z';
 
-function computeAuditHash(
-  event: Omit<AuditEvent, 'hash'>,
-): string {
-  const payload = JSON.stringify({
-    seq: event.seq,
-    timestamp: event.timestamp,
-    actorUserId: event.actorUserId,
-    actorEmail: event.actorEmail,
-    actorRole: event.actorRole,
-    action: event.action,
-    resourceType: event.resourceType,
-    resourceId: event.resourceId,
-    outcome: event.outcome,
-    details: event.details,
-    prevHash: event.prevHash,
-  });
-  return createHash('sha256').update(payload).digest('hex');
-}
-
-function createDefaultIntegrations(): StoredIntegration[] {
+function createDefaultIntegrations(): IntegrationPublic[] {
   return [
     {
       id: 'github',
-      name: 'GitHub REST / GraphQL',
-      status: process.env.GITHUB_TOKEN?.trim() ? 'unverified' : 'unverified',
-      endpointUrl: 'https://api.github.com',
-      hasSecret: Boolean(process.env.GITHUB_TOKEN?.trim()),
-      notes: 'Repository metadata, commits, pull requests, issues, and CI workflow runs.',
-    },
-    {
-      id: 'eros',
-      name: 'EROS Control Plane',
-      status: process.env.EROS_API_URL?.trim() ? 'unverified' : 'unconfigured',
-      endpointUrl: process.env.EROS_API_URL?.trim() || undefined,
-      hasSecret: Boolean(process.env.EROS_API_TOKEN?.trim()),
-      notes: 'Canonical enterprise orchestration & engineering records endpoint.',
+      name: 'GitHub',
+      description: 'Connect GitHub repositories, branches, PRs, issues, and CI workflows.',
+      status: 'unconfigured',
+      hasSecret: false,
     },
     {
       id: 'openhands',
-      name: 'OpenHands Agent Server',
-      status: process.env.OPENHANDS_API_URL?.trim() ? 'unverified' : 'unconfigured',
-      endpointUrl: process.env.OPENHANDS_API_URL?.trim() || undefined,
-      hasSecret: Boolean(process.env.OPENHANDS_API_KEY?.trim()),
-      notes: 'Remote sandboxed coding agent execution runtime.',
+      name: 'OpenHands Runtime',
+      description: 'Remote cloud software engineering runtime over REST API.',
+      status: 'unconfigured',
+      hasSecret: false,
+    },
+    {
+      id: 'eros',
+      name: 'EROS Engine',
+      description: 'Policy and engineering governance plane integration.',
+      status: 'unconfigured',
+      hasSecret: false,
     },
     {
       id: 'mcp',
-      name: 'Remote MCP Server',
+      name: 'Model Context Protocol Gateway',
+      description: 'HTTPS remote MCP tool endpoint.',
       status: 'unconfigured',
       hasSecret: false,
-      notes: 'Streamable HTTP Model Context Protocol server endpoint.',
-    },
-    {
-      id: 'herdr',
-      name: 'Herdr Multi-CLI Fabric',
-      status: 'unverified',
-      hasSecret: false,
-      notes: 'Local/SSH multi-CLI execution supervisor.',
     },
     {
       id: 'slack',
-      name: 'Slack Webhook Alerts',
-      status: process.env.SLACK_WEBHOOK_URL?.trim() ? 'unverified' : 'unconfigured',
-      endpointUrl: process.env.SLACK_WEBHOOK_URL?.trim() || undefined,
+      name: 'Slack Alerts',
+      description: 'Deliver operational alerts and approval requests to Slack webhooks.',
+      status: 'unconfigured',
       hasSecret: false,
-      notes: 'Operational and blocked-session alerts via Incoming Webhook.',
     },
     {
       id: 'claude_code',
-      name: 'Claude Code Remote Bridge',
+      name: 'Claude Code Integration',
+      description: 'Managed natively through the Herdr multi-CLI execution fabric.',
       status: 'not_implemented',
       hasSecret: false,
-      notes: 'Managed via Herdr local CLI runtime (`claude-code`) rather than remote webhook integration.',
     },
     {
       id: 'codex',
-      name: 'Codex Remote Bridge',
+      name: 'Codex Integration',
+      description: 'Managed natively through the Herdr multi-CLI execution fabric.',
       status: 'not_implemented',
       hasSecret: false,
-      notes: 'Managed via Herdr local CLI runtime (`codex-cli`) rather than remote webhook integration.',
     },
     {
       id: 'monitoring',
-      name: 'Telemetry & Monitoring Adapter',
+      name: 'External Monitoring',
+      description: 'Use OpenTelemetry OTLP settings in Capabilities for trace export.',
       status: 'not_implemented',
       hasSecret: false,
-      notes: 'Configure OTLP directly under Capabilities & Telemetry.',
     },
   ];
 }
 
-function createDefaultState(): CommandCenterState {
-  const ts = nowIso();
-  const orgId = 'org-kepler-default';
-  const sharedWorkspaces: ExecutionWorkspace[] = [];
+function createDefaultInstalledPlugins(): InstalledPlugin[] {
+  const builtin = CURATED_PLUGIN_CATALOG.filter((p) => p.builtIn);
+  return builtin.map((p) => ({
+    id: `plg-builtin-${p.slug}`,
+    slug: p.slug,
+    name: p.name,
+    publisher: p.publisher,
+    version: p.version,
+    description: p.description,
+    category: p.category,
+    source: 'builtin',
+    enabled: true,
+    configured: true,
+    hasSecret: false,
+    setupRequired: p.setupRequired,
+    capabilities: p.capabilities,
+    permissions: p.permissions ?? [],
+    installedAt: DEFAULT_TS,
+    updatedAt: DEFAULT_TS,
+  }));
+}
+
+function createInitialState(): CommandCenterState {
+  const ts = new Date().toISOString();
+  const specialistSkills = createSpecialistSkills();
+  const defaultSkills = createDefaultAgentSkills();
   return {
     schemaVersion: 2,
     organization: {
-      id: orgId,
+      id: 'org-kepler',
       name: 'Kepler Engineering',
-      slug: 'kepler-engineering',
+      slug: 'kepler',
       createdAt: ts,
       updatedAt: ts,
     },
     teams: [
       {
-        id: 'team-platform',
-        name: 'Platform Engineering',
-        organizationId: orgId,
+        id: 'team-core',
+        name: 'Core Engineering',
+        slug: 'core',
         memberIds: [],
         createdAt: ts,
-        updatedAt: ts,
       },
     ],
     users: [],
     teamInvites: [],
-    notifications: [],
     projects: [],
     repositories: [],
+    taskSeqByProject: {},
     tasks: [],
     agents: [],
     runs: [],
     approvals: [],
     incidents: [],
+    notifications: [],
     documents: [],
     integrations: createDefaultIntegrations(),
-    policies: [
-      {
-        id: 'pol-default-prod-gate',
-        name: 'Production & Secret Change Gate',
-        category: 'security',
-        enforcement: 'enforce',
-        description: 'Require independent human approval for production deployments, secret rotations, and policy edits.',
-        requireApprovalFor: ['deployment', 'access_change', 'policy_change'],
-        updatedBy: 'system',
-        updatedAt: ts,
-      },
-    ],
+    policies: [],
     budgets: [],
     auditLogs: [],
     verticals: createDefaultVerticals(ts),
@@ -290,11 +318,10 @@ function createDefaultState(): CommandCenterState {
     memoryEntries: [],
     modelRoutes: createDefaultModelRoleRoutes(),
     projectIndexes: [],
-    executionWorkspaces: sharedWorkspaces,
-    workspaces: sharedWorkspaces,
+    workspaces: [],
     reviewReports: [],
     governanceDecisions: [],
-    agentSkills: [...createDefaultAgentSkills(), ...createSpecialistSkills(ts)],
+    agentSkills: [...defaultSkills, ...specialistSkills],
     capabilities: createDefaultCapabilities(),
     continuousReports: [],
     benchmarkRuns: [],
@@ -307,32 +334,55 @@ function createDefaultState(): CommandCenterState {
     daemonState: {
       enabled: false,
       mode: 'embedded_bff',
+      status: 'paused',
       tickIntervalSeconds: 60,
-      ticksCompleted: 0,
-      failedCyclesTotal: 0,
-      consecutiveErrors: 0,
-      recoveredWorkflowsTotal: 0,
-      processedIdempotencyKeys: [],
+      totalTicks: 0,
+      pid: process.pid,
     },
-    herdrMachines: [],
     herdrSessions: [],
+    herdrMachines: [],
     verticalCliBindings: {
+      'v01-architecture': 'claude-code',
       'v02-backend': 'claude-code',
       'v03-frontend': 'codex-cli',
       'v04-security': 'opencode',
+      'v05-devops': 'claude-code',
+      'v06-database': 'claude-code',
+      'v07-qa': 'codex-cli',
+      'v08-performance': 'claude-code',
+      'v09-code-review': 'claude-code',
+      'v10-ux': 'codex-cli',
+      'v11-documentation': 'gemini-cli',
+      'v12-release': 'claude-code',
     },
+    installedMcpServers: [],
+    installedPlugins: createDefaultInstalledPlugins(),
+    jsonHooks: [],
     workflows: [],
     workflowRuns: [],
-    n8nDrafts: [],
-    installedMcpServers: [],
-    installedPlugins: [],
-    jsonHooks: [],
-    repoStudyReports: [],
-    otlpConfig: process.env.OTLP_ENDPOINT_URL?.trim()
-      ? { endpointUrl: process.env.OTLP_ENDPOINT_URL.trim() }
-      : undefined,
-    taskSequence: 0,
+    otlpConfig: {},
+    secretsVault: {},
   };
+}
+
+function computeAuditHash(entry: Omit<AuditEvent, 'hash'>): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        id: entry.id,
+        timestamp: entry.timestamp,
+        actorUserId: entry.actorUserId,
+        actorEmail: entry.actorEmail,
+        actorRole: entry.actorRole,
+        action: entry.action,
+        resourceType: entry.resourceType,
+        resourceId: entry.resourceId,
+        outcome: entry.outcome,
+        details: entry.details,
+        prevHash: entry.prevHash,
+      }),
+    )
+    .digest('hex');
 }
 
 export class CommandCenterStore {
@@ -340,98 +390,49 @@ export class CommandCenterStore {
   readonly sqlite: KeplerSqliteAdapter;
   private state: CommandCenterState;
 
-  constructor(stateFilePath = join(process.cwd(), 'data', 'command-center-state.json')) {
-    this.filePath = stateFilePath;
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    configureVaultKeyFile(join(dirname(this.filePath), '.vault-key'));
-
-    const dbPath = this.filePath.replace(/\.json$/i, '') + '.sqlite';
-    this.sqlite = new KeplerSqliteAdapter(dbPath);
-    this.state = this.loadState();
+  constructor(filePath: string) {
+    this.filePath = filePath;
+    const sqlitePath = filePath === ':memory:' ? ':memory:' : filePath.replace(/\.json$/i, '') + '.sqlite';
+    this.sqlite = new KeplerSqliteAdapter(sqlitePath);
+    this.state = this.load();
   }
 
-  private loadState(): CommandCenterState {
-    const defaults = createDefaultState();
-    if (!existsSync(this.filePath)) {
-      return defaults;
-    }
-    try {
-      const raw = readFileSync(this.filePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<CommandCenterState>;
-      const parsedWorkspaces = Array.isArray(parsed.executionWorkspaces) ? parsed.executionWorkspaces : [];
-      const merged: CommandCenterState = {
-        ...defaults,
-        ...parsed,
-        organization: parsed.organization ?? defaults.organization,
-        teams: Array.isArray(parsed.teams) ? parsed.teams : defaults.teams,
-        users: Array.isArray(parsed.users) ? parsed.users : [],
-        teamInvites: Array.isArray(parsed.teamInvites) ? parsed.teamInvites : [],
-        notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
-        projects: Array.isArray(parsed.projects) ? parsed.projects : [],
-        repositories: Array.isArray(parsed.repositories) ? parsed.repositories : [],
-        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-        agents: Array.isArray(parsed.agents) ? parsed.agents : [],
-        runs: Array.isArray(parsed.runs) ? parsed.runs : [],
-        approvals: Array.isArray(parsed.approvals) ? parsed.approvals : [],
-        incidents: Array.isArray(parsed.incidents) ? parsed.incidents : [],
-        documents: Array.isArray(parsed.documents) ? parsed.documents : [],
-        integrations: Array.isArray(parsed.integrations) && parsed.integrations.length > 0
-          ? parsed.integrations
-          : defaults.integrations,
-        policies: Array.isArray(parsed.policies) ? parsed.policies : defaults.policies,
-        budgets: Array.isArray(parsed.budgets) ? parsed.budgets : [],
-        auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
-        verticals: Array.isArray(parsed.verticals) && parsed.verticals.length > 0 ? parsed.verticals : defaults.verticals,
-        brainSessions: Array.isArray(parsed.brainSessions) ? parsed.brainSessions : [],
-        orchestrationPlans: Array.isArray(parsed.orchestrationPlans) ? parsed.orchestrationPlans : [],
-        memoryEntries: Array.isArray(parsed.memoryEntries) ? parsed.memoryEntries : [],
-        modelRoutes: Array.isArray(parsed.modelRoutes) && parsed.modelRoutes.length > 0 ? parsed.modelRoutes : defaults.modelRoutes,
-        projectIndexes: Array.isArray(parsed.projectIndexes) ? parsed.projectIndexes : [],
-        executionWorkspaces: parsedWorkspaces,
-        workspaces: parsedWorkspaces,
-        reviewReports: Array.isArray(parsed.reviewReports) ? parsed.reviewReports : [],
-        governanceDecisions: Array.isArray(parsed.governanceDecisions) ? parsed.governanceDecisions : [],
-        agentSkills: Array.isArray(parsed.agentSkills) && parsed.agentSkills.length > 0 ? parsed.agentSkills : defaults.agentSkills,
-        capabilities: Array.isArray(parsed.capabilities) && parsed.capabilities.length > 0 ? parsed.capabilities : defaults.capabilities,
-        continuousReports: Array.isArray(parsed.continuousReports) ? parsed.continuousReports : [],
-        benchmarkRuns: Array.isArray(parsed.benchmarkRuns) ? parsed.benchmarkRuns : [],
-        telemetrySpans: Array.isArray(parsed.telemetrySpans) ? parsed.telemetrySpans : [],
-        capabilitySnapshots: Array.isArray(parsed.capabilitySnapshots) ? parsed.capabilitySnapshots : [],
-        modelComparisonReports: Array.isArray(parsed.modelComparisonReports) ? parsed.modelComparisonReports : [],
-        autonomousMandates: Array.isArray(parsed.autonomousMandates) ? parsed.autonomousMandates : [],
-        portfolioSignals: Array.isArray(parsed.portfolioSignals) ? parsed.portfolioSignals : [],
-        closedLoopWorkflows: Array.isArray(parsed.closedLoopWorkflows) ? parsed.closedLoopWorkflows : [],
-        daemonState: parsed.daemonState ? { ...defaults.daemonState, ...parsed.daemonState } : defaults.daemonState,
-        herdrMachines: Array.isArray(parsed.herdrMachines) ? parsed.herdrMachines : [],
-        herdrSessions: Array.isArray(parsed.herdrSessions) ? parsed.herdrSessions : [],
-        verticalCliBindings: parsed.verticalCliBindings ?? defaults.verticalCliBindings,
-        workflows: Array.isArray(parsed.workflows) ? parsed.workflows : [],
-        workflowRuns: Array.isArray(parsed.workflowRuns) ? parsed.workflowRuns : [],
-        n8nDrafts: Array.isArray(parsed.n8nDrafts) ? parsed.n8nDrafts : [],
-        installedMcpServers: Array.isArray(parsed.installedMcpServers) ? parsed.installedMcpServers : [],
-        installedPlugins: Array.isArray(parsed.installedPlugins) ? parsed.installedPlugins : [],
-        jsonHooks: Array.isArray(parsed.jsonHooks) ? parsed.jsonHooks : [],
-        repoStudyReports: Array.isArray(parsed.repoStudyReports) ? parsed.repoStudyReports : [],
-        otlpConfig: parsed.otlpConfig ?? defaults.otlpConfig,
-        taskSequence: typeof parsed.taskSequence === 'number' ? parsed.taskSequence : 0,
-      };
-
-      // Ensure any workflow runs left 'running' from a prior crash/restart are marked 'interrupted'
-      let reconciled = false;
-      for (const wfRun of merged.workflowRuns) {
-        if (wfRun.status === 'running') {
-          wfRun.status = 'interrupted';
-          wfRun.finishedAt = wfRun.finishedAt ?? nowIso();
-          reconciled = true;
+  private load(): CommandCenterState {
+    const base = createInitialState();
+    if (this.filePath !== ':memory:' && existsSync(this.filePath)) {
+      try {
+        const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<CommandCenterState>;
+        const merged: CommandCenterState = {
+          ...base,
+          ...raw,
+          integrations: Array.isArray(raw.integrations) && raw.integrations.length > 0 ? raw.integrations : base.integrations,
+          verticals: Array.isArray(raw.verticals) && raw.verticals.length > 0 ? raw.verticals : base.verticals,
+          agentSkills: Array.isArray(raw.agentSkills) && raw.agentSkills.length > 0 ? raw.agentSkills : base.agentSkills,
+          capabilities: Array.isArray(raw.capabilities) && raw.capabilities.length > 0 ? raw.capabilities : base.capabilities,
+          modelRoutes: Array.isArray(raw.modelRoutes) && raw.modelRoutes.length > 0 ? raw.modelRoutes : base.modelRoutes,
+          installedPlugins:
+            Array.isArray(raw.installedPlugins) && raw.installedPlugins.length > 0
+              ? raw.installedPlugins
+              : base.installedPlugins,
+          daemonState: raw.daemonState ? { ...base.daemonState, ...raw.daemonState, pid: process.pid } : base.daemonState,
+          verticalCliBindings: raw.verticalCliBindings ? { ...base.verticalCliBindings, ...raw.verticalCliBindings } : base.verticalCliBindings,
+          otlpConfig: raw.otlpConfig ?? {},
+          secretsVault: raw.secretsVault ?? {},
+        };
+        // Reconcile any workflow runs that were actively running before process restart/crash.
+        if (Array.isArray(merged.workflowRuns)) {
+          for (const run of merged.workflowRuns) {
+            if (run.status === 'running' || run.status === 'queued') {
+              run.status = 'interrupted';
+            }
+          }
         }
+        return merged;
+      } catch {
+        return base;
       }
-      if (reconciled) {
-        writeFileSync(this.filePath, JSON.stringify(merged, null, 2), 'utf8');
-      }
-      return merged;
-    } catch {
-      return defaults;
     }
+    return base;
   }
 
   getState(): CommandCenterState {
@@ -439,39 +440,66 @@ export class CommandCenterStore {
   }
 
   save(): void {
+    if (this.filePath === ':memory:') return;
     mkdirSync(dirname(this.filePath), { recursive: true });
-    const tmpPath = `${this.filePath}.tmp-${process.pid}`;
-    writeFileSync(tmpPath, JSON.stringify(this.state, null, 2), 'utf8');
-    renameSync(tmpPath, this.filePath);
+    const tmp = `${this.filePath}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(this.state, null, 2), 'utf8');
+    renameSync(tmp, this.filePath);
   }
 
-  saveWorkflowState(
-    patch: Partial<Pick<CommandCenterState, 'workflows' | 'workflowRuns' | 'n8nDrafts'>>,
-  ): void {
-    if (patch.workflows) this.state.workflows = patch.workflows;
-    if (patch.workflowRuns) this.state.workflowRuns = patch.workflowRuns;
-    if (patch.n8nDrafts) this.state.n8nDrafts = patch.n8nDrafts;
+  saveWorkflowState(patch: {
+    workflows?: StoredWorkflowRecord[];
+    workflowRuns?: StoredWorkflowRunRecord[];
+  }): void {
+    if (patch.workflows !== undefined) this.state.workflows = patch.workflows;
+    if (patch.workflowRuns !== undefined) this.state.workflowRuns = patch.workflowRuns;
     this.save();
   }
 
-  appendAudit(
-    input: Omit<AuditEvent, 'id' | 'seq' | 'timestamp' | 'prevHash' | 'hash'>,
-  ): AuditEvent {
-    const logs = this.state.auditLogs;
-    const prev = logs[logs.length - 1];
-    const seq = (prev?.seq ?? 0) + 1;
-    const prevHash = prev?.hash ?? 'GENESIS';
+  toPublicUser(user: StoredUser): UserPublic {
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      status: user.status,
+      createdAt: user.createdAt,
+      lastLoginAt: user.lastLoginAt,
+    };
+  }
+
+  createUser(input: { email: string; name: string; password: string; role: Role }): StoredUser {
+    const user: StoredUser = {
+      id: `usr-${randomUUID().slice(0, 10)}`,
+      email: input.email.trim().toLowerCase(),
+      name: input.name.trim(),
+      role: input.role,
+      status: 'active',
+      createdAt: new Date().toISOString(),
+      passwordHash: hashPassword(input.password),
+    };
+    this.state.users.push(user);
+    if (this.state.teams[0] && !this.state.teams[0].memberIds.includes(user.id)) {
+      this.state.teams[0].memberIds.push(user.id);
+    }
+    this.save();
+    return user;
+  }
+
+  nextTaskKey(projectKey: string): string {
+    const normalized = projectKey.trim().toUpperCase() || 'PRJ';
+    const next = (this.state.taskSeqByProject[normalized] ?? 0) + 1;
+    this.state.taskSeqByProject[normalized] = next;
+    return `${normalized}-${next}`;
+  }
+
+  appendAudit(input: Omit<AuditEvent, 'id' | 'timestamp' | 'prevHash' | 'hash'>): AuditEvent {
+    const prev = this.state.auditLogs[0];
+    const prevHash = prev ? prev.hash : 'GENESIS';
     const base: Omit<AuditEvent, 'hash'> = {
-      id: `aud-${randomUUID().slice(0, 8)}`,
-      seq,
-      timestamp: nowIso(),
-      actorUserId: input.actorUserId,
-      actorEmail: input.actorEmail,
-      actorRole: input.actorRole,
-      action: input.action,
-      resourceType: input.resourceType,
-      resourceId: input.resourceId,
-      outcome: input.outcome,
+      id: `aud-${randomUUID().slice(0, 12)}`,
+      timestamp: new Date().toISOString(),
+      ...input,
       details: redactSecrets(input.details),
       prevHash,
     };
@@ -479,9 +507,9 @@ export class CommandCenterStore {
       ...base,
       hash: computeAuditHash(base),
     };
-    logs.push(event);
-    if (logs.length > 2000) {
-      this.state.auditLogs = logs.slice(-2000);
+    this.state.auditLogs.unshift(event);
+    if (this.state.auditLogs.length > 1000) {
+      this.state.auditLogs.length = 1000;
     }
     this.save();
     return event;
@@ -489,67 +517,91 @@ export class CommandCenterStore {
 
   verifyAuditChain(): AuditVerifyResult {
     const logs = this.state.auditLogs;
-    let expectedPrevHash = 'GENESIS';
-    for (let i = 0; i < logs.length; i += 1) {
+    if (logs.length === 0) {
+      return { valid: true, totalEvents: 0 };
+    }
+    // Stored newest-first (unshift), so oldest is last index.
+    for (let i = logs.length - 1; i >= 0; i -= 1) {
       const entry = logs[i];
-      if (i === 0) {
-        expectedPrevHash = entry.prevHash;
-      }
-      if (entry.prevHash !== expectedPrevHash) {
+      const expectedPrev = i === logs.length - 1 ? 'GENESIS' : logs[i + 1].hash;
+      if (entry.prevHash !== expectedPrev) {
         return {
           valid: false,
           totalEvents: logs.length,
           brokenAtId: entry.id,
-          brokenAtSeq: entry.seq,
-          reason: `Audit chain prevHash mismatch at seq ${entry.seq}`,
+          reason: 'prevHash mismatch',
         };
       }
-      const { hash, ...rest } = entry;
-      const recomputed = computeAuditHash(rest);
-      if (recomputed !== hash) {
+      const expectedHash = computeAuditHash({
+        id: entry.id,
+        timestamp: entry.timestamp,
+        actorUserId: entry.actorUserId,
+        actorEmail: entry.actorEmail,
+        actorRole: entry.actorRole,
+        action: entry.action,
+        resourceType: entry.resourceType,
+        resourceId: entry.resourceId,
+        outcome: entry.outcome,
+        details: entry.details,
+        prevHash: entry.prevHash,
+      });
+      if (entry.hash !== expectedHash) {
         return {
           valid: false,
           totalEvents: logs.length,
           brokenAtId: entry.id,
-          brokenAtSeq: entry.seq,
-          reason: `Audit payload digest mismatch at seq ${entry.seq}`,
+          reason: 'Entry hash tampered',
         };
       }
-      expectedPrevHash = entry.hash;
     }
     return { valid: true, totalEvents: logs.length };
   }
 
-  createUser(input: { email: string; name: string; password: string; role: Role }): StoredUser {
-    const ts = nowIso();
-    const user: StoredUser = {
-      id: `usr-${randomUUID().slice(0, 8)}`,
-      email: input.email.trim().toLowerCase(),
-      name: input.name.trim(),
-      role: input.role,
-      status: 'active',
-      passwordHash: hashPassword(input.password),
-      createdAt: ts,
+  addNotification(input: Omit<TeamNotification, 'id' | 'read' | 'archived' | 'createdAt'>): TeamNotification {
+    const notification: TeamNotification = {
+      id: `ntf-${randomUUID().slice(0, 10)}`,
+      ...input,
+      read: false,
+      archived: false,
+      createdAt: new Date().toISOString(),
     };
-    this.state.users.push(user);
-    if (this.state.teams[0] && !this.state.teams[0].memberIds.includes(user.id)) {
-      this.state.teams[0].memberIds.push(user.id);
-      this.state.teams[0].updatedAt = ts;
+    this.state.notifications.unshift(notification);
+    if (this.state.notifications.length > 300) {
+      this.state.notifications.length = 300;
     }
-    this.save();
-    return user;
+    return notification;
   }
 
-  toPublicUser(user: StoredUser): UserPublic {
-    const { passwordHash: _ph, ...pub } = user;
-    return pub;
+  private setVaultSecret(vaultKeyName: string, secret: string | null): void {
+    if (!secret) {
+      delete this.state.secretsVault[vaultKeyName];
+    } else {
+      this.state.secretsVault[vaultKeyName] = encryptSecret(secret);
+    }
   }
 
-  toPublicIntegration(integration: StoredIntegration): IntegrationPublic {
-    const { sealedSecret: _sealed, ...pub } = integration;
+  private getVaultSecret(vaultKeyName: string): string | null {
+    const encrypted = this.state.secretsVault[vaultKeyName];
+    if (!encrypted) return null;
+    return decryptSecret(encrypted);
+  }
+
+  setIntegrationSecret(id: IntegrationId, secret: string | null): void {
+    this.setVaultSecret(`integration:${id}`, secret);
+  }
+
+  getIntegrationSecret(id: IntegrationId): string | null {
+    const stored = this.getVaultSecret(`integration:${id}`);
+    if (stored) return stored;
+    if (id === 'github') return process.env.GITHUB_TOKEN?.trim() || null;
+    if (id === 'slack') return process.env.SLACK_WEBHOOK_URL?.trim() || null;
+    return null;
+  }
+
+  toPublicIntegration(integration: IntegrationPublic): IntegrationPublic {
     return {
-      ...pub,
-      hasSecret: Boolean(integration.sealedSecret || this.getEnvSecretForIntegration(integration.id)),
+      ...integration,
+      hasSecret: Boolean(this.getVaultSecret(`integration:${integration.id}`)),
     };
   }
 
@@ -557,209 +609,87 @@ export class CommandCenterStore {
     return this.state.integrations.map((i) => this.toPublicIntegration(i));
   }
 
-  private getEnvSecretForIntegration(id: IntegrationId | string): string | null {
-    if (id === 'github') return process.env.GITHUB_TOKEN?.trim() || null;
-    if (id === 'eros') return process.env.EROS_API_TOKEN?.trim() || null;
-    if (id === 'openhands') return process.env.OPENHANDS_API_KEY?.trim() || null;
-    if (id === 'mcp') return process.env.MCP_API_TOKEN?.trim() || null;
-    return null;
-  }
-
-  setIntegrationSecret(id: IntegrationId | string, secret: string | null): void {
-    const integration = this.state.integrations.find((i) => i.id === id);
-    if (!integration) return;
-    if (secret && secret.trim()) {
-      integration.sealedSecret = sealSecret(secret.trim());
-      integration.hasSecret = true;
-    } else {
-      integration.sealedSecret = undefined;
-      integration.hasSecret = Boolean(this.getEnvSecretForIntegration(id));
-    }
-  }
-
-  getIntegrationSecret(id: IntegrationId | string): string | null {
-    const integration = this.state.integrations.find((i) => i.id === id);
-    if (integration?.sealedSecret) {
-      const decrypted = unsealSecret(integration.sealedSecret);
-      if (decrypted) return decrypted;
-    }
-    return this.getEnvSecretForIntegration(id);
-  }
-
   setModelRouteSecret(routeId: string, secret: string | null): void {
-    const route = this.state.modelRoutes.find((r) => r.id === routeId);
-    if (!route) return;
-    if (secret && secret.trim()) {
-      route.sealedSecret = sealSecret(secret.trim());
-      route.hasSecret = true;
-      route.secretSource = 'vault';
-    } else {
-      route.sealedSecret = undefined;
-      route.hasSecret = this.getModelRouteSecretSource(routeId) !== 'none';
-      route.secretSource = this.getModelRouteSecretSource(routeId);
-    }
-    this.save();
-  }
-
-  getModelRouteSecretSource(routeId: string): 'vault' | 'env' | 'none' {
-    const route = this.state.modelRoutes.find((r) => r.id === routeId);
-    if (!route) return 'none';
-    if (route.sealedSecret && unsealSecret(route.sealedSecret)) return 'vault';
-    if (route.secretEnvVar && process.env[route.secretEnvVar]?.trim()) return 'env';
-    if (route.provider === 'gemini_compatible' && process.env.GEMINI_API_KEY?.trim()) return 'env';
-    if (route.provider === 'anthropic_compatible' && process.env.ANTHROPIC_API_KEY?.trim()) return 'env';
-    if (route.provider === 'openai_compatible' && process.env.OPENAI_API_KEY?.trim()) return 'env';
-    return 'none';
+    this.setVaultSecret(`model_route:${routeId}`, secret);
   }
 
   getModelRouteSecret(routeId: string): string | null {
+    return this.getVaultSecret(`model_route:${routeId}`);
+  }
+
+  getModelRouteSecretSource(routeId: string): 'vault' | 'env' | 'none' {
+    if (this.getVaultSecret(`model_route:${routeId}`)) return 'vault';
     const route = this.state.modelRoutes.find((r) => r.id === routeId);
-    if (!route) return null;
-    if (route.sealedSecret) {
-      const decrypted = unsealSecret(route.sealedSecret);
-      if (decrypted) return decrypted;
-    }
-    if (route.secretEnvVar && process.env[route.secretEnvVar]?.trim()) {
-      return process.env[route.secretEnvVar]!.trim();
-    }
-    if (route.provider === 'gemini_compatible') return process.env.GEMINI_API_KEY?.trim() || null;
-    if (route.provider === 'anthropic_compatible') return process.env.ANTHROPIC_API_KEY?.trim() || null;
-    if (route.provider === 'openai_compatible') return process.env.OPENAI_API_KEY?.trim() || null;
-    return null;
-  }
-
-  setMcpServerSecret(serverId: string, secret: string | null): void {
-    const srv = this.state.installedMcpServers.find((s) => s.id === serverId);
-    if (!srv) return;
-    if (secret && secret.trim()) {
-      srv.sealedSecret = sealSecret(secret.trim());
-      srv.hasSecret = true;
-    } else {
-      srv.sealedSecret = undefined;
-      srv.hasSecret = Boolean(srv.secretEnvVar && process.env[srv.secretEnvVar]?.trim());
-    }
-    srv.updatedAt = nowIso();
-    this.save();
-  }
-
-  getMcpServerSecret(serverId: string): string | null {
-    const srv = this.state.installedMcpServers.find((s) => s.id === serverId);
-    if (!srv) return null;
-    if (srv.sealedSecret) {
-      const decrypted = unsealSecret(srv.sealedSecret);
-      if (decrypted) return decrypted;
-    }
-    if (srv.secretEnvVar && process.env[srv.secretEnvVar]?.trim()) {
-      return process.env[srv.secretEnvVar]!.trim();
-    }
-    return null;
-  }
-
-  setOtlpConfig(endpointUrl?: string, authHeader?: string | null): void {
-    const current = this.state.otlpConfig ?? {};
-    const nextEndpoint = endpointUrl === undefined ? current.endpointUrl : endpointUrl.trim() || undefined;
-    let nextSealed = current.sealedAuthHeader;
-    if (authHeader === null) {
-      nextSealed = undefined;
-    } else if (typeof authHeader === 'string' && authHeader.trim()) {
-      nextSealed = sealSecret(authHeader.trim());
-    }
-    this.state.otlpConfig = { endpointUrl: nextEndpoint, sealedAuthHeader: nextSealed };
-    this.save();
-  }
-
-  getOtlpEndpoint(): string {
-    return this.state.otlpConfig?.endpointUrl?.trim() || process.env.OTLP_ENDPOINT_URL?.trim() || '';
-  }
-
-  getOtlpCredentialSource(): 'vault' | 'env' | 'none' {
-    if (this.state.otlpConfig?.sealedAuthHeader && unsealSecret(this.state.otlpConfig.sealedAuthHeader)) {
-      return 'vault';
-    }
-    if (process.env.OTLP_AUTH_HEADER?.trim()) return 'env';
+    if (route?.provider === 'gemini_compatible' && process.env.GEMINI_API_KEY?.trim()) return 'env';
+    if (route?.provider === 'anthropic_compatible' && process.env.ANTHROPIC_API_KEY?.trim()) return 'env';
+    if (route?.provider === 'openai_compatible' && (process.env.OPENAI_API_KEY?.trim() || process.env.INKLING_VLLM_API_KEY?.trim())) return 'env';
     return 'none';
   }
 
+  setMcpServerSecret(serverId: string, secret: string | null): void {
+    this.setVaultSecret(`mcp_server:${serverId}`, secret);
+  }
+
+  getMcpServerSecret(serverId: string): string | null {
+    return this.getVaultSecret(`mcp_server:${serverId}`);
+  }
+
+  setPluginSecret(pluginId: string, secret: string | null): void {
+    this.setVaultSecret(`plugin:${pluginId}`, secret);
+  }
+
+  getPluginSecret(pluginId: string): string | null {
+    return this.getVaultSecret(`plugin:${pluginId}`);
+  }
+
+  setOtlpConfig(endpointUrl?: string, authHeader?: string): void {
+    if (endpointUrl !== undefined) {
+      this.state.otlpConfig.endpointUrl = endpointUrl.trim() || undefined;
+    }
+    if (authHeader !== undefined) {
+      this.setVaultSecret('otlp:auth_header', authHeader.trim() || null);
+    }
+    this.save();
+  }
+
+  getOtlpEndpoint(): string | undefined {
+    return this.state.otlpConfig.endpointUrl?.trim() || process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim() || undefined;
+  }
+
   getOtlpAuthHeader(): string | null {
-    if (this.state.otlpConfig?.sealedAuthHeader) {
-      const decrypted = unsealSecret(this.state.otlpConfig.sealedAuthHeader);
-      if (decrypted) return decrypted;
-    }
-    return process.env.OTLP_AUTH_HEADER?.trim() || null;
+    return this.getVaultSecret('otlp:auth_header') || process.env.OTEL_EXPORTER_OTLP_HEADERS?.trim() || null;
   }
 
-  getStorageStats(): {
-    engine: 'sqlite-wal' | 'json-fallback';
-    dbPath: string;
-    auditRows: number;
-    streamTurns: number;
-  } {
-    return {
-      engine: 'sqlite-wal',
-      dbPath: this.sqlite.dbPath,
-      auditRows: this.state.auditLogs.length,
-      streamTurns: this.sqlite.getStreamTurnsCount(),
-    };
-  }
-
-  nextTaskKey(projectKey: string): string {
-    this.state.taskSequence = (this.state.taskSequence ?? 0) + 1;
-    const prefix = projectKey.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'KEP';
-    return `${prefix}-${this.state.taskSequence}`;
-  }
-
-  addNotification(
-    input: Omit<TeamNotification, 'id' | 'read' | 'createdAt' | 'archived'>,
-  ): TeamNotification {
-    const note: TeamNotification = {
-      id: `ntf-${randomUUID().slice(0, 8)}`,
-      title: input.title,
-      body: input.body,
-      severity: input.severity,
-      linkView: input.linkView,
-      projectId: input.projectId,
-      source: input.source,
-      entityType: input.entityType,
-      entityId: input.entityId,
-      assignedUserId: input.assignedUserId,
-      mentionedUserIds: input.mentionedUserIds,
-      read: false,
-      archived: false,
-      createdAt: nowIso(),
-    };
-    this.state.notifications.unshift(note);
-    if (this.state.notifications.length > 100) {
-      this.state.notifications.length = 100;
-    }
-    return note;
+  getOtlpCredentialSource(): 'vault' | 'env' | 'none' {
+    if (this.getVaultSecret('otlp:auth_header') || this.state.otlpConfig.endpointUrl) return 'vault';
+    if (process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim() || process.env.OTEL_EXPORTER_OTLP_HEADERS?.trim()) return 'env';
+    return 'none';
   }
 
   appendHerdrTerminalLines(session: HerdrSession, lines: HerdrTerminalLine[]): void {
-    if (!Array.isArray(session.terminalBuffer)) session.terminalBuffer = [];
+    if (!Array.isArray(session.terminalLines)) session.terminalLines = [];
     for (const line of lines) {
-      session.terminalBuffer.push({
+      session.terminalLines.push({
         ...line,
         text: redactSecrets(line.text),
       });
     }
-    if (session.terminalBuffer.length > 400) {
-      session.terminalBuffer = session.terminalBuffer.slice(-400);
+    if (session.terminalLines.length > 1000) {
+      session.terminalLines = session.terminalLines.slice(-1000);
     }
-    session.lastOutputAt = nowIso();
+    session.updatedAt = new Date().toISOString();
   }
 
-  getHerdrTerminalLines(session: HerdrSession, limit = 120): HerdrTerminalLine[] {
-    const buf = Array.isArray(session.terminalBuffer) ? session.terminalBuffer : [];
-    return buf.slice(-Math.max(1, limit));
+  getHerdrTerminalLines(session: HerdrSession, limit = 250): HerdrTerminalLine[] {
+    const lines = session.terminalLines ?? [];
+    if (lines.length <= limit) return lines;
+    return lines.slice(-limit);
   }
 
   upsertHerdrMachine(machine: HerdrMachine): HerdrMachine {
-    const idx = this.state.herdrMachines.findIndex((m) => m.id === machine.id || m.label === machine.label);
-    if (idx === -1) {
-      this.state.herdrMachines.push(machine);
-    } else {
-      this.state.herdrMachines[idx] = machine;
-    }
+    const idx = this.state.herdrMachines.findIndex((m) => m.id === machine.id);
+    if (idx >= 0) this.state.herdrMachines[idx] = machine;
+    else this.state.herdrMachines.unshift(machine);
     this.save();
     return machine;
   }
@@ -772,44 +702,27 @@ export class CommandCenterStore {
     return true;
   }
 
-  exportBackupSnapshot(): {
+  getStorageStats(): {
     engine: 'sqlite-wal' | 'json-fallback';
-    exportedAt: string;
-    bytes: number;
-    snapshot: Record<string, unknown>;
+    dbPath: string;
+    auditRows: number;
+    streamTurns: number;
   } {
-    const clone = JSON.parse(JSON.stringify(this.state)) as Record<string, unknown>;
-    if (Array.isArray(clone.users)) {
-      clone.users = (clone.users as StoredUser[]).map((u) => this.toPublicUser(u));
-    }
-    if (Array.isArray(clone.integrations)) {
-      clone.integrations = (clone.integrations as StoredIntegration[]).map((i) =>
-        this.toPublicIntegration(i),
-      );
-    }
-    if (Array.isArray(clone.modelRoutes)) {
-      clone.modelRoutes = (clone.modelRoutes as ModelRoute[]).map(({ sealedSecret: _s, ...r }) => r);
-    }
-    if (Array.isArray(clone.installedMcpServers)) {
-      clone.installedMcpServers = (clone.installedMcpServers as InstalledMcpServer[]).map(
-        ({ sealedSecret: _s, ...m }) => m,
-      );
-    }
-    if (Array.isArray(clone.installedPlugins)) {
-      clone.installedPlugins = (clone.installedPlugins as InstalledPlugin[]).map(
-        ({ sealedSecret: _s, ...p }) => p,
-      );
-    }
-    if (clone.otlpConfig && typeof clone.otlpConfig === 'object') {
-      const otlp = clone.otlpConfig as Record<string, unknown>;
-      delete otlp.sealedAuthHeader;
-    }
-    const serialized = JSON.stringify(clone);
     return {
-      engine: 'sqlite-wal',
-      exportedAt: nowIso(),
-      bytes: Buffer.byteLength(serialized, 'utf8'),
-      snapshot: clone,
+      engine: this.sqlite.engine,
+      dbPath: this.sqlite.dbPath,
+      auditRows: this.state.auditLogs.length,
+      streamTurns: this.sqlite.getStreamTurnsCount(),
     };
+  }
+
+  exportBackupSnapshot(): Record<string, unknown> {
+    const copy: Record<string, unknown> = {
+      ...this.state,
+      secretsVault: '[REDACTED]',
+      users: this.state.users.map((u) => this.toPublicUser(u)),
+      integrations: this.getPublicIntegrations(),
+    };
+    return copy;
   }
 }

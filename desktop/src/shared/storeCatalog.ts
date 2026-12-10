@@ -1,4 +1,4 @@
-import type { AgentSkill, MemoryEntry } from './commandCenter';
+import type { AgentSkill, EngineeringVertical, MemoryEntry } from './commandCenter';
 
 export type StoreCategory = 'themes' | 'skills' | 'mcp' | 'plugins' | 'policies';
 
@@ -22,86 +22,62 @@ export interface BuiltinDynamicModel {
 export const BUILTIN_DYNAMIC_MODELS: readonly BuiltinDynamicModel[] = [
   {
     id: 'auto',
-    label: 'Auto (Central Brain Router)',
-    provider: 'kepler_router',
-    summary: 'Selects the best verified model route or Gemini runtime for the active task.',
+    label: 'Auto Router',
+    provider: 'kepler',
+    summary: 'Selects best verified route or Gemini gateway for active runtime & vertical',
   },
   {
     id: 'gemini-4-hydrogen',
     label: 'Gemini 4 Hydrogen',
     provider: 'gemini_compatible',
-    summary: 'High-capability reasoning model for planning, architecture, and codebase synthesis.',
+    summary: 'Flagship multimodal reasoning, coding & agentic tool calling',
   },
   {
     id: 'gemini-3.1-flash-lite',
     label: 'Gemini 3.1 Flash-Lite',
     provider: 'gemini_compatible',
-    summary: 'Low-latency interactive model for quick edits, triage, and high-throughput turns.',
+    summary: 'Low-latency coding & high-throughput repository inspection',
   },
 ];
 
 export interface CuratedMcpCatalogItem {
   slug: string;
   name: string;
-  category: 'code' | 'browser' | 'data' | 'cloud' | 'ops' | 'general';
   description: string;
-  transport: 'stdio' | 'http';
-  defaultCommand?: string;
+  category: 'code' | 'docs' | 'devops' | 'browser' | 'security' | 'data';
+  transport: 'http' | 'stdio';
   defaultEndpointUrl?: string;
+  defaultCommand?: string;
+  defaultArgs?: string[];
   secretEnvVar?: string;
   tools: string[];
-  mcpAppSpec?: string;
+  mcpAppSpec?: {
+    kind: string;
+    uiUrl?: string;
+  };
 }
 
-export const CURATED_MCP_CATALOG: readonly CuratedMcpCatalogItem[] = [
-  {
-    slug: 'chrome-devtools-mcp',
-    name: 'Chrome DevTools MCP',
-    category: 'browser',
-    description: 'Live browser navigation, DOM snapshots, console logs, and network inspection for visual QA.',
-    transport: 'stdio',
-    defaultCommand: 'npx -y chrome-devtools-mcp@latest',
-    tools: ['navigate_page', 'take_snapshot', 'take_screenshot', 'list_console_messages', 'list_network_requests'],
-  },
-  {
-    slug: 'github-mcp',
-    name: 'GitHub MCP',
-    category: 'code',
-    description: 'Repository trees, pull request diffs, issues, and CI workflow status via GitHub API.',
-    transport: 'stdio',
-    defaultCommand: 'npx -y @modelcontextprotocol/server-github',
-    secretEnvVar: 'GITHUB_PERSONAL_ACCESS_TOKEN',
-    tools: ['get_file_contents', 'list_pull_requests', 'create_pull_request', 'list_issues'],
-  },
-  {
-    slug: 'filesystem-mcp',
-    name: 'Filesystem Workspace MCP',
-    category: 'code',
-    description: 'Sandboxed local workspace file inspection and search restricted to allowed directories.',
-    transport: 'stdio',
-    defaultCommand: 'npx -y @modelcontextprotocol/server-filesystem .',
-    tools: ['read_file', 'list_directory', 'search_files'],
-  },
-  {
-    slug: 'postgres-mcp',
-    name: 'PostgreSQL Read-Only MCP',
-    category: 'data',
-    description: 'Inspect schema metadata and run bounded read-only queries against PostgreSQL databases.',
-    transport: 'stdio',
-    defaultCommand: 'npx -y @modelcontextprotocol/server-postgres',
-    secretEnvVar: 'POSTGRES_URL',
-    tools: ['query', 'list_tables', 'describe_table'],
-  },
-  {
-    slug: 'firebase-mcp',
-    name: 'Firebase MCP',
-    category: 'cloud',
-    description: 'Manage Firestore collections, security rules diagnostics, and Firebase Auth state.',
-    transport: 'stdio',
-    defaultCommand: 'npx -y firebase-tools@latest experimental:mcp',
-    tools: ['firestore_get', 'firestore_query', 'auth_get_user'],
-  },
-];
+export interface InstalledMcpServer {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  category: CuratedMcpCatalogItem['category'];
+  transport: 'http' | 'stdio';
+  endpointUrl?: string;
+  command?: string;
+  args?: string[];
+  secretEnvVar?: string;
+  hasSecret: boolean;
+  enabled: boolean;
+  status: 'connected' | 'unconfigured' | 'error' | 'disabled';
+  tools: string[];
+  lastProbedAt?: string;
+  lastError?: string;
+  mcpAppSpec?: CuratedMcpCatalogItem['mcpAppSpec'];
+  installedAt: string;
+  updatedAt: string;
+}
 
 export interface CuratedPluginCatalogItem {
   slug: string;
@@ -109,150 +85,15 @@ export interface CuratedPluginCatalogItem {
   publisher: string;
   version: string;
   description: string;
-  category: 'code' | 'security' | 'browser' | 'cloud' | 'devops' | 'design';
-  ecosystem: 'antigravity' | 'anthropic' | 'openai' | 'google_cloud' | 'mcp_market';
+  category: 'vcs' | 'devops' | 'security' | 'qa' | 'comms' | 'observability' | 'database' | 'editor';
+  ecosystem?: 'antigravity' | 'mcp_market' | 'anthropic' | 'openai' | 'google_cloud';
   builtIn?: boolean;
   setupRequired?: boolean;
   secretEnvVar?: string;
   companionMcpSlug?: string;
   capabilities: string[];
+  permissions?: string[];
   docsUrl?: string;
-}
-
-export const CURATED_PLUGIN_CATALOG: readonly CuratedPluginCatalogItem[] = [
-  {
-    slug: 'typescript-code-intel',
-    name: 'TypeScript & Workspace Code Intel',
-    publisher: 'Kepler Core',
-    version: '1.2.0',
-    description: 'Runs workspace typechecking, symbol definitions, lint diagnostics, and targeted Vitest execution.',
-    category: 'code',
-    ecosystem: 'antigravity',
-    builtIn: true,
-    capabilities: ['typecheck_workspace', 'lint_file', 'run_file_tests', 'git_blame_file'],
-  },
-  {
-    slug: 'security-sast-guard',
-    name: 'Zero-Trust Security & Secret Guard',
-    publisher: 'Kepler Core',
-    version: '1.1.0',
-    description: 'Scans source files for SSRF sinks, hardcoded credentials, path traversal, and RBAC gaps.',
-    category: 'security',
-    ecosystem: 'antigravity',
-    builtIn: true,
-    capabilities: ['security_scan_file', 'secret_redaction', 'policy_gate'],
-  },
-  {
-    slug: 'chrome-devtools-bridge',
-    name: 'Live Browser & DOM Verifier',
-    publisher: 'Google Chrome DevTools',
-    version: '1.0.4',
-    description: 'Connects live page audits, accessibility tree snapshots, and console inspection to Kepler sessions.',
-    category: 'browser',
-    ecosystem: 'google_cloud',
-    companionMcpSlug: 'chrome-devtools-mcp',
-    capabilities: ['browser_inspect', 'dom_snapshot', 'seo_audit'],
-    docsUrl: 'https://developer.chrome.com/docs/devtools',
-  },
-  {
-    slug: 'anthropic-claude-skills',
-    name: 'Claude Code Workspace Bridge',
-    publisher: 'Anthropic',
-    version: '1.0.0',
-    description: 'Integrates Claude Code session conventions, SKILL.md modules, and MCP configuration handoff.',
-    category: 'code',
-    ecosystem: 'anthropic',
-    setupRequired: true,
-    secretEnvVar: 'ANTHROPIC_API_KEY',
-    capabilities: ['cli_session_resume', 'skill_md', 'mcp_handoff'],
-    docsUrl: 'https://docs.anthropic.com',
-  },
-  {
-    slug: 'openai-codex-bridge',
-    name: 'Codex Sandbox & Eval Bridge',
-    publisher: 'OpenAI',
-    version: '1.0.0',
-    description: 'Configures OpenAI/Codex compatible execution defaults, sandbox profile, and verification hooks.',
-    category: 'devops',
-    ecosystem: 'openai',
-    setupRequired: true,
-    secretEnvVar: 'OPENAI_API_KEY',
-    capabilities: ['codex_sandbox', 'patch_generation'],
-    docsUrl: 'https://platform.openai.com/docs',
-  },
-];
-
-export interface CuratedOfficialSkillItem {
-  slug: string;
-  name: string;
-  publisher: string;
-  source: string;
-  description: string;
-  tags: string[];
-  rawUrl?: string;
-  markdownBody: string;
-  docsUrl?: string;
-}
-
-export const CURATED_OFFICIAL_SKILLS_CATALOG: readonly CuratedOfficialSkillItem[] = [
-  {
-    slug: 'kepler-architect-review',
-    name: 'Kepler Architecture & Contract Review',
-    publisher: 'Kepler Official',
-    source: 'antigravity',
-    description: 'Audits API contracts, RBAC permissions, and module boundaries before approving multi-file edits.',
-    tags: ['architecture', 'rbac', 'contracts'],
-    markdownBody:
-      '# Kepler Architecture Review\n\n- Verify server-side RBAC on every mutating endpoint.\n- Keep shared TypeScript contracts strictly synchronized across server and renderer.',
-  },
-  {
-    slug: 'anthropic-frontend-design',
-    name: 'Frontend Interface Engineering (SKILL.md)',
-    publisher: 'Anthropic Skills',
-    source: 'anthropic',
-    description: 'Enforces responsive grid discipline, WCAG contrast verification, and consistent component design tokens.',
-    tags: ['anthropic', 'frontend', 'ui'],
-    rawUrl: 'https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md',
-    markdownBody:
-      '# Frontend Interface Engineering\n\n- Maintain cohesive spacing, contrast >= 4.5:1, and zero horizontal overflow across desktop and mobile.',
-    docsUrl: 'https://github.com/anthropics/skills',
-  },
-  {
-    slug: 'openai-security-audit',
-    name: 'API & Dependency Security Audit (SKILL.md)',
-    publisher: 'OpenAI Skills',
-    source: 'openai',
-    description: 'Checks outbound HTTP calls for SSRF, input sanitization, and tamper-evident audit logging.',
-    tags: ['openai', 'security', 'ssrf'],
-    markdownBody:
-      '# Security Audit\n\n- Validate external URLs against private IP ranges and cloud metadata endpoints.\n- Never echo raw secrets in errors or audit trails.',
-    docsUrl: 'https://github.com/openai/skills',
-  },
-];
-
-export interface InstalledMcpServer {
-  id: string;
-  slug: string;
-  name: string;
-  category: 'code' | 'browser' | 'data' | 'cloud' | 'ops' | 'general';
-  description: string;
-  transport: 'stdio' | 'http';
-  command?: string;
-  endpointUrl?: string;
-  tools: string[];
-  enabled: boolean;
-  source: 'curated' | 'registry' | 'official_market' | 'custom';
-  status?: 'connected' | 'unconfigured' | 'unverified' | 'error' | 'ready' | 'missing' | 'disabled';
-  hasSecret?: boolean;
-  secretEnvVar?: string;
-  sealedSecret?: string;
-  lastTestedAt?: string;
-  lastLatencyMs?: number;
-  lastError?: string;
-  mcpAppSpec?: string;
-  installedAt?: string;
-  createdAt?: string;
-  updatedAt?: string;
 }
 
 export interface InstalledPlugin {
@@ -262,26 +103,37 @@ export interface InstalledPlugin {
   publisher: string;
   version: string;
   description: string;
-  category: string;
-  source: 'curated' | 'official_market' | 'custom';
-  capabilities: string[];
+  category: CuratedPluginCatalogItem['category'];
+  source: 'curated' | 'open_vsx' | 'custom' | 'builtin';
   enabled: boolean;
-  builtIn?: boolean;
-  setupRequired?: boolean;
+  configured: boolean;
   hasSecret: boolean;
   secretEnvVar?: string;
-  sealedSecret?: string;
-  endpointUrl?: string;
+  setupRequired?: boolean;
+  companionMcpSlug?: string;
+  capabilities: string[];
+  permissions?: string[];
   docsUrl?: string;
-  status?: 'active' | 'disabled' | 'setup_required' | 'error';
   lastError?: string;
-  createdAt: string;
+  installedAt: string;
   updatedAt: string;
+}
+
+export interface CuratedOfficialSkillItem {
+  slug: string;
+  name: string;
+  publisher: string;
+  source: 'anthropic' | 'openai' | 'google' | 'antigravity';
+  description: string;
+  tags: string[];
+  rawUrl?: string;
+  markdownBody: string;
+  docsUrl?: string;
 }
 
 export interface LiveMarketplaceItem {
   id: string;
-  kind: 'plugin' | 'mcp' | 'skill';
+  kind: 'plugin' | 'mcp' | 'skill' | 'extension';
   slug: string;
   name: string;
   publisher: string;
@@ -295,211 +147,362 @@ export interface LiveMarketplaceItem {
   secretEnvVar?: string;
   companionMcpSlug?: string;
   capabilities?: string[];
-  docsUrl?: string;
+  permissions?: string[];
+  tags?: string[];
+  tools?: string[];
   transport?: 'http' | 'stdio';
   command?: string;
   endpointUrl?: string;
-  tools?: string[];
-  mcpAppSpec?: string;
-  tags?: string[];
+  mcpAppSpec?: CuratedMcpCatalogItem['mcpAppSpec'];
   rawSkillUrl?: string;
   markdownBody?: string;
+  docsUrl?: string;
 }
 
 export type JsonHookEvent =
-  | 'on_swarm_complete'
-  | 'on_browser_verify'
-  | 'pre_tool_use'
-  | 'post_tool_use'
-  | 'PreToolUse'
-  | 'PostToolUse'
-  | 'BrainTurnStart'
-  | 'BrainTurnComplete'
-  | 'SessionStart'
-  | 'SessionStop'
-  | 'BrowserInspect';
+  | 'pre_tool_call'
+  | 'post_tool_call'
+  | 'pre_commit'
+  | 'post_turn'
+  | 'on_browser_inspect';
 
 export interface KeplerJsonHook {
   id: string;
   name: string;
-  description?: string;
+  description: string;
   event: JsonHookEvent;
   matcher: string;
-  actionType: 'append_audit' | 'inject_note' | 'webhook_post' | 'log_audit' | 'notify' | 'webhook' | 'block';
-  targetUrl?: string;
-  note?: string;
+  actionType: 'log' | 'require_approval' | 'block' | 'webhook';
+  commandOrUrl?: string;
   enabled: boolean;
-  triggerCount: number;
-  lastTriggeredAt?: string;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface ChromeDevToolsMcpStatus {
-  installed: boolean;
-  enabled: boolean;
-  command: string;
-  status: string;
-  tools: string[];
-  lastTestedAt?: string;
-  lastError?: string;
-}
-
-export interface LiveBrowserInspectResult {
-  url: string;
-  finalUrl: string;
-  ok: boolean;
-  statusCode: number;
-  statusText: string;
-  latencyMs: number;
-  contentType: string;
-  title: string;
-  metaDescription: string;
-  canonicalUrl?: string;
-  robotsMeta?: string;
-  robotsTxtStatus?: number;
-  robotsTxtAllowsAll?: boolean;
-  iframeBlocked: boolean;
-  framePolicyHeader?: string;
-  headings: Array<{ level: 'h1' | 'h2' | 'h3'; text: string }>;
-  imageAudit: {
-    total: number;
-    missingAlt: number;
-    placeholderSuspects: string[];
-  };
-  linkCount: number;
-  scriptCount: number;
-  visibleTextPreview: string;
-  issues: Array<{ severity: 'error' | 'warn' | 'info'; message: string }>;
-  checkedAt: string;
-  chromeMcpAvailable?: boolean;
-}
-
 export interface RepoStudyInsightRecord {
   id: string;
+  category: 'architecture' | 'convention' | 'risk' | 'dependency' | 'lesson';
   title: string;
-  category: 'best_practice' | 'architecture' | 'lesson' | 'security';
-  summary: string;
-  rule: string;
-  evidencePaths: string[];
-  tags: string[];
-  ingestedToBrain: boolean;
-  memoryId?: string;
+  detail: string;
+  fileRefs: string[];
 }
 
 export interface RepoStudyReportRecord {
   id: string;
   projectId?: string;
   repositoryId?: string;
-  repoName: string;
-  sourceLabel: string;
-  studiedAt: string;
-  fileCount: number;
-  languages: Array<{ language: string; files: number }>;
-  stackSignals: string[];
+  repoFullName: string;
+  summary: string;
+  stack: string[];
   insights: RepoStudyInsightRecord[];
+  ingestedMemoryIds: string[];
+  createdAt: string;
+}
+
+export interface ChromeDevToolsMcpStatus {
+  available: boolean;
+  mode: 'mcp_stdio' | 'http_fetch_fallback' | 'unavailable';
+  serverName?: string;
+  detail: string;
+}
+
+export interface LiveBrowserInspectResult {
+  url: string;
+  ok: boolean;
+  statusCode?: number;
+  title?: string;
+  description?: string;
+  headings?: string[];
+  linksCount?: number;
+  consoleErrors?: string[];
+  seoChecks?: Array<{ label: string; passed: boolean; detail: string }>;
+  durationMs: number;
+  inspectedAt: string;
 }
 
 export interface SwarmSubagentProgress {
-  id: string;
-  key?: string;
+  key: string;
   title: string;
   role: string;
   verticalCode: string;
-  cliTool?: string;
-  status: 'queued' | 'running' | 'completed' | 'failed';
+  status: 'pending' | 'running' | 'completed' | 'failed';
   summary?: string;
-  verdict?: string;
-  durationMs?: number;
-  herdrSessionId?: string;
-  startedAt?: string;
+  startedAt: string;
   finishedAt?: string;
-  updatedAt?: string;
 }
 
 export interface SwarmBoardMessage {
   id: string;
-  from?: string;
-  author?: string;
-  role?: string;
-  verticalCode?: string;
-  kind: 'status' | 'finding' | 'handoff' | 'browser_audit' | 'verdict' | 'coordinator' | 'claim';
-  content?: string;
-  text?: string;
+  from: string;
+  to: string;
+  topic: string;
+  content: string;
   timestamp: string;
 }
 
-export function filterCatalogItems<
-  T extends {
-    name?: string;
-    slug?: string;
-    description?: string;
-    category?: string;
-    publisher?: string;
-    tags?: string[];
-    tools?: string[];
-    capabilities?: string[];
+export const CURATED_MCP_CATALOG: CuratedMcpCatalogItem[] = [
+  {
+    slug: 'github-mcp',
+    name: 'GitHub MCP',
+    description: 'Inspect pull requests, branches, issues, and workflow runs over Model Context Protocol.',
+    category: 'code',
+    transport: 'http',
+    defaultEndpointUrl: 'https://api.githubcopilot.com/mcp/',
+    secretEnvVar: 'GITHUB_TOKEN',
+    tools: ['get_pull_request', 'list_commits', 'get_file_contents', 'create_issue_comment'],
   },
->(items: readonly T[], query: string): T[] {
+  {
+    slug: 'context7-docs',
+    name: 'Context7 Docs MCP',
+    description: 'Retrieve up-to-date framework and SDK documentation directly into agent context.',
+    category: 'docs',
+    transport: 'http',
+    defaultEndpointUrl: 'https://mcp.context7.com/mcp',
+    tools: ['resolve_library_id', 'get_library_docs'],
+  },
+  {
+    slug: 'chrome-devtools-mcp',
+    name: 'Chrome DevTools MCP',
+    description: 'Inspect DOM, console logs, network requests, and performance traces on live previews.',
+    category: 'browser',
+    transport: 'stdio',
+    defaultCommand: 'npx',
+    defaultArgs: ['-y', 'chrome-devtools-mcp@latest'],
+    tools: ['navigate_page', 'take_snapshot', 'list_console_messages', 'list_network_requests'],
+  },
+  {
+    slug: 'playwright-mcp',
+    name: 'Playwright MCP',
+    description: 'Run headless browser flows, accessibility checks, and layout screenshots.',
+    category: 'browser',
+    transport: 'stdio',
+    defaultCommand: 'npx',
+    defaultArgs: ['-y', '@playwright/mcp@latest'],
+    tools: ['browser_navigate', 'browser_snapshot', 'browser_click', 'browser_take_screenshot'],
+  },
+  {
+    slug: 'postgres-mcp',
+    name: 'PostgreSQL Read-Only MCP',
+    description: 'Inspect database schemas, explain query plans, and verify migration safety.',
+    category: 'data',
+    transport: 'stdio',
+    defaultCommand: 'npx',
+    defaultArgs: ['-y', '@modelcontextprotocol/server-postgres'],
+    secretEnvVar: 'DATABASE_URL',
+    tools: ['query', 'list_tables', 'describe_table'],
+  },
+  {
+    slug: 'semgrep-security',
+    name: 'Semgrep SAST MCP',
+    description: 'Run static analysis security rules and OWASP checks inside isolated worktrees.',
+    category: 'security',
+    transport: 'stdio',
+    defaultCommand: 'semgrep',
+    defaultArgs: ['mcp'],
+    tools: ['security_check', 'scan_files'],
+  },
+];
+
+export const CURATED_PLUGIN_CATALOG: CuratedPluginCatalogItem[] = [
+  {
+    slug: 'kepler-workspace-tools',
+    name: 'Kepler Workspace Quality Gate',
+    publisher: 'kepler',
+    version: '1.0.0',
+    description: 'Runs repository typecheck, lint, test suites, and build checks from the command center.',
+    category: 'qa',
+    ecosystem: 'antigravity',
+    builtIn: true,
+    setupRequired: false,
+    capabilities: ['typecheck_workspace', 'run_file_tests', 'lint_workspace', 'build_workspace'],
+    permissions: ['workspace:read', 'process:test_runner'],
+  },
+  {
+    slug: 'github-engineering',
+    name: 'GitHub Pull Requests & CI',
+    publisher: 'github',
+    version: '2.4.0',
+    description: 'Connect repositories, sync PRs/issues/CI workflow runs, and attach commit evidence.',
+    category: 'vcs',
+    ecosystem: 'mcp_market',
+    setupRequired: true,
+    secretEnvVar: 'GITHUB_TOKEN',
+    companionMcpSlug: 'github-mcp',
+    capabilities: ['repo_sync', 'pr_review', 'ci_status', 'branch_worktree'],
+    permissions: ['repo:read', 'pull_requests:read_write', 'checks:read'],
+    docsUrl: 'https://docs.github.com/en/rest',
+  },
+  {
+    slug: 'anthropic-claude-code',
+    name: 'Claude Code CLI Bridge',
+    publisher: 'anthropic',
+    version: '1.8.0',
+    description: 'Orchestrate Claude Code sessions via Herdr with MCP config injection and session resume.',
+    category: 'editor',
+    ecosystem: 'anthropic',
+    setupRequired: true,
+    secretEnvVar: 'ANTHROPIC_API_KEY',
+    capabilities: ['session_resume', 'mcp_injection', 'multi_file_diff'],
+    permissions: ['cli:claude', 'worktree:read_write'],
+    docsUrl: 'https://docs.anthropic.com/en/docs/claude-code/overview',
+  },
+  {
+    slug: 'openai-codex-cli',
+    name: 'OpenAI Codex CLI Bridge',
+    publisher: 'openai',
+    version: '1.5.0',
+    description: 'Run sandboxed Codex CLI coding tasks with model routing and patch review.',
+    category: 'editor',
+    ecosystem: 'openai',
+    setupRequired: true,
+    secretEnvVar: 'OPENAI_API_KEY',
+    capabilities: ['sandbox_exec', 'session_resume', 'patch_generation'],
+    permissions: ['cli:codex', 'worktree:read_write'],
+  },
+  {
+    slug: 'google-gemini-cli',
+    name: 'Google Gemini CLI & Gateway',
+    publisher: 'google',
+    version: '1.4.0',
+    description: 'Long-context repository reasoning, multimodal diff inspection, and Gemini API gateway.',
+    category: 'editor',
+    ecosystem: 'google_cloud',
+    setupRequired: true,
+    secretEnvVar: 'GEMINI_API_KEY',
+    capabilities: ['long_context', 'tool_calling', 'multimodal_qa'],
+    permissions: ['api:gemini', 'cli:gemini'],
+    docsUrl: 'https://ai.google.dev/',
+  },
+  {
+    slug: 'chrome-devtools-qa',
+    name: 'Chrome DevTools Live QA',
+    publisher: 'google',
+    version: '1.2.0',
+    description: 'Inspect live preview DOM, console errors, and SEO metadata in the embedded browser.',
+    category: 'qa',
+    ecosystem: 'google_cloud',
+    setupRequired: false,
+    companionMcpSlug: 'chrome-devtools-mcp',
+    capabilities: ['dom_inspect', 'console_capture', 'seo_audit'],
+    permissions: ['browser:localhost_preview'],
+  },
+  {
+    slug: 'slack-incident-ops',
+    name: 'Slack Incident & Alerting',
+    publisher: 'slack',
+    version: '1.1.0',
+    description: 'Deliver high-risk approval notifications, Sev-1 alerts, and Herdr blocked signals to Slack.',
+    category: 'comms',
+    ecosystem: 'antigravity',
+    setupRequired: true,
+    secretEnvVar: 'SLACK_WEBHOOK_URL',
+    capabilities: ['alert_webhook', 'approval_notify'],
+    permissions: ['network:webhook_outbound'],
+  },
+  {
+    slug: 'otel-telemetry-sink',
+    name: 'OpenTelemetry Trace Exporter',
+    publisher: 'kepler',
+    version: '1.0.0',
+    description: 'Export LLM turn latency, governor decisions, and daemon cycle spans to OTLP collectors.',
+    category: 'observability',
+    ecosystem: 'antigravity',
+    setupRequired: true,
+    secretEnvVar: 'OTEL_EXPORTER_OTLP_ENDPOINT',
+    capabilities: ['otlp_traces', 'latency_metrics'],
+    permissions: ['telemetry:export'],
+  },
+];
+
+export const CURATED_OFFICIAL_SKILLS_CATALOG: CuratedOfficialSkillItem[] = [
+  {
+    slug: 'anthropic-frontend-design',
+    name: 'Frontend Design Craft',
+    publisher: 'anthropics',
+    source: 'anthropic',
+    description: 'Design system discipline, clear visual hierarchy, and non-generic component styling.',
+    tags: ['frontend', 'design-system', 'css'],
+    markdownBody: '# Frontend Design Craft\n\nEnforce cohesive design tokens, compact density, and crisp interactive states.',
+    docsUrl: 'https://github.com/anthropics/skills',
+  },
+  {
+    slug: 'openai-code-review',
+    name: 'Independent Code Review',
+    publisher: 'openai',
+    source: 'openai',
+    description: 'Structured correctness, regression, and boundary-condition review before merge.',
+    tags: ['review', 'testing', 'contracts'],
+    markdownBody: '# Independent Code Review\n\nVerify changed contracts against all callers, edge cases, and test assertions.',
+    docsUrl: 'https://github.com/openai/skills',
+  },
+  {
+    slug: 'google-gemini-tool-use',
+    name: 'Gemini Structured Tool Calling',
+    publisher: 'google',
+    source: 'google',
+    description: 'Best practices for reliable function declarations and grounded codebase edits.',
+    tags: ['gemini', 'agents', 'tools'],
+    markdownBody: '# Gemini Structured Tool Calling\n\nUse strict schema parameters and verify file state before proposing diffs.',
+    docsUrl: 'https://ai.google.dev/',
+  },
+];
+
+export function filterCatalogItems<T extends { name: string; slug?: string; description: string; category?: string }>(
+  items: readonly T[],
+  query: string,
+): T[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...items];
-  return items.filter((item) => {
-    const haystack = [
-      item.name ?? '',
-      item.slug ?? '',
-      item.description ?? '',
-      item.category ?? '',
-      item.publisher ?? '',
-      ...(item.tags ?? []),
-      ...(item.tools ?? []),
-      ...(item.capabilities ?? []),
-    ]
-      .join(' ')
-      .toLowerCase();
-    return haystack.includes(q);
-  });
+  return items.filter((item) =>
+    `${item.name} ${item.slug ?? ''} ${item.description} ${item.category ?? ''}`.toLowerCase().includes(q),
+  );
 }
 
 export function buildDynamicContextInjectionBlock(input: {
-  skills?: AgentSkill[];
-  mcps?: InstalledMcpServer[];
-  plugins?: InstalledPlugin[];
-  bestPractices?: MemoryEntry[];
+  vertical?: EngineeringVertical;
+  skills: AgentSkill[];
+  mcps: InstalledMcpServer[];
+  plugins: InstalledPlugin[];
+  memories: MemoryEntry[];
+  includeBestPractices?: boolean;
 }): string {
   const sections: string[] = [];
-  if (input.skills && input.skills.length > 0) {
+  if (input.vertical) {
+    sections.push(`[Active Vertical] ${input.vertical.code} ${input.vertical.name}: ${input.vertical.mission}`);
+  }
+  if (input.skills.length > 0) {
     sections.push(
-      '### Active Agent Skills\n' +
+      `[Active Skills (${input.skills.length})]\n` +
         input.skills
           .slice(0, 6)
-          .map((s) => `- **${s.name}** (\`${s.slug}\`): ${s.description}\n${s.markdownBody.slice(0, 600)}`)
+          .map((s) => `- ${s.name} (${s.slug}): ${s.description}`)
           .join('\n'),
     );
   }
-  if (input.mcps && input.mcps.length > 0) {
+  if (input.mcps.length > 0) {
     sections.push(
-      '### Enabled MCP Servers\n' +
+      `[Enabled MCP Servers (${input.mcps.length})]\n` +
         input.mcps
           .slice(0, 8)
-          .map((m) => `- **${m.name}** (${m.transport}): tools=[${m.tools.slice(0, 8).join(', ')}]`)
+          .map((m) => `- ${m.name} [${m.transport}]: tools=${m.tools.join(', ') || 'discover'}`)
           .join('\n'),
     );
   }
-  if (input.plugins && input.plugins.length > 0) {
+  if (input.plugins.length > 0) {
     sections.push(
-      '### Enabled Plugins\n' +
+      `[Active Plugins (${input.plugins.length})]\n` +
         input.plugins
           .slice(0, 8)
-          .map((p) => `- **${p.name}**: ${p.capabilities.join(', ') || p.description}`)
+          .map((p) => `- ${p.name} (${p.category}): ${p.capabilities.join(', ')}`)
           .join('\n'),
     );
   }
-  if (input.bestPractices && input.bestPractices.length > 0) {
+  if (input.includeBestPractices !== false && input.memories.length > 0) {
     sections.push(
-      '### Workspace Best Practices & Lessons\n' +
-        input.bestPractices
-          .slice(0, 6)
-          .map((m) => `- [${m.type}] **${m.title}**: ${m.content.slice(0, 320)}`)
+      `[Scoped Central Brain Memory (${input.memories.length})]\n` +
+        input.memories
+          .slice(0, 8)
+          .map((m) => `- [${m.type}] ${m.title}: ${m.content.slice(0, 240)}`)
           .join('\n'),
     );
   }

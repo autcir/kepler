@@ -1,9 +1,22 @@
 let appVisible = true;
-
-export function setAppVisible(visible: boolean): void {
-  appVisible = Boolean(visible);
-}
+const listeners = new Set<(visible: boolean) => void>();
 
 export function isAppVisible(): boolean {
   return appVisible;
+}
+
+export function setAppVisible(visible: boolean): void {
+  appVisible = visible;
+  for (const listener of listeners) {
+    try {
+      listener(visible);
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
+export function onAppVisibilityChange(listener: (visible: boolean) => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }

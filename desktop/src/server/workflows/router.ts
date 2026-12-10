@@ -1,111 +1,120 @@
 import { randomUUID } from 'node:crypto';
 import express, { type Router } from 'express';
 import {
-  workflowParents,
-  type N8nDraft,
-  type WorkflowEdge,
   type WorkflowGraph,
-  type WorkflowNode,
-  type WorkflowNodeEvent,
   type WorkflowNodeSpec,
-  type WorkflowRun,
-  type WorkflowSummary,
+  workflowParents,
 } from '../../shared/workflows';
-import {
-  type AuthedRequest as AuthedWorkflowRequest,
-  nowIso,
-  paramStr,
-  type RouterHelpers,
-  str,
-} from '../routerHelpers';
-import { redactSecrets, validateAndResolveExternalUrl } from '../security';
-import type { CommandCenterStore } from '../store';
+import { nowIso, paramStr, type AuthedRequest, type RouterHelpers, str } from '../routerHelpers';
+import type {
+  CommandCenterStore,
+  StoredWorkflowRecord,
+  StoredWorkflowRunRecord,
+} from '../store';
 
-export type WorkflowRouterHelpers = RouterHelpers;
-
-export const WORKFLOW_NODE_SPECS: WorkflowNodeSpec[] = [
+const WORKFLOW_NODES: WorkflowNodeSpec[] = [
   {
     type: 'manual',
     label: 'Manual Trigger',
-    category: 'Triggers',
+    category: 'trigger',
     version: 1,
     input: false,
-    description: 'Starts the workflow manually with a JSON payload.',
-    fields: [],
-  },
-  {
-    type: 'webhook',
-    label: 'Inbound Webhook',
-    category: 'Triggers',
-    version: 1,
-    input: false,
-    description: 'Receives authenticated inbound events for published workflows.',
-    fields: [],
-  },
-  {
-    type: 'schedule',
-    label: 'Interval Schedule',
-    category: 'Triggers',
-    version: 1,
-    input: false,
-    description: 'Runs a published workflow on a fixed interval.',
-    fields: [],
+    description: 'Starts the workflow with JSON payload input.',
   },
   {
     type: 'field',
-    label: 'Extract Field',
-    category: 'Data',
+    label: 'Pick Field',
+    category: 'transform',
     version: 1,
     input: true,
-    description: 'Extracts a named field from the upstream JSON object.',
-    fields: [{ key: 'name', label: 'Field name', type: 'text', placeholder: 'result' }],
+    description: 'Extracts a named property from incoming JSON.',
+    fields: [{ name: 'name', label: 'Field Name', type: 'text', required: true, placeholder: 'result' }],
   },
   {
     type: 'condition',
     label: 'Condition Branch',
-    category: 'Logic',
+    category: 'logic',
     version: 1,
     input: true,
-    description: 'Evaluates an equality/contains/truthy rule on an upstream field.',
+    description: 'Continues only when field comparison matches expected value.',
     fields: [
-      { key: 'name', label: 'Field name', type: 'text', placeholder: 'status' },
-      { key: 'operator', label: 'Operator', type: 'select', options: ['equal', 'not_equal', 'contains', 'truthy'] },
-      { key: 'expected', label: 'Expected value', type: 'text', placeholder: 'true' },
-    ],
-  },
-  {
-    type: 'http',
-    label: 'HTTP Request',
-    category: 'Actions',
-    version: 1,
-    input: true,
-    description: 'Performs an SSRF-validated outbound HTTPS request.',
-    fields: [
-      { key: 'method', label: 'Method', type: 'select', options: ['GET', 'POST'] },
-      { key: 'url', label: 'URL', type: 'text', placeholder: 'https://api.example.com/hook' },
+      { name: 'name', label: 'Field Name', type: 'text', required: true },
+      { name: 'operator', label: 'Operator', type: 'select', options: ['equal', 'not_equal'], required: true },
+      { name: 'expected', label: 'Expected Value', type: 'text', required: true },
     ],
   },
   {
     type: 'merge',
     label: 'Merge Branches',
-    category: 'Flow',
+    category: 'logic',
     version: 1,
     input: true,
-    description: 'Collects non-skipped upstream outputs into an array.',
-    fields: [],
+    description: 'Joins outputs from multiple upstream branches.',
   },
   {
     type: 'output',
     label: 'Workflow Output',
-    category: 'Flow',
+    category: 'output',
     version: 1,
     input: true,
-    description: 'Captures the terminal workflow output value.',
-    fields: [],
+    description: 'Records the final result of the workflow execution.',
   },
 ];
 
-const TRIGGER_TYPES = new Set(['manual', 'webhook', 'schedule']);
+function validateWorkflowGraph(graph: WorkflowGraph): { ok: true } | { ok: false; error: string } {
+  if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges) || graph.nodes.length === 0) {
+    return { ok: false, error: 'Workflow graph must contain at least one node.' };
+  }
+  const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
+  if (nodeMap.size !== graph.nodes.length) {
+    return { ok: false, error: 'Duplicate workflow node IDs.' };
+  }
+
+  for (const edge of graph.edges) {
+    if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target)) {
+      return { ok: false, error: 'Edge references unknown node.' };
+    }
+    if (edge.source === edge.target) {
+      return { ok: false, error: 'Self-loop cycles are not permitted in workflow DAGs.' };
+    }
+  }
+
+  // Cycle detection via Kahn's algorithm
+  const inDegree = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+  for (const n of graph.nodes) {
+    inDegree.set(n.id, 0);
+    adj.set(n.id, []);
+  }
+  for (const e of graph.edges) {
+    adj.get(e.source)!.push(e.target);
+    inDegree.set(e.target, (inDegree.get(e.target) ?? 0) + 1);
+  }
+  const queue = graph.nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0).map((n) => n.id);
+  let visited = 0;
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    visited += 1;
+    for (const next of adj.get(id) ?? []) {
+      const d = (inDegree.get(next) ?? 0) - 1;
+      inDegree.set(next, d);
+      if (d === 0) queue.push(next);
+    }
+  }
+  if (visited !== graph.nodes.length) {
+    return { ok: false, error: 'Cycle detected in workflow graph.' };
+  }
+
+  // Connectivity check: every non-trigger node must be reachable from a root/trigger node
+  const parents = workflowParents(graph.edges);
+  for (const n of graph.nodes) {
+    if (n.type !== 'manual' && (parents.get(n.id)?.length ?? 0) === 0) {
+      return { ok: false, error: `Disconnected node "${n.id}" (${n.type}) has no incoming edge.` };
+    }
+  }
+
+  return { ok: true };
+}
 
 function parseWorkflowInput(raw: unknown): unknown {
   if (typeof raw !== 'string') return raw;
@@ -118,143 +127,7 @@ function parseWorkflowInput(raw: unknown): unknown {
   }
 }
 
-function parseExpectedValue(raw: string | undefined): unknown {
-  if (raw === undefined) return undefined;
-  const trimmed = raw.trim();
-  if (trimmed === 'true') return true;
-  if (trimmed === 'false') return false;
-  if (trimmed === 'null') return null;
-  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return raw;
-  }
-}
-
-function validateGraphStructure(graph: unknown): { ok: true; nodeCount: number; graph: WorkflowGraph } | { ok: false; error: string } {
-  if (!graph || typeof graph !== 'object') {
-    return { ok: false, error: 'Workflow graph must be an object.' };
-  }
-  const rawNodes = (graph as { nodes?: unknown }).nodes;
-  const rawEdges = (graph as { edges?: unknown }).edges;
-  if (!Array.isArray(rawNodes) || rawNodes.length === 0) {
-    return { ok: false, error: 'Workflow graph must include at least one node.' };
-  }
-  if (!Array.isArray(rawEdges)) {
-    return { ok: false, error: 'Workflow graph must include an edges array.' };
-  }
-
-  const nodes: WorkflowNode[] = [];
-  const nodeMap = new Map<string, WorkflowNode>();
-  for (const rawNode of rawNodes) {
-    if (!rawNode || typeof rawNode !== 'object') {
-      return { ok: false, error: 'Invalid workflow node.' };
-    }
-    const n = rawNode as Partial<WorkflowNode>;
-    const id = str(n.id, 100);
-    const type = str(n.type, 40);
-    if (!id || !type) {
-      return { ok: false, error: 'Each workflow node requires an id and type.' };
-    }
-    if (nodeMap.has(id)) {
-      return { ok: false, error: `Duplicate workflow node id "${id}".` };
-    }
-    const cleanNode: WorkflowNode = {
-      id,
-      type,
-      version: typeof n.version === 'number' ? n.version : 1,
-      position:
-        n.position && typeof n.position.x === 'number' && typeof n.position.y === 'number'
-          ? { x: n.position.x, y: n.position.y }
-          : { x: 0, y: 0 },
-      config:
-        n.config && typeof n.config === 'object'
-          ? Object.fromEntries(
-              Object.entries(n.config as Record<string, unknown>).map(([k, v]) => [k, typeof v === 'string' ? v : String(v ?? '')]),
-            )
-          : {},
-    };
-    nodes.push(cleanNode);
-    nodeMap.set(id, cleanNode);
-  }
-
-  const edges: WorkflowEdge[] = [];
-  const adj = new Map<string, string[]>();
-  const inDegree = new Map<string, number>();
-  for (const id of nodeMap.keys()) {
-    adj.set(id, []);
-    inDegree.set(id, 0);
-  }
-
-  for (const rawEdge of rawEdges) {
-    if (!rawEdge || typeof rawEdge !== 'object') {
-      return { ok: false, error: 'Invalid workflow edge.' };
-    }
-    const source = str((rawEdge as WorkflowEdge).source, 100);
-    const target = str((rawEdge as WorkflowEdge).target, 100);
-    if (!nodeMap.has(source) || !nodeMap.has(target)) {
-      return { ok: false, error: `Edge references unknown node (${source} -> ${target}).` };
-    }
-    if (source === target) {
-      return { ok: false, error: 'Self-loop edges are not allowed in workflow graphs.' };
-    }
-    edges.push({ source, target });
-    adj.get(source)!.push(target);
-    inDegree.set(target, (inDegree.get(target) ?? 0) + 1);
-  }
-
-  // Acyclic check via Kahn's algorithm
-  const queue: string[] = [];
-  for (const [id, deg] of inDegree.entries()) {
-    if (deg === 0) queue.push(id);
-  }
-  let visitedCount = 0;
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    visitedCount += 1;
-    for (const nxt of adj.get(cur) ?? []) {
-      const nextDeg = (inDegree.get(nxt) ?? 0) - 1;
-      inDegree.set(nxt, nextDeg);
-      if (nextDeg === 0) queue.push(nxt);
-    }
-  }
-  if (visitedCount !== nodes.length) {
-    return { ok: false, error: 'Workflow graph contains a cycle.' };
-  }
-
-  const triggers = nodes.filter((n) => TRIGGER_TYPES.has(n.type));
-  const outputs = nodes.filter((n) => n.type === 'output');
-  if (triggers.length === 0) {
-    return { ok: false, error: 'Workflow graph requires at least one trigger node.' };
-  }
-  if (outputs.length === 0) {
-    return { ok: false, error: 'Workflow graph requires an output node.' };
-  }
-
-  // Reachability from triggers to output
-  const reachable = new Set<string>();
-  const bfs = triggers.map((t) => t.id);
-  for (const id of bfs) reachable.add(id);
-  while (bfs.length > 0) {
-    const cur = bfs.shift()!;
-    for (const nxt of adj.get(cur) ?? []) {
-      if (!reachable.has(nxt)) {
-        reachable.add(nxt);
-        bfs.push(nxt);
-      }
-    }
-  }
-  const hasConnectedOutput = outputs.some((o) => reachable.has(o.id));
-  if (!hasConnectedOutput) {
-    return { ok: false, error: 'At least one output node must be reachable from a trigger node.' };
-  }
-
-  return { ok: true, nodeCount: nodes.length, graph: { nodes, edges } };
-}
-
-function topologicalOrder(graph: WorkflowGraph): WorkflowNode[] {
-  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+function topoSort(graph: WorkflowGraph): string[] {
   const inDegree = new Map<string, number>();
   const adj = new Map<string, string[]>();
   for (const n of graph.nodes) {
@@ -265,763 +138,565 @@ function topologicalOrder(graph: WorkflowGraph): WorkflowNode[] {
     adj.get(e.source)!.push(e.target);
     inDegree.set(e.target, (inDegree.get(e.target) ?? 0) + 1);
   }
-  const queue = graph.nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0).map((n) => n.id);
-  const order: WorkflowNode[] = [];
-  while (queue.length > 0) {
-    const id = queue.shift()!;
-    const node = nodeById.get(id);
-    if (node) order.push(node);
-    for (const nxt of adj.get(id) ?? []) {
-      const deg = (inDegree.get(nxt) ?? 0) - 1;
-      inDegree.set(nxt, deg);
-      if (deg === 0) queue.push(nxt);
+  const q = graph.nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0).map((n) => n.id);
+  const order: string[] = [];
+  while (q.length > 0) {
+    const id = q.shift()!;
+    order.push(id);
+    for (const next of adj.get(id) ?? []) {
+      const rem = (inDegree.get(next) ?? 0) - 1;
+      inDegree.set(next, rem);
+      if (rem === 0) q.push(next);
     }
   }
   return order;
 }
 
-export function createWorkflowRouter(store: CommandCenterStore, helpers: WorkflowRouterHelpers): Router {
+export function createWorkflowRouter(store: CommandCenterStore, helpers: RouterHelpers): Router {
   const router = express.Router();
-  const { requirePerm, canAccessProjectId } = helpers;
+  const { requirePerm, canAccessProjectId, denyProjectAccess } = helpers;
 
-  function persistRunState(): void {
-    const state = store.getState();
-    store.saveWorkflowState({
-      workflows: state.workflows,
-      workflowRuns: state.workflowRuns,
-      n8nDrafts: state.n8nDrafts,
-    });
-  }
-
-  async function executeRunAsync(
-    run: WorkflowRun,
+  function executeWorkflowAsync(
+    workflow: StoredWorkflowRecord,
     graph: WorkflowGraph,
-    seedCompletedEvents?: WorkflowNodeEvent[],
-  ): Promise<void> {
-    const parentsMap = workflowParents(graph.edges);
-    const orderedNodes = topologicalOrder(graph);
-    const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+    run: StoredWorkflowRunRecord,
+    resumeCompletedIds?: Set<string>,
+  ): void {
+    setTimeout(() => {
+      const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
+      const parentsMap = workflowParents(graph.edges);
+      const nodeResults = new Map<string, { status: 'succeeded' | 'failed' | 'skipped'; output?: unknown }>();
 
-    const nodeResult = new Map<
-      string,
-      { status: 'succeeded' | 'failed' | 'skipped'; value: unknown; passedBranch?: boolean }
-    >();
-
-    if (seedCompletedEvents && seedCompletedEvents.length > 0) {
-      for (const ev of seedCompletedEvents) {
-        if (ev.status === 'succeeded') {
-          const n = nodeById.get(ev.nodeId);
-          nodeResult.set(ev.nodeId, {
-            status: 'succeeded',
-            value: ev.output,
-            passedBranch: n?.type === 'condition' ? Boolean(ev.output) : true,
-          });
+      for (const ev of run.events) {
+        if (ev.status === 'succeeded' || ev.status === 'skipped') {
+          nodeResults.set(ev.nodeId, { status: ev.status, output: ev.output });
         }
       }
-    }
 
-    let failed = false;
-    for (const node of orderedNodes) {
-      if (failed) break;
-      if (nodeResult.has(node.id)) {
-        continue;
-      }
+      const order = topoSort(graph);
+      let failed = false;
+      let finalOutput: unknown = run.input;
 
-      const parentIds = parentsMap.get(node.id) ?? [];
-      const activeInputs: unknown[] = [];
-      let allParentsSkipped = parentIds.length > 0;
+      for (const nodeId of order) {
+        if (run.status === 'cancelled') return;
+        const node = nodeMap.get(nodeId);
+        if (!node) continue;
 
-      for (const pid of parentIds) {
-        const pRes = nodeResult.get(pid);
-        if (!pRes || pRes.status === 'failed') {
-          failed = true;
-          break;
-        }
-        const pNode = nodeById.get(pid);
-        const branchSkipped = pRes.status === 'skipped' || (pNode?.type === 'condition' && pRes.passedBranch === false);
-        if (!branchSkipped) {
-          allParentsSkipped = false;
-          activeInputs.push(pRes.value);
-        }
-      }
-      if (failed) break;
-
-      const startedAt = nowIso();
-      if (parentIds.length > 0 && allParentsSkipped) {
-        run.events.push({
-          nodeId: node.id,
-          type: node.type,
-          status: 'skipped',
-          startedAt,
-          finishedAt: nowIso(),
-        });
-        nodeResult.set(node.id, { status: 'skipped', value: undefined, passedBranch: false });
-        continue;
-      }
-
-      if (TRIGGER_TYPES.has(node.type)) {
-        run.events.push({
-          nodeId: node.id,
-          type: node.type,
-          status: 'running',
-          startedAt,
-        });
-        run.events.push({
-          nodeId: node.id,
-          type: node.type,
-          status: 'succeeded',
-          output: run.input,
-          startedAt,
-          finishedAt: nowIso(),
-        });
-        nodeResult.set(node.id, { status: 'succeeded', value: run.input, passedBranch: true });
-        continue;
-      }
-
-      const upstreamValue = activeInputs.length > 0 ? activeInputs[activeInputs.length - 1] : run.input;
-
-      if (node.type === 'field') {
-        const fieldName = str(node.config.name, 120);
-        if (
-          !fieldName ||
-          !upstreamValue ||
-          typeof upstreamValue !== 'object' ||
-          Array.isArray(upstreamValue) ||
-          !(fieldName in (upstreamValue as Record<string, unknown>))
-        ) {
-          const errMsg = `Field "${fieldName || '(unnamed)'}" is missing on upstream object.`;
-          run.events.push({
-            nodeId: node.id,
-            type: node.type,
-            status: 'failed',
-            error: errMsg,
-            startedAt,
-            finishedAt: nowIso(),
-          });
-          nodeResult.set(node.id, { status: 'failed', value: undefined });
-          failed = true;
-          break;
-        }
-        const extracted = (upstreamValue as Record<string, unknown>)[fieldName];
-        run.events.push({
-          nodeId: node.id,
-          type: node.type,
-          status: 'succeeded',
-          output: extracted,
-          startedAt,
-          finishedAt: nowIso(),
-        });
-        nodeResult.set(node.id, { status: 'succeeded', value: extracted, passedBranch: true });
-        continue;
-      }
-
-      if (node.type === 'condition') {
-        const fieldName = str(node.config.name || node.config.field, 120);
-        const operator = str(node.config.operator, 40) || 'equal';
-        const expected = parseExpectedValue(node.config.expected);
-        const actual =
-          fieldName && upstreamValue && typeof upstreamValue === 'object' && !Array.isArray(upstreamValue)
-            ? (upstreamValue as Record<string, unknown>)[fieldName]
-            : upstreamValue;
-
-        let matched = false;
-        if (operator === 'equal' || operator === 'equals' || operator === '===') {
-          matched = actual === expected;
-        } else if (operator === 'not_equal') {
-          matched = actual !== expected;
-        } else if (operator === 'contains') {
-          matched = String(actual ?? '').includes(String(expected ?? ''));
-        } else if (operator === 'truthy') {
-          matched = Boolean(actual);
-        } else {
-          matched = Boolean(actual);
+        if (resumeCompletedIds?.has(nodeId) && nodeResults.has(nodeId)) {
+          const prev = nodeResults.get(nodeId)!;
+          finalOutput = prev.output;
+          continue;
         }
 
-        run.events.push({
-          nodeId: node.id,
-          type: node.type,
-          status: 'succeeded',
-          output: matched,
-          startedAt,
-          finishedAt: nowIso(),
-        });
-        nodeResult.set(node.id, { status: 'succeeded', value: matched, passedBranch: matched });
-        continue;
-      }
+        const parentIds = parentsMap.get(nodeId) ?? [];
+        const parentOutputs = parentIds
+          .map((pid) => nodeResults.get(pid))
+          .filter((r): r is { status: 'succeeded' | 'failed' | 'skipped'; output?: unknown } => Boolean(r));
 
-      if (node.type === 'merge') {
-        run.events.push({
-          nodeId: node.id,
-          type: node.type,
-          status: 'succeeded',
-          output: activeInputs,
-          startedAt,
-          finishedAt: nowIso(),
-        });
-        nodeResult.set(node.id, { status: 'succeeded', value: activeInputs, passedBranch: true });
-        continue;
-      }
-
-      if (node.type === 'http') {
-        const url = str(node.config.url, 500);
-        const method = str(node.config.method, 10).toUpperCase() || 'GET';
-        const check = await validateAndResolveExternalUrl(url, {
-          allowPrivate: process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true',
-        });
-        if (!check.ok) {
-          run.events.push({
-            nodeId: node.id,
-            type: node.type,
-            status: 'failed',
-            error: check.error || 'Blocked outbound HTTP target.',
-            startedAt,
-            finishedAt: nowIso(),
-          });
-          failed = true;
-          break;
-        }
-        try {
-          const res = await fetch(url, {
-            method,
-            headers: { 'Content-Type': 'application/json' },
-            body: method === 'POST' ? JSON.stringify(upstreamValue ?? {}) : undefined,
-          });
-          const text = await res.text();
-          if (!res.ok) {
+        // Skip if all parents skipped (unless merge has at least one succeeded parent)
+        if (parentIds.length > 0) {
+          const activeParentOutputs = parentOutputs.filter((p) => p.status === 'succeeded');
+          if (activeParentOutputs.length === 0) {
+            nodeResults.set(nodeId, { status: 'skipped' });
             run.events.push({
-              nodeId: node.id,
-              type: node.type,
-              status: 'failed',
-              error: `HTTP ${res.status}`,
-              startedAt,
-              finishedAt: nowIso(),
+              nodeId,
+              nodeType: node.type,
+              status: 'skipped',
+              timestamp: nowIso(),
             });
-            failed = true;
-            break;
+            continue;
           }
+        }
+
+        run.events.push({
+          nodeId,
+          nodeType: node.type,
+          status: 'running',
+          timestamp: nowIso(),
+        });
+
+        try {
+          let out: unknown;
+          const activeParentValues = parentOutputs
+            .filter((p) => p.status === 'succeeded')
+            .map((p) => p.output);
+
+          if (node.type === 'manual') {
+            out = run.input;
+          } else if (node.type === 'field') {
+            const key = node.config?.name || '';
+            const src = activeParentValues[0];
+            if (!src || typeof src !== 'object' || !(key in (src as Record<string, unknown>))) {
+              throw new Error(`Field "${key}" missing from input payload`);
+            }
+            out = (src as Record<string, unknown>)[key];
+          } else if (node.type === 'condition') {
+            const key = node.config?.name || '';
+            const expectedRaw = node.config?.expected ?? '';
+            const op = node.config?.operator || 'equal';
+            const src = activeParentValues[0];
+            const actual = src && typeof src === 'object' ? (src as Record<string, unknown>)[key] : src;
+            const matches = String(actual) === String(expectedRaw);
+            const pass = op === 'not_equal' ? !matches : matches;
+            if (!pass) {
+              nodeResults.set(nodeId, { status: 'skipped' });
+              run.events.push({
+                nodeId,
+                nodeType: node.type,
+                status: 'skipped',
+                timestamp: nowIso(),
+              });
+              continue;
+            }
+            out = src;
+          } else if (node.type === 'merge') {
+            out = activeParentValues;
+          } else if (node.type === 'output') {
+            out = activeParentValues.length === 1 ? activeParentValues[0] : activeParentValues;
+            finalOutput = out;
+          } else {
+            out = activeParentValues[0];
+          }
+
+          nodeResults.set(nodeId, { status: 'succeeded', output: out });
           run.events.push({
-            nodeId: node.id,
-            type: node.type,
+            nodeId,
+            nodeType: node.type,
             status: 'succeeded',
-            output: text.slice(0, 2000),
-            startedAt,
-            finishedAt: nowIso(),
+            output: out,
+            timestamp: nowIso(),
           });
-          nodeResult.set(node.id, { status: 'succeeded', value: text, passedBranch: true });
         } catch (err) {
-          run.events.push({
-            nodeId: node.id,
-            type: node.type,
-            status: 'failed',
-            error: redactSecrets(err instanceof Error ? err.message : 'HTTP step failed'),
-            startedAt,
-            finishedAt: nowIso(),
-          });
           failed = true;
+          const msg = err instanceof Error ? err.message : 'Node execution failed';
+          nodeResults.set(nodeId, { status: 'failed' });
+          run.events.push({
+            nodeId,
+            nodeType: node.type,
+            status: 'failed',
+            error: msg,
+            timestamp: nowIso(),
+          });
+          run.error = msg;
           break;
         }
-        continue;
       }
 
-      if (node.type === 'output') {
-        run.events.push({
-          nodeId: node.id,
-          type: node.type,
-          status: 'succeeded',
-          output: upstreamValue,
-          startedAt,
-          finishedAt: nowIso(),
-        });
-        nodeResult.set(node.id, { status: 'succeeded', value: upstreamValue, passedBranch: true });
-        continue;
-      }
+      run.status = failed ? 'failed' : 'succeeded';
+      run.output = failed ? undefined : finalOutput;
+      run.finishedAt = nowIso();
+      store.saveWorkflowState({ workflows: store.getState().workflows, workflowRuns: store.getState().workflowRuns });
+    }, 5);
+  }
 
-      run.events.push({
-        nodeId: node.id,
-        type: node.type,
-        status: 'succeeded',
-        output: upstreamValue,
-        startedAt,
-        finishedAt: nowIso(),
-      });
-      nodeResult.set(node.id, { status: 'succeeded', value: upstreamValue, passedBranch: true });
+  // Sweep due workflow schedules on startup & periodic interval
+  function runDueSchedules(): void {
+    const state = store.getState();
+    const now = Date.now();
+    for (const wf of state.workflows) {
+      if (!wf.schedule || !wf.schedule.nextAt) continue;
+      if (Date.parse(wf.schedule.nextAt) > now) continue;
+      const versionObj = wf.versions.find((v) => v.version === wf.schedule!.version) ?? wf.versions.at(-1);
+      if (!versionObj) continue;
+      wf.schedule.nextAt = new Date(now + wf.schedule.intervalMinutes * 60_000).toISOString();
+      wf.schedule.nextRunAt = wf.schedule.nextAt;
+      const run: StoredWorkflowRunRecord = {
+        id: randomUUID(),
+        workflowId: wf.id,
+        projectId: wf.projectId,
+        revision: wf.revision,
+        version: versionObj.version,
+        mode: 'published',
+        trigger: 'scheduled',
+        status: 'running',
+        input: parseWorkflowInput(wf.schedule.input),
+        events: [],
+        startedAt: nowIso(),
+      };
+      state.workflowRuns.unshift(run);
+      store.saveWorkflowState({ workflows: state.workflows, workflowRuns: state.workflowRuns });
+      executeWorkflowAsync(wf, versionObj.graph, run);
     }
-
-    run.status = failed ? 'failed' : 'succeeded';
-    run.finishedAt = nowIso();
-    persistRunState();
   }
 
-  // Trigger overdue schedules on boot/router mount
-  for (const wf of store.getState().workflows) {
-    if (!wf.schedule || wf.publishedVersion == null) continue;
-    const nextMs = Date.parse(wf.schedule.nextAt);
-    if (!Number.isFinite(nextMs) || nextMs > Date.now()) continue;
-    const versionObj = wf.versions.find((v) => v.version === wf.publishedVersion);
-    if (!versionObj) continue;
+  setTimeout(() => runDueSchedules(), 25);
 
-    wf.schedule.nextAt = new Date(Date.now() + wf.schedule.intervalMinutes * 60_000).toISOString();
-    const run: WorkflowRun = {
-      id: randomUUID(),
-      workflowId: wf.id,
-      projectId: wf.projectId,
-      mode: 'published',
-      trigger: 'scheduled',
-      version: wf.publishedVersion,
-      status: 'running',
-      input: wf.schedule.input,
-      events: [],
-      startedAt: nowIso(),
-    };
-    store.getState().workflowRuns.unshift(run);
-    persistRunState();
-    queueMicrotask(() => {
-      void executeRunAsync(run, versionObj.graph);
-    });
-  }
-
-  router.get('/workflows', requirePerm('read', 'workflow'), (req: AuthedWorkflowRequest, res) => {
+  router.get('/workflows', requirePerm('read', 'project'), (req: AuthedRequest, res) => {
     const user = req.autcirUser!;
     const workflows = store.getState().workflows.filter((w) => canAccessProjectId(user, w.projectId));
-    res.json({ nodes: WORKFLOW_NODE_SPECS, workflows });
+    res.json({ nodes: WORKFLOW_NODES, workflows });
   });
 
-  router.post('/workflows/validate', requirePerm('read', 'workflow'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const projectId = str(req.body?.projectId, 80);
-    if (projectId && !canAccessProjectId(user, projectId)) {
-      res.status(404).json({ error: 'Project not found' });
-      return;
-    }
-    const checked = validateGraphStructure(req.body?.graph);
+  router.post('/workflows/validate', requirePerm('read', 'project'), (req: AuthedRequest, res) => {
+    const graph = req.body?.graph as WorkflowGraph;
+    const checked = validateWorkflowGraph(graph);
     if (!checked.ok) {
       res.status(400).json({ error: checked.error });
       return;
     }
-    res.json({ nodeCount: checked.nodeCount });
+    res.json({ nodeCount: graph.nodes.length });
   });
 
-  router.put('/workflows', requirePerm('projects:write', 'workflow'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const id = str(req.body?.id, 100);
-    const projectId = str(req.body?.projectId, 100);
-    const name = str(req.body?.name, 140);
-    const revision = Number(req.body?.revision ?? 0);
-
-    if (!projectId || !canAccessProjectId(user, projectId)) {
-      res.status(404).json({ error: 'Project not found' });
-      return;
-    }
-    if (!name) {
-      res.status(400).json({ error: 'Workflow name is required.' });
-      return;
-    }
-    const checked = validateGraphStructure(req.body?.graph);
-    if (!checked.ok) {
-      res.status(400).json({ error: checked.error });
-      return;
-    }
-
-    const state = store.getState();
-    const ts = nowIso();
-    if (id) {
-      const existing = state.workflows.find((w) => w.id === id);
-      if (!existing || !canAccessProjectId(user, existing.projectId)) {
-        res.status(404).json({ error: 'Workflow not found' });
-        return;
-      }
-      if (existing.revision !== revision) {
-        res.status(409).json({ error: `Workflow revision conflict (expected ${existing.revision}, got ${revision}).` });
-        return;
-      }
-      existing.name = name;
-      existing.draft = checked.graph;
-      existing.revision += 1;
-      existing.updatedAt = ts;
-      persistRunState();
-      res.json({ workflow: existing });
-      return;
-    }
-
-    if (revision !== 0) {
-      res.status(409).json({ error: 'New workflows must start at revision 0.' });
-      return;
-    }
-
-    const workflow: WorkflowSummary = {
-      id: `wf-${randomUUID().slice(0, 8)}`,
-      projectId,
-      name,
-      revision: 1,
-      draft: checked.graph,
-      versions: [],
-      createdAt: ts,
-      updatedAt: ts,
-    };
-    state.workflows.unshift(workflow);
-    persistRunState();
-    res.json({ workflow });
-  });
-
-  router.post('/workflows/:id/publish', requirePerm('projects:write', 'workflow'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const id = paramStr(req.params.id);
-    const revision = Number(req.body?.revision);
-    const wf = store.getState().workflows.find((w) => w.id === id);
-    if (!wf || !canAccessProjectId(user, wf.projectId)) {
-      res.status(404).json({ error: 'Workflow not found' });
-      return;
-    }
-    if (Number.isFinite(revision) && wf.revision !== revision) {
-      res.status(409).json({ error: 'Workflow revision mismatch; save or reload before publishing.' });
-      return;
-    }
-    const nextVersion = wf.versions.length + 1;
-    wf.versions.push({
-      version: nextVersion,
-      graph: JSON.parse(JSON.stringify(wf.draft)) as WorkflowGraph,
-      publishedAt: nowIso(),
-      publishedBy: user.email,
-    });
-    wf.publishedVersion = nextVersion;
-    wf.updatedAt = nowIso();
-    persistRunState();
-    res.json({ workflow: wf });
-  });
-
-  router.post('/workflows/:id/runs', requirePerm('runs:manage', 'workflow_run'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const id = paramStr(req.params.id);
-    const wf = store.getState().workflows.find((w) => w.id === id);
-    if (!wf || !canAccessProjectId(user, wf.projectId)) {
-      res.status(404).json({ error: 'Workflow not found' });
-      return;
-    }
-
-    const runId = str(req.body?.runId, 100) || randomUUID();
-    const existingRun = store.getState().workflowRuns.find((r) => r.id === runId && r.workflowId === wf.id);
-    if (existingRun) {
-      res.status(200).json({ run: existingRun });
-      return;
-    }
-
-    const missionSessionId = str(req.body?.missionSessionId, 100);
-    if (missionSessionId) {
-      const mission = store.getState().herdrSessions.find((s) => s.id === missionSessionId);
-      if (!mission || mission.projectId !== wf.projectId) {
-        res.status(404).json({ error: 'Mission session not found for this project.' });
-        return;
-      }
-    }
-
-    const mode = req.body?.mode === 'published' ? 'published' : 'test';
-    let graphToRun = wf.draft;
-    let version: number | null = null;
-    if (mode === 'published') {
-      if (wf.publishedVersion == null) {
-        res.status(409).json({ error: 'Workflow has no published version yet.' });
-        return;
-      }
-      const ver = wf.versions.find((v) => v.version === wf.publishedVersion);
-      if (!ver) {
-        res.status(409).json({ error: 'Published workflow version missing.' });
-        return;
-      }
-      graphToRun = ver.graph;
-      version = ver.version;
-    }
-
-    const run: WorkflowRun = {
-      id: runId,
-      workflowId: wf.id,
-      projectId: wf.projectId,
-      mode,
-      trigger: 'manual',
-      version,
-      status: 'running',
-      input: parseWorkflowInput(req.body?.input),
-      events: [],
-      missionSessionId: missionSessionId || undefined,
-      startedAt: nowIso(),
-    };
-
-    store.getState().workflowRuns.unshift(run);
-    persistRunState();
-    res.status(202).json({ run });
-    queueMicrotask(() => {
-      void executeRunAsync(run, graphToRun);
-    });
-  });
-
-  router.get('/workflows/:id/runs', requirePerm('read', 'workflow_run'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const id = paramStr(req.params.id);
-    const wf = store.getState().workflows.find((w) => w.id === id);
-    if (!wf || !canAccessProjectId(user, wf.projectId)) {
-      res.status(404).json({ error: 'Workflow not found' });
-      return;
-    }
-    const runs = store.getState().workflowRuns.filter((r) => r.workflowId === wf.id);
-    res.json({ runs });
-  });
-
-  router.get('/workflows/:id/runs/:runId', requirePerm('read', 'workflow_run'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const id = paramStr(req.params.id);
-    const runId = paramStr(req.params.runId);
-    const wf = store.getState().workflows.find((w) => w.id === id);
-    if (!wf || !canAccessProjectId(user, wf.projectId)) {
-      res.status(404).json({ error: 'Workflow not found' });
-      return;
-    }
-    const run = store.getState().workflowRuns.find((r) => r.workflowId === wf.id && r.id === runId);
-    if (!run) {
-      res.status(404).json({ error: 'Workflow run not found' });
-      return;
-    }
-    res.json({ run });
-  });
-
-  router.post('/workflows/:id/runs/:previousId/retry', requirePerm('runs:manage', 'workflow_run'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const id = paramStr(req.params.id);
-    const previousId = paramStr(req.params.previousId);
-    const wf = store.getState().workflows.find((w) => w.id === id);
-    if (!wf || !canAccessProjectId(user, wf.projectId)) {
-      res.status(404).json({ error: 'Workflow not found' });
-      return;
-    }
-    const runId = str(req.body?.runId, 100) || randomUUID();
-    const existingRun = store.getState().workflowRuns.find((r) => r.id === runId && r.workflowId === wf.id);
-    if (existingRun) {
-      res.status(200).json({ run: existingRun });
-      return;
-    }
-    const previous = store.getState().workflowRuns.find((r) => r.id === previousId && r.workflowId === wf.id);
-    if (!previous) {
-      res.status(404).json({ error: 'Previous workflow run not found' });
-      return;
-    }
-
-    const resume = Boolean(req.body?.resume);
-    const ver = previous.version != null ? wf.versions.find((v) => v.version === previous.version) : undefined;
-    const graphToRun = ver ? ver.graph : wf.draft;
-    const seedEvents = resume ? previous.events.filter((e) => e.status === 'succeeded').map((e) => ({ ...e })) : [];
-
-    const run: WorkflowRun = {
-      id: runId,
-      workflowId: wf.id,
-      projectId: wf.projectId,
-      mode: previous.mode,
-      trigger: previous.trigger ?? 'manual',
-      version: previous.version,
-      status: 'running',
-      input: previous.input,
-      events: [...seedEvents],
-      retryOf: previous.id,
-      resumedFromCheckpoint: resume || undefined,
-      startedAt: nowIso(),
-    };
-    store.getState().workflowRuns.unshift(run);
-    persistRunState();
-    res.status(202).json({ run });
-    queueMicrotask(() => {
-      void executeRunAsync(run, graphToRun, seedEvents);
-    });
-  });
-
-  router.post('/workflows/:id/runs/:runId/cancel', requirePerm('runs:manage', 'workflow_run'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const id = paramStr(req.params.id);
-    const runId = paramStr(req.params.runId);
-    const wf = store.getState().workflows.find((w) => w.id === id);
-    if (!wf || !canAccessProjectId(user, wf.projectId)) {
-      res.status(404).json({ error: 'Workflow not found' });
-      return;
-    }
-    const run = store.getState().workflowRuns.find((r) => r.id === runId && r.workflowId === wf.id);
-    if (!run) {
-      res.status(404).json({ error: 'Workflow run not found' });
-      return;
-    }
-    if (run.status === 'running') {
-      run.status = 'interrupted';
-      run.finishedAt = nowIso();
-      persistRunState();
-    }
-    res.json({ run });
-  });
-
-  router.post('/workflows/:id/runs/:runId/deliver', requirePerm('runs:manage', 'workflow_run'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const id = paramStr(req.params.id);
-    const runId = paramStr(req.params.runId);
-    const wf = store.getState().workflows.find((w) => w.id === id);
-    if (!wf || !canAccessProjectId(user, wf.projectId)) {
-      res.status(404).json({ error: 'Workflow not found' });
-      return;
-    }
-    const run = store.getState().workflowRuns.find((r) => r.id === runId && r.workflowId === wf.id);
-    if (!run) {
-      res.status(404).json({ error: 'Workflow run not found' });
-      return;
-    }
-    res.json({ run });
-  });
-
-  router.post('/workflows/:id/inbound', requirePerm('runs:manage', 'workflow_run'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const id = paramStr(req.params.id);
-    const wf = store.getState().workflows.find((w) => w.id === id);
-    if (!wf || !canAccessProjectId(user, wf.projectId)) {
-      res.status(404).json({ error: 'Workflow not found' });
-      return;
-    }
-    if (wf.publishedVersion == null) {
-      res.status(409).json({ error: 'Workflow has no published version.' });
-      return;
-    }
-    const ver = wf.versions.find((v) => v.version === wf.publishedVersion);
-    if (!ver) {
-      res.status(409).json({ error: 'Published workflow version missing.' });
-      return;
-    }
-    const runId = str(req.body?.runId, 100) || randomUUID();
-    const existing = store.getState().workflowRuns.find((r) => r.id === runId && r.workflowId === wf.id);
-    if (existing) {
-      res.status(200).json({ run: existing });
-      return;
-    }
-    const run: WorkflowRun = {
-      id: runId,
-      workflowId: wf.id,
-      projectId: wf.projectId,
-      mode: 'published',
-      trigger: 'inbound',
-      version: ver.version,
-      status: 'running',
-      input: parseWorkflowInput(req.body?.input),
-      events: [],
-      startedAt: nowIso(),
-    };
-    store.getState().workflowRuns.unshift(run);
-    persistRunState();
-    res.status(202).json({ run });
-    queueMicrotask(() => {
-      void executeRunAsync(run, ver.graph);
-    });
-  });
-
-  router.put('/workflows/:id/schedule', requirePerm('projects:write', 'workflow'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const id = paramStr(req.params.id);
-    const wf = store.getState().workflows.find((w) => w.id === id);
-    if (!wf || !canAccessProjectId(user, wf.projectId)) {
-      res.status(404).json({ error: 'Workflow not found' });
-      return;
-    }
-    if (wf.publishedVersion == null) {
-      res.status(409).json({ error: 'Publish workflow before scheduling.' });
-      return;
-    }
-    const intervalMinutes = Number(req.body?.intervalMinutes);
-    if (!Number.isFinite(intervalMinutes) || intervalMinutes < 1) {
-      res.status(400).json({ error: 'intervalMinutes must be at least 1.' });
-      return;
-    }
-    wf.schedule = {
-      version: wf.publishedVersion,
-      intervalMinutes: Math.floor(intervalMinutes),
-      input: parseWorkflowInput(req.body?.input),
-      nextAt: new Date(Date.now() + Math.floor(intervalMinutes) * 60_000).toISOString(),
-      enabled: true,
-    };
-    wf.updatedAt = nowIso();
-    persistRunState();
-    res.json({ workflow: wf });
-  });
-
-  router.delete('/workflows/:id/schedule', requirePerm('projects:write', 'workflow'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const id = paramStr(req.params.id);
-    const wf = store.getState().workflows.find((w) => w.id === id);
-    if (!wf || !canAccessProjectId(user, wf.projectId)) {
-      res.status(404).json({ error: 'Workflow not found' });
-      return;
-    }
-    delete wf.schedule;
-    wf.updatedAt = nowIso();
-    persistRunState();
-    res.json({ workflow: wf });
-  });
-
-  router.post('/workflows/propose', requirePerm('read', 'workflow'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const projectId = str(req.body?.projectId, 100);
-    if (projectId && !canAccessProjectId(user, projectId)) {
-      res.status(404).json({ error: 'Project not found' });
-      return;
-    }
-    const brief = str(req.body?.brief, 400) || 'Automated check';
-    const tId = randomUUID();
-    const oId = randomUUID();
+  router.post('/workflows/propose', requirePerm('tasks:write', 'project'), (req, res) => {
+    const brief = str(req.body?.brief, 500) || 'Automated engineering check';
+    const n1 = randomUUID();
+    const n2 = randomUUID();
     res.json({
       proposal: {
         name: brief.slice(0, 60),
         graph: {
           nodes: [
-            { id: tId, type: 'manual', version: 1, position: { x: 40, y: 120 }, config: {} },
-            { id: oId, type: 'output', version: 1, position: { x: 320, y: 120 }, config: {} },
+            { id: n1, type: 'manual', version: 1, position: { x: 40, y: 80 }, config: {} },
+            { id: n2, type: 'output', version: 1, position: { x: 320, y: 80 }, config: {} },
           ],
-          edges: [{ source: tId, target: oId }],
+          edges: [{ source: n1, target: n2 }],
         },
-        testAvailable: false,
+        testAvailable: true,
       },
     });
   });
 
-  router.get('/workflows/n8n/:projectId', requirePerm('read', 'workflow'), (req: AuthedWorkflowRequest, res) => {
+  router.put('/workflows', requirePerm('tasks:write', 'project'), (req: AuthedRequest, res) => {
     const user = req.autcirUser!;
-    const projectId = paramStr(req.params.projectId);
-    if (!canAccessProjectId(user, projectId)) {
-      res.status(404).json({ error: 'Project not found' });
-      return;
-    }
-    const drafts = store.getState().n8nDrafts.filter((d) => !d.projectId || d.projectId === projectId);
-    res.json({ bindings: [], authoring: true, generation: false, drafts });
-  });
+    const state = store.getState();
+    const id = str(req.body?.id, 80);
+    const projectId = str(req.body?.projectId, 80);
+    const name = str(req.body?.name, 140) || 'Untitled Workflow';
+    const revision = Number(req.body?.revision ?? 0);
+    const graph = req.body?.graph as WorkflowGraph;
 
-  router.post('/workflows/n8n/:projectId/draft', requirePerm('projects:write', 'workflow'), (req: AuthedWorkflowRequest, res) => {
-    const user = req.autcirUser!;
-    const projectId = paramStr(req.params.projectId);
     if (!canAccessProjectId(user, projectId)) {
-      res.status(404).json({ error: 'Project not found' });
+      denyProjectAccess(user, res, 'project', id || projectId, projectId);
       return;
     }
-    const draft: N8nDraft = {
-      id: `n8n-${randomUUID().slice(0, 8)}`,
-      name: str(req.body?.name, 120) || 'Untitled Draft',
+    const valid = validateWorkflowGraph(graph);
+    if (!valid.ok) {
+      res.status(400).json({ error: valid.error });
+      return;
+    }
+
+    const ts = nowIso();
+    if (id) {
+      const existing = state.workflows.find((w) => w.id === id);
+      if (!existing) {
+        res.status(404).json({ error: 'Workflow not found' });
+        return;
+      }
+      if (existing.revision !== revision) {
+        res.status(409).json({ error: `Stale workflow revision ${revision}; current revision is ${existing.revision}` });
+        return;
+      }
+      existing.name = name;
+      existing.graph = graph;
+      existing.revision += 1;
+      existing.updatedAt = ts;
+      store.saveWorkflowState({ workflows: state.workflows });
+      res.json({ workflow: existing });
+      return;
+    }
+
+    const workflow: StoredWorkflowRecord = {
+      id: `wf-${randomUUID().slice(0, 10)}`,
       projectId,
-      nodes: [],
-      connections: {},
-      createdAt: nowIso(),
-      updatedAt: nowIso(),
+      name,
+      revision: 1,
+      versions: [],
+      graph,
+      createdAt: ts,
+      updatedAt: ts,
     };
-    store.getState().n8nDrafts.unshift(draft);
-    persistRunState();
-    res.status(201).json({ draft });
+    state.workflows.unshift(workflow);
+    store.saveWorkflowState({ workflows: state.workflows });
+    res.json({ workflow });
   });
 
-  router.get('/workflows/:id/mission-grants', requirePerm('read', 'workflow'), (_req, res) => {
-    res.json({ grants: [] });
+  router.post('/workflows/:id/publish', requirePerm('tasks:write', 'project'), (req: AuthedRequest, res) => {
+    const id = paramStr(req.params.id);
+    const wf = store.getState().workflows.find((w) => w.id === id);
+    if (!wf) {
+      res.status(404).json({ error: 'Workflow not found' });
+      return;
+    }
+    const rev = Number(req.body?.revision ?? wf.revision);
+    if (rev !== wf.revision) {
+      res.status(409).json({ error: 'Stale workflow revision' });
+      return;
+    }
+    const nextVersion = wf.versions.length + 1;
+    wf.versions.push({
+      version: nextVersion,
+      revision: wf.revision,
+      graph: JSON.parse(JSON.stringify(wf.graph)) as WorkflowGraph,
+      publishedAt: nowIso(),
+    });
+    wf.publishedRevision = wf.revision;
+    wf.updatedAt = nowIso();
+    store.saveWorkflowState({ workflows: store.getState().workflows });
+    res.json({ workflow: wf });
   });
 
-  router.post('/workflows/:id/mission-grants', requirePerm('runs:manage', 'workflow'), (req, res) => {
-    res.json({ grant: { id: randomUUID(), missionId: str(req.body?.missionId, 100), paneId: '' } });
+  router.get('/workflows/:id/runs', requirePerm('read', 'project'), (req: AuthedRequest, res) => {
+    const id = paramStr(req.params.id);
+    const wf = store.getState().workflows.find((w) => w.id === id);
+    if (!wf || !canAccessProjectId(req.autcirUser!, wf.projectId)) {
+      res.status(404).json({ error: 'Workflow not found' });
+      return;
+    }
+    const runs = store.getState().workflowRuns.filter((r) => r.workflowId === id);
+    res.json({ runs });
   });
 
-  router.delete('/workflows/:id/mission-grants/:grantId', requirePerm('runs:manage', 'workflow'), (_req, res) => {
+  router.get('/workflows/:id/runs/:runId', requirePerm('read', 'project'), (req: AuthedRequest, res) => {
+    const id = paramStr(req.params.id);
+    const runId = paramStr(req.params.runId);
+    const wf = store.getState().workflows.find((w) => w.id === id);
+    if (!wf || !canAccessProjectId(req.autcirUser!, wf.projectId)) {
+      res.status(404).json({ error: 'Workflow not found' });
+      return;
+    }
+    const run = store.getState().workflowRuns.find((r) => r.workflowId === id && r.id === runId);
+    if (!run) {
+      res.status(404).json({ error: 'Workflow run not found' });
+      return;
+    }
+    res.json({ run });
+  });
+
+  function handleStartRun(
+    req: AuthedRequest,
+    res: express.Response,
+    trigger: 'manual' | 'inbound',
+  ): void {
+    const id = paramStr(req.params.id);
+    const state = store.getState();
+    const wf = state.workflows.find((w) => w.id === id);
+    if (!wf || !canAccessProjectId(req.autcirUser!, wf.projectId)) {
+      res.status(404).json({ error: 'Workflow not found' });
+      return;
+    }
+    const runId = str(req.body?.runId, 80) || randomUUID();
+    const existing = state.workflowRuns.find((r) => r.id === runId && r.workflowId === id);
+    if (existing) {
+      res.status(200).json({ run: existing });
+      return;
+    }
+
+    const missionSessionId = str(req.body?.missionSessionId, 80) || undefined;
+    if (missionSessionId) {
+      const mission = state.herdrSessions.find((s) => s.id === missionSessionId);
+      if (!mission || mission.projectId !== wf.projectId) {
+        res.status(404).json({ error: 'Mission session does not belong to workflow project' });
+        return;
+      }
+    }
+
+    const mode: 'test' | 'published' = trigger === 'inbound' ? 'published' : (req.body?.mode === 'test' ? 'test' : 'published');
+    const publishedVersion = wf.versions.at(-1) ?? null;
+    if (mode === 'published' && !publishedVersion) {
+      res.status(400).json({ error: 'Publish a workflow version before running published mode.' });
+      return;
+    }
+
+    const graphToRun = mode === 'published' && publishedVersion ? publishedVersion.graph : wf.graph;
+    const parsedInput = parseWorkflowInput(req.body?.input);
+
+    const run: StoredWorkflowRunRecord = {
+      id: runId,
+      workflowId: wf.id,
+      projectId: wf.projectId,
+      revision: Number(req.body?.revision ?? wf.revision),
+      version: mode === 'published' && publishedVersion ? publishedVersion.version : null,
+      mode,
+      trigger,
+      status: 'running',
+      input: parsedInput,
+      missionSessionId,
+      events: [],
+      startedAt: nowIso(),
+    };
+    state.workflowRuns.unshift(run);
+    store.saveWorkflowState({ workflowRuns: state.workflowRuns });
+    executeWorkflowAsync(wf, graphToRun, run);
+    res.status(202).json({ run });
+  }
+
+  router.post('/workflows/:id/runs', requirePerm('runs:manage', 'project'), (req: AuthedRequest, res) => {
+    handleStartRun(req, res, 'manual');
+  });
+
+  router.post('/workflows/:id/inbound', requirePerm('runs:manage', 'project'), (req: AuthedRequest, res) => {
+    handleStartRun(req, res, 'inbound');
+  });
+
+  router.post('/workflows/:id/runs/:runId/retry', requirePerm('runs:manage', 'project'), (req: AuthedRequest, res) => {
+    const id = paramStr(req.params.id);
+    const previousId = paramStr(req.params.runId);
+    const state = store.getState();
+    const wf = state.workflows.find((w) => w.id === id);
+    if (!wf || !canAccessProjectId(req.autcirUser!, wf.projectId)) {
+      res.status(404).json({ error: 'Workflow not found' });
+      return;
+    }
+    const newRunId = str(req.body?.runId, 80) || randomUUID();
+    const existing = state.workflowRuns.find((r) => r.id === newRunId && r.workflowId === id);
+    if (existing) {
+      res.status(200).json({ run: existing });
+      return;
+    }
+    const prev = state.workflowRuns.find((r) => r.id === previousId && r.workflowId === id);
+    if (!prev) {
+      res.status(404).json({ error: 'Previous run not found' });
+      return;
+    }
+
+    const resume = Boolean(req.body?.resume);
+    const versionObj = prev.version ? wf.versions.find((v) => v.version === prev.version) : null;
+    const graphToRun = versionObj ? versionObj.graph : wf.graph;
+    const completedSet = resume
+      ? new Set(prev.events.filter((e) => e.status === 'succeeded' || e.status === 'skipped').map((e) => e.nodeId))
+      : undefined;
+
+    const run: StoredWorkflowRunRecord = {
+      id: newRunId,
+      workflowId: wf.id,
+      projectId: wf.projectId,
+      revision: prev.revision,
+      version: prev.version,
+      mode: prev.mode,
+      trigger: prev.trigger,
+      status: 'running',
+      input: prev.input,
+      retryOf: prev.id,
+      resumedFromCheckpoint: resume,
+      events: resume ? prev.events.filter((e) => e.status === 'succeeded' || e.status === 'skipped').map((e) => ({ ...e })) : [],
+      startedAt: nowIso(),
+    };
+    state.workflowRuns.unshift(run);
+    store.saveWorkflowState({ workflowRuns: state.workflowRuns });
+    executeWorkflowAsync(wf, graphToRun, run, completedSet);
+    res.status(202).json({ run });
+  });
+
+  router.post('/workflows/:id/runs/:runId/cancel', requirePerm('runs:manage', 'project'), (req: AuthedRequest, res) => {
+    const id = paramStr(req.params.id);
+    const runId = paramStr(req.params.runId);
+    const run = store.getState().workflowRuns.find((r) => r.workflowId === id && r.id === runId);
+    if (!run) {
+      res.status(404).json({ error: 'Workflow run not found' });
+      return;
+    }
+    run.status = 'cancelled';
+    run.finishedAt = nowIso();
+    store.saveWorkflowState({ workflowRuns: store.getState().workflowRuns });
+    res.json({ run });
+  });
+
+  router.post('/workflows/:id/runs/:runId/deliver', requirePerm('runs:manage', 'project'), (req: AuthedRequest, res) => {
+    const id = paramStr(req.params.id);
+    const runId = paramStr(req.params.runId);
+    const run = store.getState().workflowRuns.find((r) => r.workflowId === id && r.id === runId);
+    if (!run) {
+      res.status(404).json({ error: 'Workflow run not found' });
+      return;
+    }
+    run.deliveredAt = nowIso();
+    store.saveWorkflowState({ workflowRuns: store.getState().workflowRuns });
+    res.json({ run });
+  });
+
+  router.put('/workflows/:id/schedule', requirePerm('tasks:write', 'project'), (req: AuthedRequest, res) => {
+    const id = paramStr(req.params.id);
+    const wf = store.getState().workflows.find((w) => w.id === id);
+    if (!wf || !canAccessProjectId(req.autcirUser!, wf.projectId)) {
+      res.status(404).json({ error: 'Workflow not found' });
+      return;
+    }
+    const intervalMinutes = Number(req.body?.intervalMinutes);
+    if (!Number.isFinite(intervalMinutes) || intervalMinutes < 1) {
+      res.status(400).json({ error: 'intervalMinutes must be at least 1' });
+      return;
+    }
+    const versionObj = wf.versions.at(-1);
+    if (!versionObj) {
+      res.status(400).json({ error: 'Publish a workflow version before scheduling.' });
+      return;
+    }
+    const nextAt = new Date(Date.now() + intervalMinutes * 60_000).toISOString();
+    wf.schedule = {
+      version: versionObj.version,
+      revision: Number(req.body?.revision ?? wf.revision),
+      intervalMinutes,
+      input: parseWorkflowInput(req.body?.input),
+      nextAt,
+      nextRunAt: nextAt,
+    };
+    wf.updatedAt = nowIso();
+    store.saveWorkflowState({ workflows: store.getState().workflows });
+    res.json({ workflow: wf });
+  });
+
+  router.delete('/workflows/:id/schedule', requirePerm('tasks:write', 'project'), (req: AuthedRequest, res) => {
+    const id = paramStr(req.params.id);
+    const wf = store.getState().workflows.find((w) => w.id === id);
+    if (!wf || !canAccessProjectId(req.autcirUser!, wf.projectId)) {
+      res.status(404).json({ error: 'Workflow not found' });
+      return;
+    }
+    wf.schedule = null;
+    wf.updatedAt = nowIso();
+    store.saveWorkflowState({ workflows: store.getState().workflows });
+    res.json({ workflow: wf });
+  });
+
+  router.get('/workflows/:id/mission-grants', requirePerm('read', 'project'), (req, res) => {
+    const wf = store.getState().workflows.find((w) => w.id === paramStr(req.params.id));
+    if (!wf) {
+      res.status(404).json({ error: 'Workflow not found' });
+      return;
+    }
+    res.json({ grants: wf.missionGrants ?? [] });
+  });
+
+  router.post('/workflows/:id/mission-grants', requirePerm('tasks:write', 'project'), (req, res) => {
+    const wf = store.getState().workflows.find((w) => w.id === paramStr(req.params.id));
+    if (!wf) {
+      res.status(404).json({ error: 'Workflow not found' });
+      return;
+    }
+    const missionId = str(req.body?.missionId, 80);
+    const mission = store.getState().herdrSessions.find((s) => s.id === missionId);
+    const grant = {
+      id: `gr-${randomUUID().slice(0, 8)}`,
+      missionId,
+      paneId: mission?.paneId ?? '',
+      createdAt: nowIso(),
+    };
+    wf.missionGrants = [...(wf.missionGrants ?? []), grant];
+    store.saveWorkflowState({ workflows: store.getState().workflows });
+    res.status(201).json({ grant });
+  });
+
+  router.delete('/workflows/:id/mission-grants/:grantId', requirePerm('tasks:write', 'project'), (req, res) => {
+    const wf = store.getState().workflows.find((w) => w.id === paramStr(req.params.id));
+    if (!wf) {
+      res.status(404).json({ error: 'Workflow not found' });
+      return;
+    }
+    const gid = paramStr(req.params.grantId);
+    wf.missionGrants = (wf.missionGrants ?? []).filter((g) => g.id !== gid);
+    store.saveWorkflowState({ workflows: store.getState().workflows });
     res.json({ ok: true });
+  });
+
+  router.get('/workflows/n8n/:projectId', requirePerm('read', 'project'), (req, res) => {
+    const projectId = paramStr(req.params.projectId);
+    const drafts = store.getState().workflows.flatMap((w) => w.n8nDrafts ?? []).filter((d) => d.projectId === projectId);
+    res.json({
+      bindings: [{ key: 'manual', label: 'Manual Trigger', testAvailable: true }],
+      authoring: true,
+      generation: true,
+      drafts,
+    });
   });
 
   return router;

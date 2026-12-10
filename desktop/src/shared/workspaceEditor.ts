@@ -1,23 +1,22 @@
 export interface WorkspaceDefinition {
-  root: string;
+  id: string;
   name: string;
-  branch?: string;
+  rootPath: string;
+  projectId?: string;
+  repositoryId?: string;
 }
 
 export interface WorkspaceEntry {
-  name: string;
   path: string;
+  name: string;
   kind: 'file' | 'directory';
   size?: number;
-  language?: string;
 }
 
 export interface WorkspaceText {
   path: string;
-  content: string;
-  language?: string;
-  sizeBytes: number;
-  mtimeMs?: number;
+  text: string;
+  size: number;
   truncated?: boolean;
 }
 
@@ -25,61 +24,50 @@ export interface WorkspaceMatch {
   path: string;
   line: number;
   column?: number;
-  preview: string;
+  text: string;
 }
 
 export interface WorkspaceGitState {
   branch: string;
+  dirty: boolean;
   ahead?: number;
   behind?: number;
-  clean: boolean;
-  modified: string[];
-  untracked: string[];
-  staged: string[];
+  changedFiles: Array<{ path: string; status: string }>;
+}
+
+export interface WorkspaceCommand {
+  id: string;
+  label: string;
+  command: string;
+  args?: string[];
 }
 
 export interface WorkspaceJob {
   id: string;
   command: string;
-  status: 'running' | 'exited' | 'failed';
+  status: 'running' | 'succeeded' | 'failed';
+  output: string;
   exitCode?: number | null;
   startedAt: string;
-  output?: string;
+  finishedAt?: string;
 }
 
-export type WorkspaceCommand =
-  | { action: 'list' }
-  | { action: 'open' }
-  | { action: 'install'; id: string; version?: string }
-  | { action: 'remove'; id: string };
-
 export interface WorkspaceLanguageResult {
-  symbol: string;
-  definitions: Array<{ path: string; line: number; column: number; kind?: string; signature?: string }>;
-  suggestions: string[];
+  suggestions: Array<{ label: string; kind?: string; detail?: string }>;
+  hover?: { contents: string };
 }
 
 export interface WorkspaceEditorBridge {
-  compatibleEditor: (cmd: WorkspaceCommand) => Promise<string>;
-  cloneGitHub: (slug: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
-  currentFolder: () => Promise<WorkspaceDefinition | null>;
-  jobs: () => Promise<WorkspaceJob[]>;
-  run: (command: string) => Promise<WorkspaceJob>;
-  stop: (id: string) => Promise<void>;
-  chooseRepository: () => Promise<string | null>;
-  openFolder: (hint?: string) => Promise<WorkspaceDefinition | null>;
-  list: (path?: string) => Promise<WorkspaceEntry[]>;
-  create: (path: string) => Promise<void>;
-  search: (query: string) => Promise<WorkspaceMatch[]>;
-  read: (path: string) => Promise<WorkspaceText>;
-  save: (file: { path: string; content: string }) => Promise<void>;
-  diff: () => Promise<string>;
-  git: (action: { action: 'status' | 'pull' | 'push' | 'commit'; message?: string }) => Promise<WorkspaceGitState | string>;
-  startShell: (cols: number, rows: number) => Promise<string>;
-  readShell: (id: string) => Promise<string>;
-  writeShell: (id: string, text: string) => Promise<void>;
-  resizeShell: (id: string, cols: number, rows: number) => Promise<void>;
-  closeShell: (id: string) => Promise<void>;
-  definition: (path: string, text: string, line: number, character: number) => Promise<WorkspaceLanguageResult>;
-  suggest: (path: string, text: string, line: number, character: number) => Promise<WorkspaceLanguageResult>;
+  openWorkspace?: (path: string) => Promise<WorkspaceDefinition>;
+  listEntries?: (subdir?: string) => Promise<WorkspaceEntry[]>;
+  readFile?: (path: string) => Promise<WorkspaceText>;
+  writeFile?: (path: string, text: string) => Promise<{ bytes: number }>;
+  search?: (query: string) => Promise<WorkspaceMatch[]>;
+  gitState?: () => Promise<WorkspaceGitState>;
+  complete?: (input: { path: string; source: string; offset: number; prefix: string }) => Promise<WorkspaceLanguageResult>;
+  definitions?: (input: { path: string; line: number; column: number }) => Promise<WorkspaceDefinition[]>;
+  runCommand?: (command: string) => Promise<WorkspaceJob>;
+  writeTerminal?: (sessionId: string, data: string) => Promise<void>;
+  resizeTerminal?: (sessionId: string, cols: number, rows: number) => Promise<void>;
+  onTerminalData?: (listener: (ev: { sessionId: string; chunk: string }) => void) => () => void;
 }

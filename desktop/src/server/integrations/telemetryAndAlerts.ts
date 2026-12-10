@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import type { CommandCenterStore } from '../store';
-import { redactSecrets, validateAndResolveExternalUrl } from '../security';
+import { redactSecrets, validateExternalUrl } from '../security';
+import { safeFetchWithRetry } from './httpClient';
 
 export interface OperationalAlertInput {
   severity: 'info' | 'warning' | 'critical';
@@ -8,155 +8,108 @@ export interface OperationalAlertInput {
   title: string;
   message: string;
   projectId?: string;
-  sessionId?: string;
-  url?: string;
 }
 
-export interface AlertDispatchResult {
-  delivered: string[];
-  errors: string[];
+export interface TelemetrySpanInput {
+  name: string;
+  operation: string;
+  status: 'ok' | 'error';
+  durationMs: number;
+  attributes?: Record<string, string | number | boolean>;
 }
 
 export async function dispatchOperationalAlert(
   store: CommandCenterStore,
-  alert: OperationalAlertInput,
-): Promise<AlertDispatchResult> {
-  const state = store.getState();
+  input: OperationalAlertInput,
+): Promise<{ delivered: string[]; errors: string[] }> {
   const delivered: string[] = [];
   const errors: string[] = [];
-  const allowPrivate = process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true';
+  const state = store.getState();
 
   const slack = state.integrations.find((i) => i.id === 'slack');
-  const slackUrl = slack?.endpointUrl?.trim() || process.env.SLACK_WEBHOOK_URL?.trim();
-  if (slackUrl) {
-    const check = await validateAndResolveExternalUrl(slackUrl, { allowPrivate });
+  if (slack?.endpointUrl) {
+    const check = validateExternalUrl(slack.endpointUrl);
     if (!check.ok) {
       errors.push(`slack: ${check.error}`);
     } else {
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5000);
-        try {
-          const res = await fetch(check.url.toString(), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text: `[${alert.severity.toUpperCase()}] ${redactSecrets(alert.title)} — ${redactSecrets(alert.message)}`,
-            }),
-            redirect: 'error',
-            signal: controller.signal,
-          });
-          if (res.ok) delivered.push('slack');
-          else errors.push(`slack: HTTP ${res.status}`);
-        } finally {
-          clearTimeout(timer);
-        }
-      } catch (err) {
-        errors.push(`slack: ${redactSecrets(err instanceof Error ? err.message : 'Network error')}`);
-      }
+      const secret = store.getIntegrationSecret('slack');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (secret) headers.Authorization = `Bearer ${secret}`;
+      const res = await safeFetchWithRetry(slack.endpointUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          text: `[${input.severity.toUpperCase()}] ${redactSecrets(input.title)}: ${redactSecrets(input.message)}`,
+        }),
+        timeoutMs: 5_000,
+        maxRetries: 0,
+      });
+      if (res.ok) delivered.push('slack');
+      else errors.push(`slack: ${res.error || `HTTP ${res.status}`}`);
     }
   }
 
   return { delivered, errors };
 }
 
-export interface EmitOtelSpanInput {
-  name: string;
-  operation: string;
-  projectId?: string;
-  verticalId?: string;
-  agentId?: string;
-  status: 'ok' | 'error' | 'blocked';
-  durationMs: number;
-  errorMessage?: string;
-  attributes?: Record<string, string | number | boolean>;
-}
-
 export async function emitOtelSpan(
   store: CommandCenterStore,
-  input: EmitOtelSpanInput,
+  input: TelemetrySpanInput,
 ): Promise<{ exported: boolean; error?: string }> {
   const state = store.getState();
-  const spanId = randomUUID().slice(0, 16);
-  const traceId = randomUUID().replace(/-/g, '');
   state.telemetrySpans.unshift({
-    id: `otel-${spanId.slice(0, 8)}`,
-    spanId,
-    traceId,
+    id: `spn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     name: input.name,
-    component: input.operation,
+    operation: input.operation,
     status: input.status,
-    startedAt: new Date().toISOString(),
-    endedAt: new Date().toISOString(),
-    durationMs: Math.max(0, Math.round(input.durationMs)),
-    attributes: {
-      ...(input.attributes ?? {}),
-      ...(input.projectId ? { projectId: input.projectId } : {}),
-      ...(input.verticalId ? { verticalId: input.verticalId } : {}),
-      ...(input.agentId ? { agentId: input.agentId } : {}),
-      ...(input.errorMessage ? { error: redactSecrets(input.errorMessage).slice(0, 240) } : {}),
-    },
+    durationMs: input.durationMs,
+    attributes: input.attributes,
+    timestamp: new Date().toISOString(),
   });
-  if (state.telemetrySpans.length > 200) {
-    state.telemetrySpans.length = 200;
+  if (state.telemetrySpans.length > 500) {
+    state.telemetrySpans.length = 500;
   }
 
-  const endpoint = store.getOtlpEndpoint()?.trim();
+  const endpoint = store.getOtlpEndpoint();
   if (!endpoint) {
     return { exported: false };
   }
 
-  const allowPrivate = process.env.AUTCIR_ALLOW_PRIVATE_URLS === 'true';
-  const check = await validateAndResolveExternalUrl(endpoint, { allowPrivate });
+  const check = validateExternalUrl(endpoint);
   if (!check.ok) {
     return { exported: false, error: check.error };
   }
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      const authHeader = store.getOtlpAuthHeader();
-      if (authHeader) headers.Authorization = authHeader;
-      const res = await fetch(check.url.toString(), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          resourceSpans: [
+  const authHeader = store.getOtlpAuthHeader();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (authHeader) headers.Authorization = authHeader;
+
+  const res = await safeFetchWithRetry(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      resourceSpans: [
+        {
+          scopeSpans: [
             {
-              scopeSpans: [
+              spans: [
                 {
-                  spans: [
-                    {
-                      traceId,
-                      spanId,
-                      name: input.name,
-                      kind: 1,
-                      status: { code: input.status === 'ok' ? 1 : 2 },
-                    },
-                  ],
+                  name: input.name,
+                  kind: 1,
+                  attributes: Object.entries(input.attributes ?? {}).map(([k, v]) => ({
+                    key: k,
+                    value: typeof v === 'number' ? { intValue: v } : typeof v === 'boolean' ? { boolValue: v } : { stringValue: String(v) },
+                  })),
                 },
               ],
             },
           ],
-        }),
-        redirect: 'error',
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        return { exported: false, error: `OTLP HTTP ${res.status}` };
-      }
-      return { exported: true };
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch (err) {
-    return {
-      exported: false,
-      error: redactSecrets(err instanceof Error ? err.message : 'OTLP export failed'),
-    };
-  }
+        },
+      ],
+    }),
+    timeoutMs: 5_000,
+    maxRetries: 0,
+  });
+
+  return res.ok ? { exported: true } : { exported: false, error: res.error || `HTTP ${res.status}` };
 }

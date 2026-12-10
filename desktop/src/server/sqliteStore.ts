@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { SessionRecord, SessionStorageBackend } from './security';
 
 export interface BrainToolTrace {
   id: string;
@@ -10,16 +12,6 @@ export interface BrainToolTrace {
   durationMs?: number;
   summary: string;
   detail?: string;
-}
-
-export interface BrainDiffHunk {
-  id: string;
-  filePath: string;
-  summary: string;
-  before: string;
-  after: string;
-  status: 'pending' | 'accepted' | 'rejected';
-  checkpointId?: string;
 }
 
 export interface BrainArtifact {
@@ -35,30 +27,35 @@ export interface BrainArtifact {
     comment?: string;
     status: 'pending' | 'approved' | 'running' | 'done';
   }>;
-  diffs?: BrainDiffHunk[];
-}
-
-export interface BrainTurnMetrics {
-  durationMs?: number;
-  inputTokens?: number;
-  outputTokens?: number;
-  provider?: string;
-  toolRounds?: number;
+  diffs?: Array<{
+    id: string;
+    filePath: string;
+    summary: string;
+    before: string;
+    after: string;
+    status: 'pending' | 'accepted' | 'rejected';
+    checkpointId?: string;
+  }>;
 }
 
 export interface RichBrainTurn {
   id: string;
   sessionId: string;
-  projectId?: string;
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'system';
   content: string;
   thinking?: string;
-  toolCalls: BrainToolTrace[];
-  artifacts: BrainArtifact[];
-  model?: string;
+  toolTraces?: BrainToolTrace[];
+  artifacts?: BrainArtifact[];
+  metrics?: {
+    durationMs?: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    provider?: string;
+    toolRounds?: number;
+  };
+  checkpointId?: string;
+  projectId?: string;
   verticalId?: string;
-  attachments?: Array<{ name: string; mimeType: string; sizeBytes: number }>;
-  metrics?: BrainTurnMetrics;
   createdAt: string;
 }
 
@@ -78,7 +75,7 @@ export interface BrainCheckpoint {
   createdAt: string;
 }
 
-export interface BrainSessionSummaryRow {
+export interface ConversationSummaryRow {
   sessionId: string;
   lastTurnAt: string;
   turnCount: number;
@@ -88,55 +85,43 @@ export interface BrainSessionSummaryRow {
   projectId?: string;
 }
 
-export class KeplerSqliteAdapter {
+export class KeplerSqliteAdapter implements SessionStorageBackend {
+  readonly engine: 'sqlite-wal' | 'json-fallback' = 'sqlite-wal';
   readonly dbPath: string;
   private readonly db: DatabaseSync;
-  private closed = false;
 
   constructor(dbPath: string) {
     this.dbPath = dbPath;
-    mkdirSync(dirname(dbPath), { recursive: true });
+    if (dbPath !== ':memory:') {
+      mkdirSync(dirname(dbPath), { recursive: true });
+    }
     this.db = new DatabaseSync(dbPath);
+    this.initSchema();
+  }
+
+  private initSchema(): void {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
-      PRAGMA busy_timeout = 5000;
-
-      CREATE TABLE IF NOT EXISTS auth_sessions (
-        token TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        expires_at TEXT NOT NULL
-      );
 
       CREATE TABLE IF NOT EXISTS brain_turns (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        id TEXT NOT NULL UNIQUE,
+        id TEXT PRIMARY KEY,
         session_id TEXT NOT NULL,
-        project_id TEXT,
         role TEXT NOT NULL,
         content TEXT NOT NULL,
         thinking TEXT,
-        tool_calls_json TEXT NOT NULL,
-        artifacts_json TEXT NOT NULL,
-        model TEXT,
-        vertical_id TEXT,
-        attachments_json TEXT,
+        tool_traces_json TEXT,
+        artifacts_json TEXT,
         metrics_json TEXT,
+        checkpoint_id TEXT,
+        project_id TEXT,
+        vertical_id TEXT,
         created_at TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS idx_brain_turns_session_seq ON brain_turns (session_id, seq);
-
-      CREATE TABLE IF NOT EXISTS brain_conversation_meta (
-        session_id TEXT PRIMARY KEY,
-        title TEXT,
-        pinned INTEGER NOT NULL DEFAULT 0,
-        archived INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL
-      );
+      CREATE INDEX IF NOT EXISTS idx_brain_turns_session_created ON brain_turns(session_id, created_at);
 
       CREATE TABLE IF NOT EXISTS brain_checkpoints (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        id TEXT NOT NULL UNIQUE,
+        id TEXT PRIMARY KEY,
         session_id TEXT NOT NULL,
         turn_id TEXT,
         project_id TEXT,
@@ -144,304 +129,221 @@ export class KeplerSqliteAdapter {
         files_json TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS idx_brain_checkpoints_session ON brain_checkpoints (session_id, seq);
+      CREATE INDEX IF NOT EXISTS idx_brain_checkpoints_session ON brain_checkpoints(session_id, created_at);
 
-      CREATE TABLE IF NOT EXISTS kv_meta (
+      CREATE TABLE IF NOT EXISTS brain_conversations (
+        session_id TEXT PRIMARY KEY,
+        title TEXT,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        archived INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+
+      CREATE TABLE IF NOT EXISTS kv_store (
         key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       );
     `);
   }
 
-  private safeJson<T>(raw: unknown, fallback: T): T {
-    if (typeof raw !== 'string' || !raw) return fallback;
-    try {
-      return JSON.parse(raw) as T;
-    } catch {
-      return fallback;
-    }
-  }
-
-  saveSession(token: string, userId: string, expiresAt: string): void {
-    if (this.closed) return;
+  saveStateBlob(key: string, value: string): void {
     this.db
-      .prepare('INSERT OR REPLACE INTO auth_sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
-      .run(token, userId, expiresAt);
+      .prepare(
+        `INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .run(key, value, new Date().toISOString());
   }
 
-  getSession(token: string): { token: string; userId: string; expiresAt: string } | null {
-    if (this.closed) return null;
+  loadStateBlob(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM kv_store WHERE key = ?').get(key) as
+      | { value?: string }
+      | undefined;
+    return typeof row?.value === 'string' ? row.value : null;
+  }
+
+  saveAuthSession(session: SessionRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO auth_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, created_at = excluded.created_at, expires_at = excluded.expires_at`,
+      )
+      .run(session.token, session.userId, session.createdAt, session.expiresAt);
+  }
+
+  getAuthSession(token: string): SessionRecord | null {
     const row = this.db
-      .prepare('SELECT token, user_id, expires_at FROM auth_sessions WHERE token = ?')
-      .get(token) as { token: string; user_id: string; expires_at: string } | undefined;
+      .prepare('SELECT token, user_id, created_at, expires_at FROM auth_sessions WHERE token = ?')
+      .get(token) as
+      | { token: string; user_id: string; created_at: number; expires_at: number }
+      | undefined;
     if (!row) return null;
-    return { token: row.token, userId: row.user_id, expiresAt: row.expires_at };
+    return {
+      token: row.token,
+      userId: row.user_id,
+      createdAt: Number(row.created_at),
+      expiresAt: Number(row.expires_at),
+    };
   }
 
-  deleteSession(token: string): void {
-    if (this.closed) return;
+  deleteAuthSession(token: string): void {
     this.db.prepare('DELETE FROM auth_sessions WHERE token = ?').run(token);
   }
 
-  deleteSessionsForUser(userId: string): void {
-    if (this.closed) return;
+  deleteAuthSessionsForUser(userId: string): void {
     this.db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId);
   }
 
   saveBrainTurn(turn: RichBrainTurn): void {
-    if (this.closed) return;
     this.db
       .prepare(
         `INSERT INTO brain_turns (
-          id, session_id, project_id, role, content, thinking,
-          tool_calls_json, artifacts_json, model, vertical_id,
-          attachments_json, metrics_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          id, session_id, role, content, thinking, tool_traces_json, artifacts_json, metrics_json, checkpoint_id, project_id, vertical_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           content = excluded.content,
           thinking = excluded.thinking,
-          tool_calls_json = excluded.tool_calls_json,
+          tool_traces_json = excluded.tool_traces_json,
           artifacts_json = excluded.artifacts_json,
-          model = excluded.model,
-          vertical_id = excluded.vertical_id,
-          metrics_json = excluded.metrics_json`,
+          metrics_json = excluded.metrics_json,
+          checkpoint_id = excluded.checkpoint_id,
+          project_id = excluded.project_id,
+          vertical_id = excluded.vertical_id`,
       )
       .run(
         turn.id,
         turn.sessionId,
-        turn.projectId ?? null,
         turn.role,
         turn.content,
         turn.thinking ?? null,
-        JSON.stringify(turn.toolCalls ?? []),
-        JSON.stringify(turn.artifacts ?? []),
-        turn.model ?? null,
-        turn.verticalId ?? null,
-        turn.attachments ? JSON.stringify(turn.attachments) : null,
+        turn.toolTraces ? JSON.stringify(turn.toolTraces) : null,
+        turn.artifacts ? JSON.stringify(turn.artifacts) : null,
         turn.metrics ? JSON.stringify(turn.metrics) : null,
+        turn.checkpointId ?? null,
+        turn.projectId ?? null,
+        turn.verticalId ?? null,
         turn.createdAt,
       );
   }
 
   private mapTurnRow(row: Record<string, unknown>): RichBrainTurn {
+    const parseJson = <T>(raw: unknown): T | undefined => {
+      if (typeof raw !== 'string' || !raw) return undefined;
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        return undefined;
+      }
+    };
     return {
       id: String(row.id),
       sessionId: String(row.session_id),
-      projectId: typeof row.project_id === 'string' && row.project_id ? row.project_id : undefined,
-      role: row.role === 'user' ? 'user' : 'assistant',
+      role: row.role as RichBrainTurn['role'],
       content: String(row.content ?? ''),
-      thinking: typeof row.thinking === 'string' && row.thinking ? row.thinking : undefined,
-      toolCalls: this.safeJson<BrainToolTrace[]>(row.tool_calls_json, []),
-      artifacts: this.safeJson<BrainArtifact[]>(row.artifacts_json, []),
-      model: typeof row.model === 'string' && row.model ? row.model : undefined,
-      verticalId: typeof row.vertical_id === 'string' && row.vertical_id ? row.vertical_id : undefined,
-      attachments: this.safeJson<RichBrainTurn['attachments']>(row.attachments_json, undefined),
-      metrics: this.safeJson<BrainTurnMetrics | undefined>(row.metrics_json, undefined),
+      thinking: typeof row.thinking === 'string' ? row.thinking : undefined,
+      toolTraces: parseJson<BrainToolTrace[]>(row.tool_traces_json),
+      artifacts: parseJson<BrainArtifact[]>(row.artifacts_json),
+      metrics: parseJson<RichBrainTurn['metrics']>(row.metrics_json),
+      checkpointId: typeof row.checkpoint_id === 'string' ? row.checkpoint_id : undefined,
+      projectId: typeof row.project_id === 'string' ? row.project_id : undefined,
+      verticalId: typeof row.vertical_id === 'string' ? row.vertical_id : undefined,
       createdAt: String(row.created_at),
     };
   }
 
   listBrainTurns(sessionId: string): RichBrainTurn[] {
-    if (this.closed) return [];
     const rows = this.db
-      .prepare('SELECT * FROM brain_turns WHERE session_id = ? ORDER BY seq ASC')
+      .prepare('SELECT * FROM brain_turns WHERE session_id = ? ORDER BY created_at ASC, rowid ASC')
       .all(sessionId) as Array<Record<string, unknown>>;
-    return rows.map((row) => this.mapTurnRow(row));
+    return rows.map((r) => this.mapTurnRow(r));
   }
 
-  deleteBrainTurnsAfter(sessionId: string, turnId: string): number {
-    if (this.closed) return 0;
-    const anchor = this.db
-      .prepare('SELECT seq FROM brain_turns WHERE session_id = ? AND id = ?')
-      .get(sessionId, turnId) as { seq: number } | undefined;
-    if (!anchor) return 0;
-    const res = this.db
-      .prepare('DELETE FROM brain_turns WHERE session_id = ? AND seq >= ?')
-      .run(sessionId, anchor.seq);
-    return Number(res.changes ?? 0);
+  deleteBrainTurnsAfter(sessionId: string, turnIdOrCreatedAt: string): number {
+    const byId = this.db
+      .prepare('SELECT rowid, created_at FROM brain_turns WHERE session_id = ? AND id = ?')
+      .get(sessionId, turnIdOrCreatedAt) as { rowid?: number; created_at?: string } | undefined;
+    if (byId && typeof byId.rowid === 'number') {
+      const info = this.db
+        .prepare('DELETE FROM brain_turns WHERE session_id = ? AND rowid > ?')
+        .run(sessionId, byId.rowid);
+      return Number(info.changes ?? 0);
+    }
+    const info = this.db
+      .prepare('DELETE FROM brain_turns WHERE session_id = ? AND created_at > ?')
+      .run(sessionId, turnIdOrCreatedAt);
+    return Number(info.changes ?? 0);
   }
 
-  upsertConversationMeta(
-    sessionId: string,
-    patch: { title?: string; pinned?: boolean; archived?: boolean },
-  ): void {
-    if (this.closed) return;
-    const existing = this.db
-      .prepare('SELECT title, pinned, archived FROM brain_conversation_meta WHERE session_id = ?')
-      .get(sessionId) as { title: string | null; pinned: number; archived: number } | undefined;
-    const title = patch.title !== undefined ? patch.title : (existing?.title ?? null);
-    const pinned = patch.pinned !== undefined ? (patch.pinned ? 1 : 0) : (existing?.pinned ?? 0);
-    const archived = patch.archived !== undefined ? (patch.archived ? 1 : 0) : (existing?.archived ?? 0);
+  saveCheckpoint(cp: BrainCheckpoint): void {
     this.db
       .prepare(
-        `INSERT INTO brain_conversation_meta (session_id, title, pinned, archived, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(session_id) DO UPDATE SET
-           title = excluded.title,
-           pinned = excluded.pinned,
-           archived = excluded.archived,
-           updated_at = excluded.updated_at`,
-      )
-      .run(sessionId, title, pinned, archived, new Date().toISOString());
-  }
-
-  deleteConversation(sessionId: string): void {
-    if (this.closed) return;
-    this.db.prepare('DELETE FROM brain_turns WHERE session_id = ?').run(sessionId);
-    this.db.prepare('DELETE FROM brain_checkpoints WHERE session_id = ?').run(sessionId);
-    this.db.prepare('DELETE FROM brain_conversation_meta WHERE session_id = ?').run(sessionId);
-  }
-
-  forkConversation(sourceSessionId: string, newSessionId: string, title?: string): number {
-    if (this.closed) return 0;
-    const turns = this.listBrainTurns(sourceSessionId);
-    for (const turn of turns) {
-      this.saveBrainTurn({
-        ...turn,
-        id: `${turn.id}-fork-${Math.random().toString(36).slice(2, 7)}`,
-        sessionId: newSessionId,
-      });
-    }
-    if (title) {
-      this.upsertConversationMeta(newSessionId, { title, pinned: false, archived: false });
-    }
-    return turns.length;
-  }
-
-  listBrainSessionIds(limit = 60): BrainSessionSummaryRow[] {
-    if (this.closed) return [];
-    const rows = this.db
-      .prepare(
-        `SELECT
-           t.session_id AS session_id,
-           MAX(t.created_at) AS last_turn_at,
-           COUNT(*) AS turn_count,
-           MAX(t.project_id) AS project_id,
-           (SELECT content FROM brain_turns t2 WHERE t2.session_id = t.session_id ORDER BY t2.seq ASC LIMIT 1) AS first_content,
-           m.title AS title,
-           COALESCE(m.pinned, 0) AS pinned,
-           COALESCE(m.archived, 0) AS archived
-         FROM brain_turns t
-         LEFT JOIN brain_conversation_meta m ON m.session_id = t.session_id
-         GROUP BY t.session_id
-         HAVING archived = 0
-         ORDER BY pinned DESC, last_turn_at DESC
-         LIMIT ?`,
-      )
-      .all(Math.max(1, limit)) as Array<Record<string, unknown>>;
-
-    return rows.map((r) => ({
-      sessionId: String(r.session_id),
-      lastTurnAt: String(r.last_turn_at ?? ''),
-      turnCount: Number(r.turn_count ?? 0),
-      preview: String(r.first_content ?? '').replace(/\s+/g, ' ').trim().slice(0, 140),
-      title: typeof r.title === 'string' && r.title ? r.title : undefined,
-      pinned: Number(r.pinned ?? 0) === 1,
-      projectId: typeof r.project_id === 'string' && r.project_id ? r.project_id : undefined,
-    }));
-  }
-
-  searchBrainConversations(query: string, limit = 30): BrainSessionSummaryRow[] {
-    if (this.closed) return [];
-    const q = query.trim().toLowerCase();
-    const all = this.listBrainSessionIds(200);
-    if (!q) return all.slice(0, limit);
-    const matchedIds = new Set<string>();
-    const rows = this.db
-      .prepare('SELECT DISTINCT session_id FROM brain_turns WHERE LOWER(content) LIKE ? LIMIT ?')
-      .all(`%${q}%`, Math.max(1, limit * 2)) as Array<{ session_id: string }>;
-    for (const r of rows) matchedIds.add(r.session_id);
-    return all
-      .filter((s) => matchedIds.has(s.sessionId) || (s.title ?? '').toLowerCase().includes(q) || s.preview.toLowerCase().includes(q))
-      .slice(0, limit);
-  }
-
-  saveCheckpoint(checkpoint: BrainCheckpoint): void {
-    if (this.closed) return;
-    this.db
-      .prepare(
-        `INSERT OR REPLACE INTO brain_checkpoints (id, session_id, turn_id, project_id, label, files_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO brain_checkpoints (id, session_id, turn_id, project_id, label, files_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET label = excluded.label, files_json = excluded.files_json`,
       )
       .run(
-        checkpoint.id,
-        checkpoint.sessionId,
-        checkpoint.turnId ?? null,
-        checkpoint.projectId ?? null,
-        checkpoint.label,
-        JSON.stringify(checkpoint.files ?? []),
-        checkpoint.createdAt,
+        cp.id,
+        cp.sessionId,
+        cp.turnId ?? null,
+        cp.projectId ?? null,
+        cp.label,
+        JSON.stringify(cp.files),
+        cp.createdAt,
       );
   }
 
   getCheckpoint(checkpointId: string): BrainCheckpoint | null {
-    if (this.closed) return null;
     const row = this.db
       .prepare('SELECT * FROM brain_checkpoints WHERE id = ?')
       .get(checkpointId) as Record<string, unknown> | undefined;
     if (!row) return null;
+    let files: CheckpointFileSnapshot[] = [];
+    try {
+      files = JSON.parse(String(row.files_json || '[]')) as CheckpointFileSnapshot[];
+    } catch {
+      files = [];
+    }
     return {
       id: String(row.id),
       sessionId: String(row.session_id),
-      turnId: typeof row.turn_id === 'string' && row.turn_id ? row.turn_id : undefined,
-      projectId: typeof row.project_id === 'string' && row.project_id ? row.project_id : undefined,
+      turnId: typeof row.turn_id === 'string' ? row.turn_id : undefined,
+      projectId: typeof row.project_id === 'string' ? row.project_id : undefined,
       label: String(row.label),
-      files: this.safeJson<CheckpointFileSnapshot[]>(row.files_json, []),
+      files,
       createdAt: String(row.created_at),
     };
   }
 
   listCheckpoints(sessionId: string): BrainCheckpoint[] {
-    if (this.closed) return [];
     const rows = this.db
-      .prepare('SELECT * FROM brain_checkpoints WHERE session_id = ? ORDER BY seq DESC')
+      .prepare('SELECT * FROM brain_checkpoints WHERE session_id = ? ORDER BY created_at DESC, rowid DESC')
       .all(sessionId) as Array<Record<string, unknown>>;
-    return rows.map((row) => ({
-      id: String(row.id),
-      sessionId: String(row.session_id),
-      turnId: typeof row.turn_id === 'string' && row.turn_id ? row.turn_id : undefined,
-      projectId: typeof row.project_id === 'string' && row.project_id ? row.project_id : undefined,
-      label: String(row.label),
-      files: this.safeJson<CheckpointFileSnapshot[]>(row.files_json, []),
-      createdAt: String(row.created_at),
-    }));
-  }
-
-  updateArtifactHunkStatus(params: {
-    sessionId?: string;
-    turnId?: string;
-    artifactId?: string;
-    hunkId: string;
-    status: 'pending' | 'accepted' | 'rejected';
-    checkpointId?: string;
-  }): boolean {
-    if (this.closed) return false;
-    const rows = params.turnId
-      ? (this.db.prepare('SELECT * FROM brain_turns WHERE id = ?').all(params.turnId) as Array<Record<string, unknown>>)
-      : params.sessionId
-        ? (this.db.prepare('SELECT * FROM brain_turns WHERE session_id = ? ORDER BY seq DESC').all(params.sessionId) as Array<Record<string, unknown>>)
-        : (this.db.prepare('SELECT * FROM brain_turns ORDER BY seq DESC LIMIT 40').all() as Array<Record<string, unknown>>);
-
-    for (const row of rows) {
-      const turn = this.mapTurnRow(row);
-      let modified = false;
-      for (const art of turn.artifacts) {
-        if (params.artifactId && art.id !== params.artifactId) continue;
-        if (!art.diffs) continue;
-        for (const diff of art.diffs) {
-          if (diff.id === params.hunkId) {
-            diff.status = params.status;
-            if (params.checkpointId) diff.checkpointId = params.checkpointId;
-            modified = true;
-          }
-        }
+    return rows.map((row) => {
+      let files: CheckpointFileSnapshot[] = [];
+      try {
+        files = JSON.parse(String(row.files_json || '[]')) as CheckpointFileSnapshot[];
+      } catch {
+        files = [];
       }
-      if (modified) {
-        this.saveBrainTurn(turn);
-        return true;
-      }
-    }
-    return false;
+      return {
+        id: String(row.id),
+        sessionId: String(row.session_id),
+        turnId: typeof row.turn_id === 'string' ? row.turn_id : undefined,
+        projectId: typeof row.project_id === 'string' ? row.project_id : undefined,
+        label: String(row.label),
+        files,
+        createdAt: String(row.created_at),
+      };
+    });
   }
 
   getSessionTelemetry(sessionId: string): {
@@ -460,9 +362,8 @@ export class KeplerSqliteAdapter {
     let totalOutputTokens = 0;
     let totalDurationMs = 0;
     const providers = new Set<string>();
-
     for (const turn of turns) {
-      toolCallCount += turn.toolCalls?.length ?? 0;
+      if (turn.toolTraces) toolCallCount += turn.toolTraces.length;
       if (turn.metrics) {
         totalInputTokens += turn.metrics.inputTokens ?? 0;
         totalOutputTokens += turn.metrics.outputTokens ?? 0;
@@ -470,11 +371,9 @@ export class KeplerSqliteAdapter {
         if (turn.metrics.provider) providers.add(turn.metrics.provider);
       }
     }
-
     const estimatedCostUsd = Number(
-      ((totalInputTokens * 0.0000015) + (totalOutputTokens * 0.000006)).toFixed(6),
+      ((totalInputTokens / 1_000_000) * 1.25 + (totalOutputTokens / 1_000_000) * 5.0).toFixed(4),
     );
-
     return {
       sessionId,
       turnCount: turns.length,
@@ -487,19 +386,174 @@ export class KeplerSqliteAdapter {
     };
   }
 
+  updateArtifactHunkStatus(opts: {
+    sessionId?: string;
+    turnId?: string;
+    artifactId?: string;
+    hunkId: string;
+    status: 'pending' | 'accepted' | 'rejected';
+    checkpointId?: string;
+  }): boolean {
+    const query = opts.turnId
+      ? this.db.prepare('SELECT id, artifacts_json FROM brain_turns WHERE id = ?').all(opts.turnId)
+      : opts.sessionId
+        ? this.db.prepare('SELECT id, artifacts_json FROM brain_turns WHERE session_id = ?').all(opts.sessionId)
+        : this.db.prepare('SELECT id, artifacts_json FROM brain_turns WHERE artifacts_json IS NOT NULL').all();
+
+    let updated = false;
+    for (const row of query as Array<{ id: string; artifacts_json?: string }>) {
+      if (!row.artifacts_json) continue;
+      let artifacts: BrainArtifact[];
+      try {
+        artifacts = JSON.parse(row.artifacts_json) as BrainArtifact[];
+      } catch {
+        continue;
+      }
+      let touched = false;
+      for (const art of artifacts) {
+        if (opts.artifactId && art.id !== opts.artifactId) continue;
+        for (const diff of art.diffs ?? []) {
+          if (diff.id === opts.hunkId) {
+            diff.status = opts.status;
+            if (opts.checkpointId) diff.checkpointId = opts.checkpointId;
+            touched = true;
+            updated = true;
+          }
+        }
+      }
+      if (touched) {
+        this.db.prepare('UPDATE brain_turns SET artifacts_json = ? WHERE id = ?').run(JSON.stringify(artifacts), row.id);
+      }
+    }
+    return updated;
+  }
+
+  listBrainSessionIds(limit = 60): ConversationSummaryRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT
+           t.session_id AS session_id,
+           MAX(t.created_at) AS last_turn_at,
+           COUNT(*) AS turn_count,
+           (SELECT content FROM brain_turns t2 WHERE t2.session_id = t.session_id ORDER BY t2.created_at ASC LIMIT 1) AS first_content,
+           (SELECT project_id FROM brain_turns t3 WHERE t3.session_id = t.session_id AND t3.project_id IS NOT NULL LIMIT 1) AS project_id,
+           c.title AS title,
+           COALESCE(c.pinned, 0) AS pinned,
+           COALESCE(c.archived, 0) AS archived
+         FROM brain_turns t
+         LEFT JOIN brain_conversations c ON c.session_id = t.session_id
+         GROUP BY t.session_id
+         HAVING archived = 0
+         ORDER BY pinned DESC, last_turn_at DESC
+         LIMIT ?`,
+      )
+      .all(Math.max(1, limit)) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => ({
+      sessionId: String(r.session_id),
+      lastTurnAt: String(r.last_turn_at),
+      turnCount: Number(r.turn_count ?? 0),
+      preview: String(r.first_content ?? '').slice(0, 140),
+      title: typeof r.title === 'string' && r.title ? r.title : undefined,
+      pinned: Number(r.pinned ?? 0) === 1,
+      projectId: typeof r.project_id === 'string' ? r.project_id : undefined,
+    }));
+  }
+
+  searchBrainConversations(query: string, limit = 30): ConversationSummaryRow[] {
+    if (!query.trim()) return this.listBrainSessionIds(limit);
+    const needle = `%${query.trim().toLowerCase()}%`;
+    const rows = this.db
+      .prepare(
+        `SELECT
+           t.session_id AS session_id,
+           MAX(t.created_at) AS last_turn_at,
+           COUNT(*) AS turn_count,
+           MAX(CASE WHEN LOWER(t.content) LIKE ? THEN t.content ELSE '' END) AS matched_content,
+           (SELECT project_id FROM brain_turns t3 WHERE t3.session_id = t.session_id AND t3.project_id IS NOT NULL LIMIT 1) AS project_id,
+           c.title AS title,
+           COALESCE(c.pinned, 0) AS pinned,
+           COALESCE(c.archived, 0) AS archived
+         FROM brain_turns t
+         LEFT JOIN brain_conversations c ON c.session_id = t.session_id
+         WHERE COALESCE(c.archived, 0) = 0
+           AND (LOWER(t.content) LIKE ? OR LOWER(COALESCE(c.title, '')) LIKE ?)
+         GROUP BY t.session_id
+         ORDER BY pinned DESC, last_turn_at DESC
+         LIMIT ?`,
+      )
+      .all(needle, needle, needle, Math.max(1, limit)) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => ({
+      sessionId: String(r.session_id),
+      lastTurnAt: String(r.last_turn_at),
+      turnCount: Number(r.turn_count ?? 0),
+      preview: String(r.matched_content || '').slice(0, 140),
+      title: typeof r.title === 'string' && r.title ? r.title : undefined,
+      pinned: Number(r.pinned ?? 0) === 1,
+      projectId: typeof r.project_id === 'string' ? r.project_id : undefined,
+    }));
+  }
+
+  upsertConversationMeta(
+    sessionId: string,
+    meta: { title?: string; pinned?: boolean; archived?: boolean },
+  ): void {
+    const existing = this.db
+      .prepare('SELECT title, pinned, archived FROM brain_conversations WHERE session_id = ?')
+      .get(sessionId) as { title?: string; pinned?: number; archived?: number } | undefined;
+    const title = meta.title !== undefined ? meta.title : existing?.title ?? null;
+    const pinned = meta.pinned !== undefined ? (meta.pinned ? 1 : 0) : Number(existing?.pinned ?? 0);
+    const archived = meta.archived !== undefined ? (meta.archived ? 1 : 0) : Number(existing?.archived ?? 0);
+    this.db
+      .prepare(
+        `INSERT INTO brain_conversations (session_id, title, pinned, archived, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           title = excluded.title,
+           pinned = excluded.pinned,
+           archived = excluded.archived,
+           updated_at = excluded.updated_at`,
+      )
+      .run(sessionId, title, pinned, archived, new Date().toISOString());
+  }
+
+  deleteConversation(sessionId: string): void {
+    this.db.prepare('DELETE FROM brain_turns WHERE session_id = ?').run(sessionId);
+    this.db.prepare('DELETE FROM brain_checkpoints WHERE session_id = ?').run(sessionId);
+    this.db.prepare('DELETE FROM brain_conversations WHERE session_id = ?').run(sessionId);
+  }
+
+  forkConversation(sourceSessionId: string, newSessionId?: string, title?: string): number {
+    const targetId = newSessionId || `stream-${randomUUID().slice(0, 10)}`;
+    const turns = this.listBrainTurns(sourceSessionId);
+    for (const turn of turns) {
+      this.saveBrainTurn({
+        ...turn,
+        id: `trn-${randomUUID().slice(0, 10)}`,
+        sessionId: targetId,
+      });
+    }
+    const resolvedTitle = title?.trim() || `Fork of ${sourceSessionId}`;
+    this.upsertConversationMeta(targetId, { title: resolvedTitle, pinned: false, archived: false });
+    return turns.length;
+  }
+
   getStreamTurnsCount(): number {
-    if (this.closed) return 0;
-    const row = this.db.prepare('SELECT COUNT(*) AS cnt FROM brain_turns').get() as { cnt: number } | undefined;
+    const row = this.db.prepare('SELECT COUNT(*) AS cnt FROM brain_turns').get() as { cnt?: number } | undefined;
     return Number(row?.cnt ?? 0);
   }
 
+  getStats(): { engine: 'sqlite-wal'; dbPath: string; auditRows: number; streamTurns: number } {
+    return {
+      engine: this.engine,
+      dbPath: this.dbPath,
+      auditRows: 0,
+      streamTurns: this.getStreamTurnsCount(),
+    };
+  }
+
   close(): void {
-    if (this.closed) return;
-    this.closed = true;
-    try {
-      this.db.close();
-    } catch {
-      // Ignore already-closed sqlite handle
-    }
+    this.db.close();
   }
 }

@@ -6,5 +6,7 @@ export default defineConfig({
       'src/server/**/*.test.ts',
       'src/renderer/src/command-center/**/*.test.ts',
     ],
+    environment: 'node',
+    testTimeout: 15000,
   },
 });

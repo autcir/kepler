@@ -1,57 +1,57 @@
-export interface BrowserReviewEvidence {
-  id: string;
-  sessionId?: string;
+export interface WorkspaceBrowserState {
   url: string;
   title?: string;
-  context?: string;
-  capturedAt: string;
-  screenshotDataUrl?: string;
-  filePath?: string;
-  fileName?: string;
-  notes?: string;
-}
-
-export interface WorkspaceBrowserState {
-  visible: boolean;
-  url: string;
-  title: string;
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
-  agentActive?: boolean;
-  lastError?: string;
-  evidence?: BrowserReviewEvidence[];
+  error: string | null;
+}
+
+export interface BrowserReviewEvidence {
+  id: string;
+  url: string;
+  title?: string;
+  capturedAt: string;
+  screenshotDataUrl?: string;
+  consoleErrors?: string[];
+  notes?: string;
 }
 
 export interface WorkspaceBrowserBridge {
-  layout: (bounds: { x: number; y: number; width: number; height: number; visible: boolean }) => Promise<void>;
-  navigate: (url: string) => Promise<void>;
-  action: (action: 'back' | 'forward' | 'reload' | 'stop') => Promise<void>;
-  saveEvidence: (id: string, context?: string) => Promise<BrowserReviewEvidence | null>;
-  listEvidence: (id: string) => Promise<BrowserReviewEvidence[]>;
-  revealEvidence: (id: string, file: string) => Promise<void>;
-  selection: () => Promise<string>;
-  enableAgent: () => Promise<void>;
-  disableAgent: () => Promise<void>;
-  close: () => Promise<void>;
-  onState: (callback: (state: WorkspaceBrowserState) => void) => () => void;
+  getState: () => Promise<WorkspaceBrowserState>;
+  navigate: (url: string) => Promise<WorkspaceBrowserState>;
+  goBack: () => Promise<WorkspaceBrowserState>;
+  goForward: () => Promise<WorkspaceBrowserState>;
+  reload: () => Promise<WorkspaceBrowserState>;
+  stop: () => Promise<WorkspaceBrowserState>;
+  setBounds: (bounds: { x: number; y: number; width: number; height: number; visible: boolean }) => Promise<void>;
+  captureEvidence: (note?: string) => Promise<BrowserReviewEvidence>;
+  onState?: (listener: (state: WorkspaceBrowserState) => void) => () => void;
 }
 
-export function isPreviewLoopback(url: URL): boolean {
-  const host = url.hostname.toLowerCase();
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
-}
-
-export function previewUrl(raw?: string): URL | null {
-  if (!raw || !raw.trim()) return null;
-  let parsed: URL;
+export function isPreviewLoopback(rawUrl: string): boolean {
   try {
-    parsed = new URL(raw.trim());
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+export function previewUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/i.test(trimmed)
+      ? `http://${trimmed}`
+      : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.href;
   } catch {
     return null;
   }
-  if (parsed.username || parsed.password) return null;
-  if (parsed.protocol === 'https:') return parsed;
-  if (parsed.protocol === 'http:' && isPreviewLoopback(parsed)) return parsed;
-  return null;
 }
