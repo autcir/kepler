@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'vitest';
-import { compactConversationHistory, executeAgentTool, formatRateLimitHint, getBrainToolSchemas } from './llmStream';
+import { compactConversationHistory, executeAgentTool, formatRateLimitHint, getBrainToolSchemas, readableProviderError } from './llmStream';
 import { dispatchOperationalAlert, emitOtelSpan } from '../integrations/telemetryAndAlerts';
 import { CommandCenterStore } from '../store';
 import { restoreCheckpointToDisk } from '../execution/worktreeManager';
@@ -161,5 +161,21 @@ describe('telemetryAndAlerts SSRF safety', () => {
       store.sqlite.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+
+describe('readableProviderError', () => {
+  it('turns a busy provider envelope into a sentence that says what to do', () => {
+    const raw = 'Model Router HTTP 503: {"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}';
+    assert.match(readableProviderError(raw), /overloaded right now \(HTTP 503\).*Try again/);
+  });
+
+  it('names the key when the provider rejects it', () => {
+    assert.match(readableProviderError('{"error":{"code":401,"message":"API key not valid"}}'), /key was rejected.*Models & Keys/);
+  });
+
+  it('leaves an ordinary failure as it is', () => {
+    assert.equal(readableProviderError('The workspace backend is unreachable'), 'The workspace backend is unreachable');
   });
 });

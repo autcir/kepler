@@ -110,6 +110,22 @@ export interface YojiBridge {
     authorization: string | null;
     body?: string;
   }): Promise<{ status: number; text: string }>;
+  /**
+   * The streaming half of requestCommandCenter, for /brain/stream: the events arrive on `onEvent` while
+   * this promise is still pending, and it settles when the server closes the stream.
+   */
+  streamCommandCenter?(
+    input: {
+      id: string;
+      path: string;
+      method: string;
+      authorization: string | null;
+      body?: string;
+    },
+    onEvent: (event: { chunk?: string; done?: boolean; error?: string; status?: number; text?: string }) => void,
+  ): Promise<{ status: number }>;
+  /** Stops a stream started by streamCommandCenter; the promise settles and the listener is removed. */
+  cancelCommandCenterStream?(id: string): void;
   readonly isMac: boolean;
   readonly os: OS;
   /** A Linux Wayland session, where the quick add shortcut goes through the desktop (Settings explains). */

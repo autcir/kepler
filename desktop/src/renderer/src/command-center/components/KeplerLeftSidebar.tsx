@@ -11,6 +11,7 @@ import {
   FolderOpen,
   GitFork,
   LayoutGrid,
+  ListChecks,
   ListFilter,
   MessageSquare,
   MoreVertical,
@@ -312,6 +313,13 @@ export function KeplerLeftSidebar({
           }}
           title={item.title}
         >
+          {item.kind === 'chat' ? (
+            <MessageSquare size={12} aria-hidden="true" style={{ flexShrink: 0, opacity: isCurrent ? 1 : 0.6 }} />
+          ) : item.kind === 'workflow' ? (
+            <Clock size={12} aria-hidden="true" style={{ flexShrink: 0, opacity: isCurrent ? 1 : 0.6 }} />
+          ) : (
+            <ListChecks size={12} aria-hidden="true" style={{ flexShrink: 0, opacity: isCurrent ? 1 : 0.6 }} />
+          )}
           <span className="kp-ag-truncate">{item.title}</span>
           <span className="kp-ag-conv-meta cc-num">{formatRelativeTime(item.timestamp)}</span>
         </button>

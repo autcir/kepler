@@ -1490,19 +1490,11 @@ export interface StreamBrainHandlers {
   onError?: (error: string) => void;
 }
 
-async function readSseStream(
-  response: Response,
-  onFrame: (event: string, data: string) => void,
-): Promise<void> {
-  if (!response.body) return;
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
+/** Feeds SSE text in arbitrary pieces and calls `onFrame` once per complete `event:`/`data:` block. */
+function makeSseParser(onFrame: (event: string, data: string) => void): (chunk: string) => void {
   let buffer = '';
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  return (chunk: string) => {
+    buffer += chunk;
     let sepIdx: number;
     while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
       const rawBlock = buffer.slice(0, sepIdx);
@@ -1518,6 +1510,22 @@ async function readSseStream(
         onFrame(eventName, dataLines.join('\n'));
       }
     }
+  };
+}
+
+async function readSseStream(
+  response: Response,
+  onFrame: (event: string, data: string) => void,
+): Promise<void> {
+  if (!response.body) return;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const feed = makeSseParser(onFrame);
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    feed(decoder.decode(value, { stream: true }));
   }
 }
 
@@ -1550,28 +1558,8 @@ export async function streamBrainTurn(
   };
   if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
 
-  const response = await fetch('/api/v1/brain/stream', {
-    method: 'POST',
-    headers,
-    credentials: 'same-origin',
-    body: JSON.stringify(body),
-    signal,
-  });
-
-  if (!response.ok) {
-    const text = await response.text().catch(() => response.statusText);
-    let msg = text || `Stream failed (HTTP ${response.status})`;
-    try {
-      const parsed = JSON.parse(text) as { error?: string };
-      if (parsed.error) msg = parsed.error;
-    } catch {
-      // Keep raw text
-    }
-    handlers.onError?.(msg);
-    return;
-  }
-
-  await readSseStream(response, (event, data) => {
+  /** One SSE frame, whichever transport delivered it. */
+  const handleFrame = (event: string, data: string): void => {
     try {
       const parsed = JSON.parse(data) as Record<string, unknown>;
       if (event === 'turn_start') {
@@ -1596,7 +1584,64 @@ export async function streamBrainTurn(
     } catch {
       // Ignore malformed SSE frame
     }
+  };
+  const describeFailure = (status: number, text: string): string => {
+    let msg = text || `Stream failed (HTTP ${status})`;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (parsed.error) msg = parsed.error;
+    } catch {
+      // Keep raw text
+    }
+    return msg;
+  };
+
+  // In the desktop app a relative fetch goes to app://yoji, which serves no API: the stream has to take the
+  // same authenticated bridge as every other call, and the main process forwards its chunks as they arrive.
+  const desktopStream = window.yoji?.streamCommandCenter;
+  if (desktopStream) {
+    const id = `brain-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const feed = makeSseParser(handleFrame);
+    let failure: string | null = null;
+    try {
+      await desktopStream(
+        {
+          id,
+          path: '/brain/stream',
+          method: 'POST',
+          authorization: headers.Authorization ?? null,
+          body: JSON.stringify(body),
+        },
+        (event) => {
+          if (event.chunk) feed(event.chunk);
+          else if (event.error) failure = event.error;
+          else if (typeof event.status === 'number' && typeof event.text === 'string') {
+            failure = describeFailure(event.status, event.text);
+          }
+        },
+      );
+    } catch (error) {
+      if (!signal?.aborted) failure ??= error instanceof Error ? error.message : String(error);
+    }
+    if (failure) handlers.onError?.(failure);
+    return;
+  }
+
+  const response = await fetch('/api/v1/brain/stream', {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify(body),
+    signal,
   });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => response.statusText);
+    handlers.onError?.(describeFailure(response.status, text));
+    return;
+  }
+
+  await readSseStream(response, handleFrame);
 }
 
 export function connectRealtimeStream(
@@ -1604,15 +1649,39 @@ export function connectRealtimeStream(
 ): () => void {
   let disposed = false;
   let controller: AbortController | null = null;
+  let desktopId: string | null = null;
   let retryDelay = 1500;
   let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const handle = (_event: string, data: string): void => {
+    try {
+      const parsed = JSON.parse(data) as { id: string; type: string; timestamp: string; scope?: string };
+      if (parsed?.type) onEvent(parsed);
+    } catch {
+      // Ignore invalid JSON
+    }
+  };
 
   const connect = async () => {
     if (disposed) return;
     controller = new AbortController();
     const headers: Record<string, string> = { 'X-Kepler-Client': '1' };
     if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+    const desktopStream = window.yoji?.streamCommandCenter;
     try {
+      if (desktopStream) {
+        // Same reason as the brain stream: a relative fetch in the app asks app://yoji, not the workspace.
+        desktopId = `events-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        const feed = makeSseParser(handle);
+        await desktopStream(
+          { id: desktopId, path: '/events/stream', method: 'GET', authorization: headers.Authorization ?? null },
+          (event) => {
+            if (event.chunk) feed(event.chunk);
+          },
+        );
+        if (disposed) return;
+        throw new Error('The events stream closed');
+      }
       const res = await fetch('/api/v1/events/stream', {
         headers,
         credentials: 'same-origin',
@@ -1620,14 +1689,7 @@ export function connectRealtimeStream(
       });
       if (!res.ok) throw new Error(`SSE HTTP ${res.status}`);
       retryDelay = 1500;
-      await readSseStream(res, (_event, data) => {
-        try {
-          const parsed = JSON.parse(data) as { id: string; type: string; timestamp: string; scope?: string };
-          if (parsed?.type) onEvent(parsed);
-        } catch {
-          // Ignore invalid JSON
-        }
-      });
+      await readSseStream(res, handle);
     } catch {
       // Auto-reconnect with backoff unless disposed
     }
@@ -1642,6 +1704,7 @@ export function connectRealtimeStream(
     disposed = true;
     if (timer) clearTimeout(timer);
     controller?.abort();
+    if (desktopId) window.yoji?.cancelCommandCenterStream?.(desktopId);
   };
 }
 
@@ -1657,9 +1720,49 @@ export function connectWebPtyStream(
   const controller = new AbortController();
   const headers: Record<string, string> = { 'X-Kepler-Client': '1' };
   if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+  const streamId = `pty-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+  const handle = (event: string, data: string): void => {
+    try {
+      const parsed = JSON.parse(data) as Record<string, unknown>;
+      if (event === 'ready') {
+        handlers.onReady?.({
+          id: String(parsed.id ?? sessionId),
+          cwdLabel: String(parsed.cwdLabel ?? ''),
+          mode: String(parsed.mode ?? 'shell'),
+        });
+      } else if (event === 'data' && typeof parsed.chunk === 'string') {
+        handlers.onData?.(parsed.chunk);
+      } else if (event === 'exit') {
+        handlers.onExit?.(Number(parsed.exitCode ?? 0));
+      }
+    } catch {
+      // Ignore malformed frame
+    }
+  };
 
   void (async () => {
     try {
+      const desktopStream = window.yoji?.streamCommandCenter;
+      if (desktopStream) {
+        const feed = makeSseParser(handle);
+        await desktopStream(
+          {
+            id: streamId,
+            path: `/workspace/pty/sessions/${encodeURIComponent(sessionId)}/stream`,
+            method: 'GET',
+            authorization: headers.Authorization ?? null,
+          },
+          (event) => {
+            if (event.chunk) feed(event.chunk);
+            else if (event.error) handlers.onError?.(event.error);
+            else if (typeof event.status === 'number' && event.status !== 0) {
+              handlers.onError?.(`Terminal stream error (HTTP ${event.status})`);
+            }
+          },
+        );
+        return;
+      }
       const res = await fetch(`/api/v1/workspace/pty/sessions/${encodeURIComponent(sessionId)}/stream`, {
         headers,
         credentials: 'same-origin',
@@ -1669,30 +1772,16 @@ export function connectWebPtyStream(
         handlers.onError?.(`Terminal stream error (HTTP ${res.status})`);
         return;
       }
-      await readSseStream(res, (event, data) => {
-        try {
-          const parsed = JSON.parse(data) as Record<string, unknown>;
-          if (event === 'ready') {
-            handlers.onReady?.({
-              id: String(parsed.id ?? sessionId),
-              cwdLabel: String(parsed.cwdLabel ?? ''),
-              mode: String(parsed.mode ?? 'shell'),
-            });
-          } else if (event === 'data' && typeof parsed.chunk === 'string') {
-            handlers.onData?.(parsed.chunk);
-          } else if (event === 'exit') {
-            handlers.onExit?.(Number(parsed.exitCode ?? 0));
-          }
-        } catch {
-          // Ignore malformed frame
-        }
-      });
+      await readSseStream(res, handle);
     } catch {
       // Closed or aborted
     }
   })();
 
-  return () => controller.abort();
+  return () => {
+    controller.abort();
+    window.yoji?.cancelCommandCenterStream?.(streamId);
+  };
 }
 
 export function connectWebPtySocket(
