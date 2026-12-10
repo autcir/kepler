@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,7 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { boardAgent, boardBinary, boardDirFor, callBoardTool } from './swarmBoardTools';
 
 const binary = boardBinary();
-const available = binary.includes('/') ? existsSync(binary) : true;
+// The desktop job has no Rust toolchain: the binary is there only when somebody built it. Ask the
+// binary itself, so a name on PATH that does not answer is not taken for a server.
+const runnable = spawnSync(binary, ['--help'], { stdio: 'ignore', timeout: 10_000 }).status === 0;
 const dirs: string[] = [];
 
 function tempDir(): string {
@@ -20,13 +23,7 @@ afterEach(() => {
 });
 
 describe('swarm board tools for the Brain', () => {
-  it('posts, reads back and reports the roster through the real MCP server', async () => {
-    if (!available) {
-      // The Rust binary is not built in this environment. The server has its own stdio test in
-      // crates/swarm-board/tests; here there is nothing to start.
-      expect(binary).toBe('kepler-swarm-board');
-      return;
-    }
+  it.skipIf(!runnable)('posts, reads back and reports the roster through the real MCP server', async () => {
     const dir = tempDir();
     // The worker exists before the brief: a mention is reconciled against the roster.
     await callBoardTool({ dir, agent: 'parser', role: 'worker', tool: 'swarm', args: { action: 'status' } });
@@ -64,7 +61,7 @@ describe('swarm board tools for the Brain', () => {
     expect(readFileSync(join(dir, 'board.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
   });
 
-  it('the server refuses an empty post', async () => {
+  it.skipIf(!runnable)('the server refuses an empty post', async () => {
     const dir = tempDir();
     const result = await callBoardTool({
       dir,
