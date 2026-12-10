@@ -29,6 +29,7 @@ import {
   getHerdrCliCatalog,
   getHerdrCliCatalogAsync,
   getHerdrCliDefinition,
+  herdrAcceptsModel,
   herdrModelArgs,
   probeHerdrMachine,
   probeHerdrRuntime,
@@ -77,6 +78,8 @@ export type HerdrRouterHelpers = RouterHelpers;
 async function launchMission(input: {
   paneId: string;
   cliBinary: string;
+  /** The CLI this pane really runs. The model flag is taken from this profile, never from the agent's preference. */
+  cliId: string;
   cwd: string;
   missionTitle: string;
   prompt?: string;
@@ -201,7 +204,7 @@ async function launchMission(input: {
     multiCliMcp,
     machineLabel: input.machineLabel,
     initialPrompt,
-    cliArgs: herdrModelArgs(input.agent?.preferredCliId ?? '', input.model),
+    cliArgs: herdrModelArgs(input.cliId, input.model),
   });
 
   if (!result.nativePaneId && worktree) {
@@ -731,6 +734,7 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
           const spawnRes = await launchMission({
             paneId,
             cliBinary: profile.binary,
+            cliId: profile.id,
             cwd,
             missionTitle: `${rec.stepTitle} (${profile.name})`,
             prompt,
@@ -837,9 +841,9 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       res.status(400).json({ error: `Unsupported Herdr CLI "${requestedCliId}"` });
       return;
     }
-    // The model belongs to the chosen CLI: only an id that CLI lists is accepted, else its default runs.
+    // The model belongs to the chosen CLI: only an id that CLI accepts is kept, else its default runs.
     const requestedModelRaw = str(req.body?.model, 120) || '';
-    const requestedModel = (profile.models ?? []).includes(requestedModelRaw) ? requestedModelRaw : '';
+    const requestedModel = herdrAcceptsModel(profile.id, requestedModelRaw) ? requestedModelRaw.trim() : '';
 
     const machineId = str(req.body?.machineId, 80) || undefined;
     const machine = machineId ? state.herdrMachines.find((m) => m.id === machineId) : undefined;
@@ -1048,6 +1052,7 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
     const spawnRes = await launchMission({
       paneId,
       cliBinary: profile.binary,
+      cliId: profile.id,
       cwd,
       missionTitle: title,
       prompt: initialPrompt,

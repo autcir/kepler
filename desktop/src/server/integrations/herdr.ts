@@ -456,6 +456,18 @@ export function getHerdrCliDefinition(id: string) {
   return HERDR_CLI_DEFINITIONS.find((entry) => entry.id === id);
 }
 
+export function herdrAcceptsModel(profileId: string, model?: string | null): boolean {
+  const profile = getHerdrCliDefinition(profileId);
+  if (!profile?.modelFlag || !model) return false;
+  const value = model.trim();
+  // A value that is not a plain model id never becomes an argument, so it is never accepted either.
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,120}$/.test(value)) return false;
+  const listed = profile.models ?? [];
+  if (listed.length > 0) return listed.includes(value);
+  // A CLI with neither a list nor open validation keeps its own picker: we never guess a flag value.
+  return Boolean(profile.modelsOpen);
+}
+
 /**
  * The CLI arguments that pick a model for a CLI, from the profile's own syntax.
  * Returns [] when the CLI takes no model flag, when no model was asked for, or when the string is not
@@ -464,13 +476,8 @@ export function getHerdrCliDefinition(id: string) {
 export function herdrModelArgs(profileId: string, model?: string | null): string[] {
   const profile = getHerdrCliDefinition(profileId);
   if (!profile?.modelFlag || !model) return [];
+  if (!herdrAcceptsModel(profileId, model)) return [];
   const value = model.trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,120}$/.test(value)) return [];
-  // A CLI with a declared list runs only those: anything else would be a model it does not have.
-  const listed = profile.models ?? [];
-  if (listed.length > 0 && !listed.includes(value)) return [];
-  // A CLI with neither a list nor open validation keeps its own picker: we never guess a flag value.
-  if (listed.length === 0 && !profile.modelsOpen) return [];
   const { flag, style } = profile.modelFlag;
   return style === 'equals' ? [`${flag}=${value}`] : [flag, value];
 }
