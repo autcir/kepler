@@ -6,7 +6,7 @@ Start at the mission's recorded commit. Read README.md and the relevant code, te
 - API and data: follow src/server/api.ts, the feature router, store or Convex schema, and callers. Check Express, TypeScript and Convex docs for the versions used.
 - Agent execution: check the installed Herdr version and its CLI help. Compare it with https://herdr.dev/tui/docs/cli-reference/. Record the native pane ID, acknowledgement, observed result and shutdown.
 - QA and review: record the base SHA, changed files, commands and exit codes. A terminal claim that tests passed is a lead to verify. For UI changes exercise the real app and record the observed behavior.
-- Packaging and releases: read .github/workflows and docs/releasing.md. Leave pushes, PR publication, merge and deployment to the person reviewing the mission.
+- Packaging and releases: read ../.github/workflows and ../docs/releasing.md. Leave pushes, PR publication, merge and deployment to the person reviewing the mission.
 
 Typical local checks are `bun run typecheck`, `bun run test` and `bun run build:electron`. Start with a focused Vitest run, and compare any suite failures with the mission baseline.
 

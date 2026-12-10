@@ -1,0 +1,133 @@
+# The Linux release, built from a v* tag on the self-hosted runner.
+#
+# Mac and Windows are built by hand on the maintainer's machine (docs/releasing.md): GitHub-hosted runners
+# are blocked on this account by a billing lock, and signing needs certificates that never go into a
+# repository secret. This workflow only builds Linux, checks the packages and stages them in a draft
+# release, which the maintainer completes by hand.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  linux:
+    name: Linux packages
+    runs-on: [self-hosted, soliso, autcir, kepler]
+    timeout-minutes: 45
+    steps:
+      - name: Check the ref
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) ;;
+            *) echo "::error::Releases build from a v* tag, not $GITHUB_REF. Run the workflow on the tag."; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      # The tag has to name the version the tree carries, and the four manifests have to agree before a
+      # single package is built: an AppImage named 0.1.0 under a tag v0.2.0 is a release nobody can find.
+      - name: Check the tag and the version
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node scripts/version.mjs
+          version=$(node -p "require('./package.json').version")
+          test "$TAG" = "v$version" || { echo "::error::Tag $TAG doesn't match package.json version $version."; exit 1; }
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Install
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the packages
+        working-directory: desktop
+        run: pnpm build:electron && pnpm exec electron-builder --linux --x64 --publish never
+
+      # An unsigned preview must not update itself: no app-update.yml inside any of the three packages.
+      - name: Verify
+        working-directory: desktop
+        run: |
+          appimage=$(ls dist/Kepler-*-linux-x86_64.AppImage)
+          deb=$(ls dist/kepler_*_amd64.deb)
+          rpm=$(ls dist/kepler-*.x86_64.rpm)
+          test -s "$appimage" && test -s "$deb" && test -s "$rpm"
+          test ! -e dist/preview-linux.yml
+          test ! -e dist/linux-unpacked/resources/app-update.yml
+          rm -rf "${RUNNER_TEMP}/squashfs-root"
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/desktop/$appimage" --appimage-extract > /dev/null)
+          test ! -e "${RUNNER_TEMP}/squashfs-root/resources/app-update.yml"
+          node scripts/fuses.mjs dist/linux-unpacked/kepler --asar-integrity
+          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
+            test -s "dist/linux-unpacked/resources/licenses/$f" || { echo "::error::the package is missing licenses/$f."; exit 1; }
+          done
+          ls -l dist/Kepler-*-linux-x86_64.AppImage dist/kepler_*_amd64.deb dist/kepler-*.x86_64.rpm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kepler-linux
+          path: |
+            desktop/dist/Kepler-*-linux-x86_64.AppImage
+            desktop/dist/kepler_*_amd64.deb
+            desktop/dist/kepler-*.x86_64.rpm
+          if-no-files-found: error
+          retention-days: 30
+
+  # Stages the Linux files in a draft release. The Mac and Windows builds join it from the maintainer's
+  # machine, and only the maintainer publishes (docs/releasing.md). No environment and no secret: this job
+  # uploads what it just built and nothing else.
+  draft:
+    name: Draft release
+    needs: [linux]
+    runs-on: [self-hosted, soliso, autcir, kepler]
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kepler-linux
+          path: ${{ runner.temp }}/linux
+
+      - name: Create the draft and upload the Linux files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          api="https://api.github.com/repos/$REPO"
+          auth="Authorization: Bearer $GH_TOKEN"
+          notes="${RUNNER_TEMP}/notes.md"
+          printf '%s\n\nLinux packages built from `%s` on the self-hosted runner.\n' "$TAG" "$GITHUB_SHA" > "$notes"
+          body=$(NOTES="$notes" TAG="$TAG" node -e 'process.stdout.write(JSON.stringify({tag_name:process.env.TAG,name:process.env.TAG,body:require("fs").readFileSync(process.env.NOTES,"utf8"),draft:true}))')
+          # A re-run keeps the draft it already made instead of failing on the duplicate tag.
+          release=$(curl -fsS "$api/releases/tags/$TAG" -H "$auth" -H "Accept: application/vnd.github+json" 2>/dev/null || true)
+          if [ -z "$release" ]; then
+            release=$(curl -fsS -X POST "$api/releases" -H "$auth" -H "Accept: application/vnd.github+json" -d "$body")
+          fi
+          upload=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).upload_url.replace(/\{.*\}$/, ""))' "$release")
+          for file in "$RUNNER_TEMP"/linux/*; do
+            name=$(basename "$file")
+            curl -fsS -X POST "$upload?name=$name" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@$file" > /dev/null
+            echo "uploaded $name"
+          done
