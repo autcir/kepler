@@ -133,6 +133,37 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+/**
+ * The busy model is the usual one: gemini-4-hydrogen often answers 503 "high demand" while its lighter
+ * sibling is free. A transient failure is worth the same model once and then the other one, since a
+ * single overloaded provider must not read as "nothing works".
+ */
+function transientProviderFailure(message: string): boolean {
+  return /503|UNAVAILABLE|overloaded|high demand|429|rate.?limit|ECONNRESET|ETIMEDOUT|socket hang up/i.test(message);
+}
+
+async function withGeminiFallback<T>(
+  model: string,
+  call: (model: string) => Promise<T>,
+  onRetry: (note: string) => void,
+): Promise<{ result: T; model: string }> {
+  const alternate = model === 'gemini-4-hydrogen' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+  const attempts = [model, model, alternate];
+  let last: unknown;
+  for (let i = 0; i < attempts.length; i += 1) {
+    try {
+      return { result: await call(attempts[i]), model: attempts[i] };
+    } catch (error) {
+      last = error;
+      const message = error instanceof Error ? error.message : String(error);
+      if (!transientProviderFailure(message)) throw error;
+      onRetry(`${attempts[i]} did not answer (${message.slice(0, 80)}). Retrying with ${attempts[i + 1] ?? attempts[i]}...`);
+      await new Promise((resolve) => setTimeout(resolve, 600 * (i + 1)));
+    }
+  }
+  throw last;
+}
+
 // Workspace path confinement, traversal, and search live in ../execution/workspaceFs.ts.
 
 function parseArtifactsFromResponse(fullText: string): { cleanMarkdown: string; artifacts: BrainArtifact[] } {
@@ -1607,6 +1638,79 @@ export function formatRateLimitHint(
   };
 }
 
+const RETRYABLE_PROVIDER_STATUS = new Set([429, 500, 502, 503, 504]);
+
+/**
+ * Providers answer with their own JSON envelope (`{"error":{"code":503,...}}`) and the SDKs hand it
+ * back verbatim; in the transcript it reads like a crash. The person needs the reason and the next
+ * action, so the envelope is reduced to one sentence that also says what to do.
+ */
+export function readableProviderError(raw: string): string {
+  const text = raw.trim();
+  if (!text) return '';
+  let status: number | null = null;
+  let message = text;
+  const jsonStart = text.indexOf('{');
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(text.slice(jsonStart)) as {
+        error?: { code?: number; status?: string; message?: string } | string;
+        message?: string;
+      };
+      if (typeof parsed.error === 'object' && parsed.error) {
+        status = typeof parsed.error.code === 'number' ? parsed.error.code : null;
+        message = parsed.error.message ?? parsed.error.status ?? text.slice(0, 200);
+      } else if (typeof parsed.error === 'string') {
+        message = parsed.error;
+      } else if (typeof parsed.message === 'string') {
+        message = parsed.message;
+      }
+    } catch {
+      // Not a JSON envelope: keep the sentence as it arrived.
+    }
+  }
+  const lowered = message.toLowerCase();
+  if (status === 503 || status === 500 || status === 502 || status === 504 || /high demand|overloaded|unavailable|try again later/.test(lowered)) {
+    return `The model provider is overloaded right now (HTTP ${status ?? 503}) and did not answer. Try again in a moment.`;
+  }
+  if (status === 429 || /rate.?limit|quota exceeded|too many requests/.test(lowered)) {
+    return `The model provider is rate limiting requests (HTTP ${status ?? 429}). Wait a minute, then try again.`;
+  }
+  if (status === 401 || status === 403 || /api.?key|unauthorized|permission denied|invalid authentication/.test(lowered)) {
+    return `The model key was rejected (HTTP ${status ?? 401}). Check the key in Settings, Models & Keys.`;
+  }
+  if (status === 404 || /model.*not found|no such model/.test(lowered)) {
+    return `The configured model was not found (HTTP ${status ?? 404}). Check its name in Settings, Models & Keys.`;
+  }
+  return status ? `${message} (HTTP ${status})` : message;
+}
+
+/**
+ * A 429 or a 503 means "not now", not "never": the provider answered before any token was read, so the
+ * same request can be sent again. Two more tries, with the wait growing, keep one busy provider from
+ * turning into a failed answer; a real error (401, 404, 400) goes straight back to the caller.
+ */
+async function fetchModelWithRetry(
+  attemptFetch: () => Promise<globalThis.Response>,
+  onRetry?: (attempt: number, status: number | null) => void,
+): Promise<globalThis.Response> {
+  const waits = [700, 1800];
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const response = await attemptFetch();
+      if (response.ok || attempt >= waits.length || !RETRYABLE_PROVIDER_STATUS.has(response.status)) {
+        return response;
+      }
+      await response.body?.cancel().catch(() => {});
+      onRetry?.(attempt + 1, response.status);
+    } catch (error) {
+      if (attempt >= waits.length) throw error;
+      onRetry?.(attempt + 1, null);
+    }
+    await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+  }
+}
+
 interface ParsedSseEvent {
   event?: string;
   data: string;
@@ -1942,14 +2046,21 @@ export async function runStreamingBrainTurn(
 
         let directAnswer = '';
         while (totalToolRounds < MAX_AGENTIC_TOOL_ROUNDS) {
-          const probeResp = await geminiClient.models.generateContent({
-            model: usedModel,
-            contents,
-            config: {
-              systemInstruction,
-              tools: [{ functionDeclarations: WORKSPACE_FUNCTION_DECLARATIONS }],
-            },
-          });
+          const probe = await withGeminiFallback(
+            usedModel,
+            (model) =>
+              geminiClient.models.generateContent({
+                model,
+                contents,
+                config: {
+                  systemInstruction,
+                  tools: [{ functionDeclarations: WORKSPACE_FUNCTION_DECLARATIONS }],
+                },
+              }),
+            (note) => sendSse(res, 'thinking', { text: note }),
+          );
+          usedModel = probe.model;
+          const probeResp = probe.result;
 
           if (probeResp.usageMetadata) {
             inputTokens = (inputTokens ?? 0) + (probeResp.usageMetadata.promptTokenCount ?? 0);
@@ -1983,11 +2094,18 @@ export async function runStreamingBrainTurn(
           fullResponse = directAnswer;
           streamChunkedText(res, directAnswer);
         } else {
-          const stream = await geminiClient.models.generateContentStream({
-            model: usedModel,
-            contents,
-            config: { systemInstruction },
-          });
+          const streamed = await withGeminiFallback(
+            usedModel,
+            (model) =>
+              geminiClient.models.generateContentStream({
+                model,
+                contents,
+                config: { systemInstruction },
+              }),
+            (note) => sendSse(res, 'thinking', { text: note }),
+          );
+          usedModel = streamed.model;
+          const stream = streamed.result;
           for await (const chunk of stream) {
             const text = chunk.text;
             if (text) {
@@ -2060,11 +2178,10 @@ export async function runStreamingBrainTurn(
 
             let round = 0;
             while (round < MAX_AGENTIC_TOOL_ROUNDS) {
-              const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 60_000);
-              let rawResp: globalThis.Response;
-              try {
-                rawResp = await fetch(urlCheck.url.toString(), {
+              const rawResp = await fetchModelWithRetry(() => {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 60_000);
+                return fetch(urlCheck.url.toString(), {
                   method: 'POST',
                   headers: {
                     'Content-Type': 'application/json',
@@ -2081,10 +2198,12 @@ export async function runStreamingBrainTurn(
                     messages,
                   }),
                   signal: controller.signal,
+                }).finally(() => clearTimeout(timer));
+              }, (attempt, status) => {
+                sendSse(res, 'thinking', {
+                  text: `${route.name} did not answer (${status ? `HTTP ${status}` : 'no response'}), attempt ${attempt + 1}. Retrying...`,
                 });
-              } finally {
-                clearTimeout(timer);
-              }
+              });
 
               if (!rawResp.ok) {
                 const errText = redactSecrets(await rawResp.text().catch(() => ''));
@@ -2214,11 +2333,10 @@ export async function runStreamingBrainTurn(
 
             let round = 0;
             while (round < MAX_AGENTIC_TOOL_ROUNDS) {
-              const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 60_000);
-              let rawResp: globalThis.Response;
-              try {
-                rawResp = await fetch(urlCheck.url.toString(), {
+              const rawResp = await fetchModelWithRetry(() => {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 60_000);
+                return fetch(urlCheck.url.toString(), {
                   method: 'POST',
                   headers: {
                     'Content-Type': 'application/json',
@@ -2233,10 +2351,12 @@ export async function runStreamingBrainTurn(
                     tool_choice: 'auto',
                   }),
                   signal: controller.signal,
+                }).finally(() => clearTimeout(timer));
+              }, (attempt, status) => {
+                sendSse(res, 'thinking', {
+                  text: `${route.name} did not answer (${status ? `HTTP ${status}` : 'no response'}), attempt ${attempt + 1}. Retrying...`,
                 });
-              } finally {
-                clearTimeout(timer);
-              }
+              });
 
               if (!rawResp.ok) {
                 const errText = redactSecrets(await rawResp.text().catch(() => ''));
@@ -2362,9 +2482,9 @@ export async function runStreamingBrainTurn(
 
       if (!handled) {
         sendSse(res, 'error', {
-          error:
-            lastProviderError ||
-            'No live LLM provider is configured yet. Set GEMINI_API_KEY or configure an Anthropic / OpenAI-compatible Model Route in Settings.',
+          error: lastProviderError
+            ? readableProviderError(lastProviderError)
+            : 'No live LLM provider is configured yet. Open Settings, Models & Keys and add a key, or set GEMINI_API_KEY before launching.',
         });
         res.end();
         return;
@@ -2581,7 +2701,7 @@ export async function runStreamingBrainTurn(
     res.end();
   } catch (err) {
     const message = err instanceof Error ? redactSecrets(err.message) : 'Streaming LLM execution failed';
-    sendSse(res, 'error', { error: message });
+    sendSse(res, 'error', { error: readableProviderError(message) || 'Streaming LLM execution failed' });
     res.end();
   }
 }

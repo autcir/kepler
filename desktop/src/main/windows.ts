@@ -102,7 +102,8 @@ export async function readStorage(keys: string[]): Promise<Record<string, string
 
 function load(w: BrowserWindow, view: string): void {
   const dev = devServer();
-  void w.loadURL(dev ? `${dev}/#/${view}` : `${APP_PAGE}#/${view}`);
+  // `view` in the query too: a page on the app protocol can run its scripts before it applies the fragment.
+  void w.loadURL(dev ? `${dev}/?view=${view}#/${view}` : `${APP_PAGE}?view=${view}#/${view}`);
 }
 
 /**
@@ -239,7 +240,7 @@ export function mainWindow(): BrowserWindow {
     for (const n of pendingNav) w.webContents.send('nav', n);
     pendingNav = [];
   });
-  load(w, '');
+  load(w, 'main');
   return w;
 }
 
