@@ -1,5 +1,8 @@
 # Ablation 0001: two repositories, one product
 
+> Kept as history. The split ended on 2026-12-10: there is one repository, `kepler`, with the
+> desktop UI in `desktop/`; `kepler_ui_good` is archived.
+
 Kepler was assembled from two working repositories:
 
 - **agent-swarm-stack** — Rust/Axum control plane, SQLx/PostgreSQL, OpenAPI, a minimal Next.js

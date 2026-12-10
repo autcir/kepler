@@ -1,5 +1,8 @@
 # API Compatibility Matrix (`kepler_ui_good` ↔ `kepler` Rust Control Plane)
 
+> Kept as history. `kepler_ui_good` was archived on 2026-12-10; the UI it described lives in
+> `desktop/` and its routes now point at the Rust control plane.
+
 This matrix maps routes used by `kepler_ui_good/src/renderer/src/command-center/apiClient.ts` to their current Express handler (`src/server/`) and target Rust handler (`crates/control-plane`).
 
 | Route | Method | Auth / Tenant Scope | Streaming | Current Handler (`kepler_ui_good`) | Target Rust Handler (`kepler`) | Migration Status |
