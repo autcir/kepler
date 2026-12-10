@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "pnpm --filter @kepler/web dev",
     "build": "pnpm --filter @kepler/web build",
-    "typecheck": "pnpm --filter @kepler/web typecheck"
+    "typecheck": "pnpm --filter @kepler/web typecheck",
+    "version:check": "node scripts/version.mjs",
+    "version:set": "node scripts/version.mjs --set"
   }
 }

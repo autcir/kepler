@@ -68,6 +68,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # One number for the whole product: an AppImage named 0.1.0 under a tag v0.2.0 is a release no
+      # package manager can match.
+      - name: One version
+        run: node scripts/version.mjs
+
       # The lockfile is written by pnpm 12 (its two YAML documents are pnpm's own layout), and the
       # pnpm on this runner is 9, which refuses it. Pin the version from package.json.
       - uses: pnpm/action-setup@v4

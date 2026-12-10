@@ -3,6 +3,7 @@
 use std::process::Command;
 
 use crate::config::{Engine, RoleConfig};
+use crate::profile::{LaunchProfile, MissingSecret};
 
 /// A command ready to be executed in a worktree.
 #[derive(Debug)]
@@ -13,14 +14,22 @@ pub struct AgentCommand {
 }
 
 impl AgentCommand {
-    /// Build the invocation for an engine, agent and prompt.
-    pub fn build(
+    /// Build the invocation for an engine, agent and prompt, through a launch profile.
+    ///
+    /// The profile decides the model flag and the session environment. With no profile the role's own
+    /// `model` is used, so a configuration written before profiles existed keeps working.
+    pub fn build<F>(
         engine: Engine,
         agent: &str,
         title: &str,
         prompt: &str,
         role: &RoleConfig,
-    ) -> Self {
+        profile: &LaunchProfile,
+        lookup: F,
+    ) -> std::result::Result<Self, MissingSecret>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
         let mut cmd = Command::new(engine.as_str());
         match engine {
             Engine::Opencode => {
@@ -38,13 +47,17 @@ impl AgentCommand {
                 cmd.arg(prompt);
             }
         }
-        if let Some(model) = &role.model {
-            cmd.arg("--model").arg(model);
+        profile.apply_args(&mut cmd);
+        if profile.model.is_none() {
+            if let Some(model) = &role.model {
+                cmd.arg("--model").arg(model);
+            }
         }
-        Self {
+        profile.apply_env(&mut cmd, lookup)?;
+        Ok(Self {
             command: cmd,
             title: title.to_string(),
-        }
+        })
     }
 }
 
@@ -56,7 +69,16 @@ mod tests {
     #[test]
     fn opencode_command_uses_auto() {
         let role = RoleConfig::default();
-        let cmd = AgentCommand::build(Engine::Opencode, "qa", "t", "hello", &role);
+        let cmd = AgentCommand::build(
+            Engine::Opencode,
+            "qa",
+            "t",
+            "hello",
+            &role,
+            &LaunchProfile::default(),
+            |_| None,
+        )
+        .unwrap();
         let args: Vec<String> = cmd
             .command
             .get_args()
@@ -73,7 +95,16 @@ mod tests {
     #[test]
     fn claude_never_skips_permissions() {
         let role = RoleConfig::default();
-        let cmd = AgentCommand::build(Engine::Claude, "qa", "t", "hello", &role);
+        let cmd = AgentCommand::build(
+            Engine::Claude,
+            "qa",
+            "t",
+            "hello",
+            &role,
+            &LaunchProfile::default(),
+            |_| None,
+        )
+        .unwrap();
         let args: Vec<String> = cmd
             .command
             .get_args()
@@ -90,7 +121,16 @@ mod tests {
             model: Some("nemotron".into()),
             ..Default::default()
         };
-        let cmd = AgentCommand::build(Engine::Opencode, "qa", "t", "hello", &role);
+        let cmd = AgentCommand::build(
+            Engine::Opencode,
+            "qa",
+            "t",
+            "hello",
+            &role,
+            &LaunchProfile::default(),
+            |_| None,
+        )
+        .unwrap();
         let args: Vec<String> = cmd
             .command
             .get_args()

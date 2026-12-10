@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::profile::LaunchProfile;
 
 /// Engine used to execute a role. The engine is chosen per role in the
 /// runner configuration; nothing is hardcoded to a specific vendor.
@@ -74,6 +75,10 @@ pub struct RoleConfig {
     /// Extra environment variables for the agent process.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Launch profile: the model flag and the session environment this role runs with. A compatible
+    /// endpoint is one more profile, never a new provider in the code.
+    #[serde(default)]
+    pub profile: Option<LaunchProfile>,
 }
 
 impl RoleConfig {
@@ -188,6 +193,28 @@ mod tests {
         assert_eq!(config.roles["qa"].engine, Engine::Claude);
         assert_eq!(config.roles["qa"].agent_name("qa"), "reviewer");
         assert_eq!(config.roles["qa"].model.as_deref(), Some("some-model"));
+    }
+
+    #[test]
+    fn a_role_carries_its_launch_profile() {
+        let config: RunnerConfig = serde_yaml::from_str(
+            "roles:\n  qa:\n    allowed_paths: []\n    profile:\n      name: compatible endpoint\n      model: sonnet\n      env:\n        OPENAI_BASE_URL: http://127.0.0.1:1919/v1\n        OPENAI_API_KEY:\n          secret: KEPLER_QA_KEY\n",
+        )
+        .expect("a profile should parse");
+
+        let profile = config.roles["qa"].profile.as_ref().expect("profile");
+        assert_eq!(profile.model.as_deref(), Some("sonnet"));
+        assert_eq!(profile.args(), vec!["--model", "sonnet"]);
+        assert_eq!(
+            profile.env["OPENAI_BASE_URL"],
+            crate::profile::EnvValue::Literal("http://127.0.0.1:1919/v1".into())
+        );
+        assert_eq!(
+            profile.env["OPENAI_API_KEY"],
+            crate::profile::EnvValue::Secret {
+                secret: "KEPLER_QA_KEY".into()
+            }
+        );
     }
 
     #[test]
