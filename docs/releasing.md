@@ -2,6 +2,17 @@
 
 One repository, one number, one Linux build on the self-hosted runner. Mac and Windows are built by hand on the maintainer's machine.
 
+## Two pipelines, and only one of them runs here
+
+| Pipeline | Files | Where it runs |
+| --- | --- | --- |
+| Kepler's release | `.github/workflows/release.yml` at the root | this repository, on `soliso-autcir-kepler` |
+| The open-source export of `desktop/` as `firecrawl/yoji` | `desktop/.github/workflows/` | the exported repository, on GitHub-hosted runners |
+
+GitHub only reads the root `.github` in `autcir/kepler`, so the files under `desktop/.github` never run here. They are not dead: the export publishes `desktop/` as the root of the public repository, where they are that repository's CI and release pipeline. Their tests (`desktop/scripts/release.test.ts`, `desktop/src/main/acknowledgements.test.ts`) guard them here, so they stay.
+
+Everything below is Kepler's pipeline.
+
 ## One version, in one file
 
 `package.json` at the root owns the number. Three files follow it: `web/package.json`, `desktop/package.json` and `Cargo.toml` (`[workspace.package]`).
@@ -37,7 +48,7 @@ The Linux job refuses to build when the tag does not match the version, when the
 
 The GitHub-hosted runners are blocked on this account by a billing lock, which is why the Linux build runs on our own machine and why Mac and Windows are manual.
 
-`desktop/scripts/releaseAuto.mjs` (`pnpm release:tag`, `pnpm release:publish`) and the `ossSync` scripts still describe the upstream flow: a sync App that opens pull requests against a `release` branch and bots that tag them. None of that exists here, so those commands are not part of a Kepler release. Removing them is a separate change.
+`desktop/scripts/releaseAuto.mjs` (`pnpm release:tag`, `pnpm release:publish`) and the `ossSync` scripts belong to the export: they expect a sync App that opens pull requests and bots that tag them. On this side the tag and the publication are the maintainer's two commands above.
 
 ## Rolling back
 

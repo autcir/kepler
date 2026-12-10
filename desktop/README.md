@@ -80,4 +80,4 @@ Kepler includes code from yoji by Firecrawl. See [LICENSE](LICENSE), [NOTICE](NO
 
 Kepler is maintained by AutCir. It builds on [VDO](https://github.com/autcir/vdo) and [yoji](https://github.com/firecrawl/yoji). See [LICENSE](LICENSE), [NOTICE](NOTICE), and [third-party notices](THIRD_PARTY_NOTICES.md).
 
-[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Releases](../docs/releasing.md)
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Releases](docs/releasing.md)

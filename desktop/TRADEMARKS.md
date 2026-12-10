@@ -26,7 +26,7 @@ A changed yoji that you publish, through release builds, an app store, a package
 | The name in the app's text | Menus, windows, Settings, notifications, "yoji Agent" and the privacy page, in `src/main`, `src/renderer` and `convex`. `grep -rn yoji src convex` finds them |
 | App id (bundle id) | `scripts/buildConfig.cjs`: the default `dev.yoji.app`, or set `YOJI_APP_ID`. `com.firecrawl.yoji` belongs to official releases, and the build refuses it anywhere else. Windows files the taskbar button and notifications under the same id |
 | URL scheme | `protocols` in `electron-builder.cjs` (`yoji://`) |
-| Publisher, releases and updates | `vendor` and `maintainer` in `electron-builder.cjs`; its release repository, `firecrawl/yoji` unless `YOJI_RELEASE_REPO` or `GITHUB_REPOSITORY` names another; `../.github/workflows/release.yml` and `scripts/release-mac.sh`; `homepage` in `package.json`; the download and GitHub links in `README.md` |
+| Publisher, releases and updates | `vendor` and `maintainer` in `electron-builder.cjs`; its release repository, `firecrawl/yoji` unless `YOJI_RELEASE_REPO` or `GITHUB_REPOSITORY` names another; `.github/workflows/release.yml` and `scripts/release-mac.sh`; `homepage` in `package.json`; the download and GitHub links in `README.md` |
 | App icon | `resources/icon.png`, `resources/icon.icns`, `resources/icon.ico`, `resources/icons/`, `src/renderer/src/assets/app-icon.png`, `src/renderer/src/assets/logo.png` |
 | Menu bar glyph | `resources/trayGlyph.png`, `resources/trayGlyph@2x.png`, `docs/trayGlyph.svg` |
 | The blossom | The petals in `src/shared/agentMark.ts`, drawn by `src/renderer/src/AgentMark.tsx`, `src/renderer/src/PetalLoader.tsx` and `convex/flower.ts` |
