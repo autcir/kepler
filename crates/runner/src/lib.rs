@@ -11,8 +11,10 @@ pub mod config;
 pub mod error;
 pub mod herdr_socket;
 pub mod permissions;
+pub mod profile;
 pub mod runner;
 
 pub use error::{Error, Result};
 pub use herdr_socket::Herdr;
+pub use profile::{EnvValue, LaunchProfile};
 pub use runner::{Runner, TaskVerdict};

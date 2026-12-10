@@ -1247,11 +1247,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "kepler-swarm-board"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "kepler-swarm-engine"
 version = "0.1.0"
 dependencies = [
  "kepler-agent-adapters",
  "kepler-agent-runtime",
+ "kepler-swarm-board",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

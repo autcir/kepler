@@ -38,6 +38,21 @@ const bridge: YojiBridge = {
     suggest: (path, text, line, character) => ipcRenderer.invoke('workspace-editor:language', path, text, line, character),
   },
   requestCommandCenter: (input) => ipcRenderer.invoke('command-center:request', input),
+  // The listener is in place before the invoke, so no first chunk can arrive before the window is listening.
+  streamCommandCenter: async (input, onEvent) => {
+    const off = listen<{ id: string; chunk?: string; done?: boolean; error?: string; status?: number; text?: string }>(
+      'command-center:stream:event',
+      (event) => {
+        if (event.id === input.id) onEvent(event);
+      },
+    );
+    try {
+      return await ipcRenderer.invoke('command-center:stream', input);
+    } finally {
+      off();
+    }
+  },
+  cancelCommandCenterStream: (id) => ipcRenderer.send('command-center:stream:cancel', id),
   workspaceBrowser: {
     layout: (bounds) => ipcRenderer.invoke('workspace-browser:layout', bounds),
     navigate: (url) => ipcRenderer.invoke('workspace-browser:navigate', url),

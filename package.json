@@ -1,7 +1,7 @@
 {
   "name": "kepler",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "packageManager": "pnpm@12.26.0",
   "engines": {
     "node": ">=22"
@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "pnpm --filter @kepler/web dev",
     "build": "pnpm --filter @kepler/web build",
-    "typecheck": "pnpm --filter @kepler/web typecheck"
+    "typecheck": "pnpm --filter @kepler/web typecheck",
+    "version:check": "node scripts/version.mjs",
+    "version:set": "node scripts/version.mjs --set"
   }
 }

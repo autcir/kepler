@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'vitest';
-import { compactConversationHistory, executeAgentTool, formatRateLimitHint, getBrainToolSchemas } from './llmStream';
+import { compactConversationHistory, executeAgentTool, formatRateLimitHint, getBrainToolSchemas, readableProviderError } from './llmStream';
 import { dispatchOperationalAlert, emitOtelSpan } from '../integrations/telemetryAndAlerts';
 import { CommandCenterStore } from '../store';
 import { restoreCheckpointToDisk } from '../execution/worktreeManager';
@@ -11,11 +11,11 @@ import { restoreCheckpointToDisk } from '../execution/worktreeManager';
 describe('llmStream tool schema parity & history compaction', () => {
   it('derives identical tool definitions across Gemini, Anthropic, and OpenAI schemas', () => {
     const schemas = getBrainToolSchemas();
-    // The three schemas must agree; the count is whatever the code declares today (19).
+    // The three schemas must agree; the count is whatever the code declares today (23).
     const count = schemas.gemini.length;
     assert.equal(schemas.anthropic.length, count);
     assert.equal(schemas.openai.length, count);
-    assert.equal(count, 19);
+    assert.equal(count, 23);
 
     const geminiNames = schemas.gemini.map((t) => t.name);
     const anthropicNames = schemas.anthropic.map((t) => t.name);
@@ -28,6 +28,8 @@ describe('llmStream tool schema parity & history compaction', () => {
     assert.ok(geminiNames.includes('run_tests'));
     assert.ok(geminiNames.includes('spawn_subagent'));
     assert.ok(geminiNames.includes('discover_mcp_tools'));
+    assert.ok(geminiNames.includes('swarm_post_message'));
+    assert.ok(geminiNames.includes('swarm_status'));
 
     for (let i = 0; i < schemas.gemini.length; i += 1) {
       const gProps = Object.keys(schemas.gemini[i].parameters?.properties ?? {}).sort();
@@ -159,5 +161,21 @@ describe('telemetryAndAlerts SSRF safety', () => {
       store.sqlite.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+
+describe('readableProviderError', () => {
+  it('turns a busy provider envelope into a sentence that says what to do', () => {
+    const raw = 'Model Router HTTP 503: {"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}';
+    assert.match(readableProviderError(raw), /overloaded right now \(HTTP 503\).*Try again/);
+  });
+
+  it('names the key when the provider rejects it', () => {
+    assert.match(readableProviderError('{"error":{"code":401,"message":"API key not valid"}}'), /key was rejected.*Models & Keys/);
+  });
+
+  it('leaves an ordinary failure as it is', () => {
+    assert.equal(readableProviderError('The workspace backend is unreachable'), 'The workspace backend is unreachable');
   });
 });

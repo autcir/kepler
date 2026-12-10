@@ -36,6 +36,7 @@ import { applyDiffWithCheckpoint } from '../execution/worktreeManager';
 import { collectWorkspaceFiles, resolveConfinedRepoPath, searchWorkspaceCodebase } from '../execution/workspaceFs';
 import { inspectLiveBrowserUrl, recordBrowserVerifierSubagent } from '../execution/browserVerifier';
 import { runParallelSwarmOrchestration } from './swarmOrchestrator';
+import { boardAgent, boardDirFor, callBoardTool } from './swarmBoardTools';
 
 /**
  * Compacts long Brain conversation histories into a structured digest of earlier turns
@@ -130,6 +131,37 @@ function getGeminiClient(): GoogleGenAI | null {
       },
     },
   });
+}
+
+/**
+ * The busy model is the usual one: gemini-4-hydrogen often answers 503 "high demand" while its lighter
+ * sibling is free. A transient failure is worth the same model once and then the other one, since a
+ * single overloaded provider must not read as "nothing works".
+ */
+function transientProviderFailure(message: string): boolean {
+  return /503|UNAVAILABLE|overloaded|high demand|429|rate.?limit|ECONNRESET|ETIMEDOUT|socket hang up/i.test(message);
+}
+
+async function withGeminiFallback<T>(
+  model: string,
+  call: (model: string) => Promise<T>,
+  onRetry: (note: string) => void,
+): Promise<{ result: T; model: string }> {
+  const alternate = model === 'gemini-4-hydrogen' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+  const attempts = [model, model, alternate];
+  let last: unknown;
+  for (let i = 0; i < attempts.length; i += 1) {
+    try {
+      return { result: await call(attempts[i]), model: attempts[i] };
+    } catch (error) {
+      last = error;
+      const message = error instanceof Error ? error.message : String(error);
+      if (!transientProviderFailure(message)) throw error;
+      onRetry(`${attempts[i]} did not answer (${message.slice(0, 80)}). Retrying with ${attempts[i + 1] ?? attempts[i]}...`);
+      await new Promise((resolve) => setTimeout(resolve, 600 * (i + 1)));
+    }
+  }
+  throw last;
 }
 
 // Workspace path confinement, traversal, and search live in ../execution/workspaceFs.ts.
@@ -443,6 +475,51 @@ const TOOL_SPECS: CanonicalToolSpec[] = [
       required: ['url'],
     },
   },
+  {
+    name: 'swarm_post_message',
+    description: 'Post on this conversation swarm board. Naming a member with @name is how work is handed over: the post wakes them. The board is the only channel between the members of a swarm.',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'The post. Name who must act with @name.' },
+        channel: { type: 'string', description: 'Optional channel name. Absent means main, which everyone sees.' },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'swarm_read_board',
+    description: 'Read what has been said on the swarm board after a sequence number. Returns the posts and the board head for the next read.',
+    parameters: {
+      type: 'object',
+      properties: {
+        since: { type: 'integer', description: 'Last sequence number seen. 0 reads from the start.' },
+        channel: { type: 'string', description: 'One channel, or * for every channel you see.' },
+        limit: { type: 'integer', description: 'Maximum posts to return, up to 200. Default 100.' },
+      },
+    },
+  },
+  {
+    name: 'swarm_wait',
+    description: 'Sleep until somebody posts on the swarm board, or until the timeout (up to 90 seconds). Costs nothing while asleep.',
+    parameters: {
+      type: 'object',
+      properties: {
+        since: { type: 'integer', description: 'Last sequence number seen.' },
+        timeout_secs: { type: 'integer', description: 'How long to sleep at most, 1 to 90. Default 60.' },
+        channel: { type: 'string', description: 'One channel, or * for every channel you see.' },
+      },
+      required: ['since'],
+    },
+  },
+  {
+    name: 'swarm_status',
+    description: 'Who is in this swarm and what each member is doing: waiting (asleep, costs nothing), working, or killed; plus unread counts, channels and the title.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
 ];
 
 const WORKSPACE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = TOOL_SPECS.map((t) => ({
@@ -611,6 +688,78 @@ export async function executeAgentTool(
   ctx: AgentToolContext,
 ): Promise<{ output: Record<string, unknown>; label: string; summary: string; ok: boolean }> {
   const { localRoot, store, project, vertical, emitArtifact } = ctx;
+
+  if (toolName.startsWith('swarm_')) {
+    const tools: Record<string, 'post_message' | 'read_board' | 'swarm_wait' | 'swarm'> = {
+      swarm_post_message: 'post_message',
+      swarm_read_board: 'read_board',
+      swarm_wait: 'swarm_wait',
+      swarm_status: 'swarm',
+    };
+    const tool = tools[toolName];
+    const args: Record<string, unknown> = {};
+    if (tool === 'post_message') {
+      const text = typeof rawArgs.text === 'string' ? rawArgs.text.trim() : '';
+      if (!text) {
+        return {
+          ok: false,
+          label: 'Swarm board',
+          summary: 'post_message needs a text',
+          output: { error: 'The text parameter is required and must not be empty.' },
+        };
+      }
+      args.text = text;
+      if (typeof rawArgs.channel === 'string' && rawArgs.channel.trim()) args.channel = rawArgs.channel.trim();
+    }
+    if (tool === 'read_board') {
+      if (typeof rawArgs.since === 'number') args.since = Math.max(0, Math.floor(rawArgs.since));
+      if (typeof rawArgs.channel === 'string' && rawArgs.channel.trim()) args.channel = rawArgs.channel.trim();
+      if (typeof rawArgs.limit === 'number') args.limit = Math.min(200, Math.max(1, Math.floor(rawArgs.limit)));
+    }
+    if (tool === 'swarm_wait') {
+      if (typeof rawArgs.since !== 'number') {
+        return {
+          ok: false,
+          label: 'Swarm board',
+          summary: 'swarm_wait needs since',
+          output: { error: 'The since parameter is required: pass the head of your last read.' },
+        };
+      }
+      args.since = Math.max(0, Math.floor(rawArgs.since));
+      if (typeof rawArgs.timeout_secs === 'number') {
+        args.timeout_secs = Math.min(90, Math.max(1, Math.floor(rawArgs.timeout_secs)));
+      }
+      if (typeof rawArgs.channel === 'string' && rawArgs.channel.trim()) args.channel = rawArgs.channel.trim();
+    }
+    if (tool === 'swarm') {
+      args.action = 'status';
+    }
+    const dir = boardDirFor(ctx.sessionId);
+    const { agent, role } = boardAgent();
+    const waited = typeof args.timeout_secs === 'number' ? args.timeout_secs : 0;
+    const call = await callBoardTool({
+      dir,
+      agent,
+      role,
+      tool,
+      args,
+      timeoutMs: (waited + 10) * 1000,
+    });
+    const body = call.result as Record<string, unknown> | null;
+    const summary = !call.ok
+      ? (call.error ?? 'board error').slice(0, 120)
+      : tool === 'post_message'
+        ? `posted #${String(body?.seq ?? '?')}`
+        : tool === 'read_board' || tool === 'swarm_wait'
+          ? `${Array.isArray(body?.messages) ? body.messages.length : 0} post(s), head ${String(body?.head ?? '?')}`
+          : `${Array.isArray(body?.members) ? body.members.length : 0} member(s)`;
+    return {
+      ok: call.ok,
+      label: `Swarm board (${tool})`,
+      summary,
+      output: call.ok ? { ...body, boardDir: dir } : { error: call.error, boardDir: dir },
+    };
+  }
 
   if (toolName === 'query_brain_memory') {
     const topic = typeof rawArgs.topic === 'string' ? rawArgs.topic.trim().toLowerCase() : '';
@@ -1489,6 +1638,79 @@ export function formatRateLimitHint(
   };
 }
 
+const RETRYABLE_PROVIDER_STATUS = new Set([429, 500, 502, 503, 504]);
+
+/**
+ * Providers answer with their own JSON envelope (`{"error":{"code":503,...}}`) and the SDKs hand it
+ * back verbatim; in the transcript it reads like a crash. The person needs the reason and the next
+ * action, so the envelope is reduced to one sentence that also says what to do.
+ */
+export function readableProviderError(raw: string): string {
+  const text = raw.trim();
+  if (!text) return '';
+  let status: number | null = null;
+  let message = text;
+  const jsonStart = text.indexOf('{');
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(text.slice(jsonStart)) as {
+        error?: { code?: number; status?: string; message?: string } | string;
+        message?: string;
+      };
+      if (typeof parsed.error === 'object' && parsed.error) {
+        status = typeof parsed.error.code === 'number' ? parsed.error.code : null;
+        message = parsed.error.message ?? parsed.error.status ?? text.slice(0, 200);
+      } else if (typeof parsed.error === 'string') {
+        message = parsed.error;
+      } else if (typeof parsed.message === 'string') {
+        message = parsed.message;
+      }
+    } catch {
+      // Not a JSON envelope: keep the sentence as it arrived.
+    }
+  }
+  const lowered = message.toLowerCase();
+  if (status === 503 || status === 500 || status === 502 || status === 504 || /high demand|overloaded|unavailable|try again later/.test(lowered)) {
+    return `The model provider is overloaded right now (HTTP ${status ?? 503}) and did not answer. Try again in a moment.`;
+  }
+  if (status === 429 || /rate.?limit|quota exceeded|too many requests/.test(lowered)) {
+    return `The model provider is rate limiting requests (HTTP ${status ?? 429}). Wait a minute, then try again.`;
+  }
+  if (status === 401 || status === 403 || /api.?key|unauthorized|permission denied|invalid authentication/.test(lowered)) {
+    return `The model key was rejected (HTTP ${status ?? 401}). Check the key in Settings, Models & Keys.`;
+  }
+  if (status === 404 || /model.*not found|no such model/.test(lowered)) {
+    return `The configured model was not found (HTTP ${status ?? 404}). Check its name in Settings, Models & Keys.`;
+  }
+  return status ? `${message} (HTTP ${status})` : message;
+}
+
+/**
+ * A 429 or a 503 means "not now", not "never": the provider answered before any token was read, so the
+ * same request can be sent again. Two more tries, with the wait growing, keep one busy provider from
+ * turning into a failed answer; a real error (401, 404, 400) goes straight back to the caller.
+ */
+async function fetchModelWithRetry(
+  attemptFetch: () => Promise<globalThis.Response>,
+  onRetry?: (attempt: number, status: number | null) => void,
+): Promise<globalThis.Response> {
+  const waits = [700, 1800];
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const response = await attemptFetch();
+      if (response.ok || attempt >= waits.length || !RETRYABLE_PROVIDER_STATUS.has(response.status)) {
+        return response;
+      }
+      await response.body?.cancel().catch(() => {});
+      onRetry?.(attempt + 1, response.status);
+    } catch (error) {
+      if (attempt >= waits.length) throw error;
+      onRetry?.(attempt + 1, null);
+    }
+    await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+  }
+}
+
 interface ParsedSseEvent {
   event?: string;
   data: string;
@@ -1824,14 +2046,21 @@ export async function runStreamingBrainTurn(
 
         let directAnswer = '';
         while (totalToolRounds < MAX_AGENTIC_TOOL_ROUNDS) {
-          const probeResp = await geminiClient.models.generateContent({
-            model: usedModel,
-            contents,
-            config: {
-              systemInstruction,
-              tools: [{ functionDeclarations: WORKSPACE_FUNCTION_DECLARATIONS }],
-            },
-          });
+          const probe = await withGeminiFallback(
+            usedModel,
+            (model) =>
+              geminiClient.models.generateContent({
+                model,
+                contents,
+                config: {
+                  systemInstruction,
+                  tools: [{ functionDeclarations: WORKSPACE_FUNCTION_DECLARATIONS }],
+                },
+              }),
+            (note) => sendSse(res, 'thinking', { text: note }),
+          );
+          usedModel = probe.model;
+          const probeResp = probe.result;
 
           if (probeResp.usageMetadata) {
             inputTokens = (inputTokens ?? 0) + (probeResp.usageMetadata.promptTokenCount ?? 0);
@@ -1865,11 +2094,18 @@ export async function runStreamingBrainTurn(
           fullResponse = directAnswer;
           streamChunkedText(res, directAnswer);
         } else {
-          const stream = await geminiClient.models.generateContentStream({
-            model: usedModel,
-            contents,
-            config: { systemInstruction },
-          });
+          const streamed = await withGeminiFallback(
+            usedModel,
+            (model) =>
+              geminiClient.models.generateContentStream({
+                model,
+                contents,
+                config: { systemInstruction },
+              }),
+            (note) => sendSse(res, 'thinking', { text: note }),
+          );
+          usedModel = streamed.model;
+          const stream = streamed.result;
           for await (const chunk of stream) {
             const text = chunk.text;
             if (text) {
@@ -1942,11 +2178,10 @@ export async function runStreamingBrainTurn(
 
             let round = 0;
             while (round < MAX_AGENTIC_TOOL_ROUNDS) {
-              const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 60_000);
-              let rawResp: globalThis.Response;
-              try {
-                rawResp = await fetch(urlCheck.url.toString(), {
+              const rawResp = await fetchModelWithRetry(() => {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 60_000);
+                return fetch(urlCheck.url.toString(), {
                   method: 'POST',
                   headers: {
                     'Content-Type': 'application/json',
@@ -1963,10 +2198,12 @@ export async function runStreamingBrainTurn(
                     messages,
                   }),
                   signal: controller.signal,
+                }).finally(() => clearTimeout(timer));
+              }, (attempt, status) => {
+                sendSse(res, 'thinking', {
+                  text: `${route.name} did not answer (${status ? `HTTP ${status}` : 'no response'}), attempt ${attempt + 1}. Retrying...`,
                 });
-              } finally {
-                clearTimeout(timer);
-              }
+              });
 
               if (!rawResp.ok) {
                 const errText = redactSecrets(await rawResp.text().catch(() => ''));
@@ -2096,11 +2333,10 @@ export async function runStreamingBrainTurn(
 
             let round = 0;
             while (round < MAX_AGENTIC_TOOL_ROUNDS) {
-              const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 60_000);
-              let rawResp: globalThis.Response;
-              try {
-                rawResp = await fetch(urlCheck.url.toString(), {
+              const rawResp = await fetchModelWithRetry(() => {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 60_000);
+                return fetch(urlCheck.url.toString(), {
                   method: 'POST',
                   headers: {
                     'Content-Type': 'application/json',
@@ -2115,10 +2351,12 @@ export async function runStreamingBrainTurn(
                     tool_choice: 'auto',
                   }),
                   signal: controller.signal,
+                }).finally(() => clearTimeout(timer));
+              }, (attempt, status) => {
+                sendSse(res, 'thinking', {
+                  text: `${route.name} did not answer (${status ? `HTTP ${status}` : 'no response'}), attempt ${attempt + 1}. Retrying...`,
                 });
-              } finally {
-                clearTimeout(timer);
-              }
+              });
 
               if (!rawResp.ok) {
                 const errText = redactSecrets(await rawResp.text().catch(() => ''));
@@ -2244,9 +2482,9 @@ export async function runStreamingBrainTurn(
 
       if (!handled) {
         sendSse(res, 'error', {
-          error:
-            lastProviderError ||
-            'No live LLM provider is configured yet. Set GEMINI_API_KEY or configure an Anthropic / OpenAI-compatible Model Route in Settings.',
+          error: lastProviderError
+            ? readableProviderError(lastProviderError)
+            : 'No live LLM provider is configured yet. Open Settings, Models & Keys and add a key, or set GEMINI_API_KEY before launching.',
         });
         res.end();
         return;
@@ -2463,7 +2701,7 @@ export async function runStreamingBrainTurn(
     res.end();
   } catch (err) {
     const message = err instanceof Error ? redactSecrets(err.message) : 'Streaming LLM execution failed';
-    sendSse(res, 'error', { error: message });
+    sendSse(res, 'error', { error: readableProviderError(message) || 'Streaming LLM execution failed' });
     res.end();
   }
 }

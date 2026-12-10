@@ -222,7 +222,7 @@ describe('In flight docked: the main window makes room for it', () => {
 describe('the dropdown and quick add load once the main window has settled, not at launch', () => {
   /** The routes of the windows still open: '/' is the main window, '/tray' the dropdown, '/quick' quick add. */
   const routes = () => FakeBrowserWindow.all.filter((w) => !w.destroyed).map((w) => new URL(w.loadURL.mock.calls[0][0] as string).hash.slice(1)).sort();
-  const warmed = process.platform === 'linux' ? ['/', '/quick'] : ['/', '/quick', '/tray'];
+  const warmed = process.platform === 'linux' ? ['/main', '/quick'] : ['/main', '/quick', '/tray'];
   beforeEach(() => {
     vi.useFakeTimers();
     closeWindows();
@@ -239,11 +239,11 @@ describe('the dropdown and quick add load once the main window has settled, not 
     openWindows('');
     const [main] = FakeBrowserWindow.all;
     vi.advanceTimersByTime(10_000);
-    expect(routes()).toEqual(['/']);
+    expect(routes()).toEqual(['/main']);
     main.loading = false;
     main.webContents.emit('did-stop-loading');
     vi.advanceTimersByTime(1_999);
-    expect(routes()).toEqual(['/']);
+    expect(routes()).toEqual(['/main']);
     vi.advanceTimersByTime(1);
     expect(routes()).toEqual(warmed);
   });
@@ -251,7 +251,9 @@ describe('the dropdown and quick add load once the main window has settled, not 
   it('loads every window from yoji’s page on app://yoji, never from a file', () => {
     openWindows('');
     vi.advanceTimersByTime(2_000);
-    expect(FakeBrowserWindow.all.map((w) => w.loadURL.mock.calls[0][0] as string).sort()).toEqual(warmed.map((route) => `app://yoji/index.html#${route}`).sort());
+    expect(FakeBrowserWindow.all.map((w) => w.loadURL.mock.calls[0][0] as string).sort()).toEqual(
+      warmed.map((route) => `app://yoji/index.html?view=${route.slice(1)}#${route}`).sort(),
+    );
   });
 
   it('runs what waits for them at the same point, once', () => {

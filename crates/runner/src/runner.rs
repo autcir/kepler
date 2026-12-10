@@ -235,8 +235,18 @@ impl Runner {
         prompt
     }
 
-    /// Extra engine arguments from the role configuration.
+    /// Extra engine arguments: the launch profile's model flag, or the role's own model.
+    ///
+    /// The session environment of a profile cannot travel through `agent.start` yet: Herdr spawns the
+    /// CLI inside a pane it owns, and its socket takes `name`, `kind`, `pane_id` and `args`. Until that
+    /// request carries an environment, a profile applies its variables on the runner's own process path
+    /// (`AgentCommand`) and its model flag here.
     fn engine_args(&self, role_cfg: &RoleConfig) -> Vec<String> {
+        if let Some(profile) = &role_cfg.profile {
+            if profile.model.is_some() {
+                return profile.args();
+            }
+        }
         let mut args = Vec::new();
         if let Some(model) = &role_cfg.model {
             args.push("--model".to_string());
