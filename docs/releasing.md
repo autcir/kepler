@@ -37,6 +37,8 @@ The Linux job refuses to build when the tag does not match the version, when the
 
 The GitHub-hosted runners are blocked on this account by a billing lock, which is why the Linux build runs on our own machine and why Mac and Windows are manual.
 
+`desktop/scripts/releaseAuto.mjs` (`pnpm release:tag`, `pnpm release:publish`) and the `ossSync` scripts still describe the upstream flow: a sync App that opens pull requests against a `release` branch and bots that tag them. None of that exists here, so those commands are not part of a Kepler release. Removing them is a separate change.
+
 ## Rolling back
 
 A published release never changes. To withdraw one, delete the release and its tag, then cut the next version. A draft can be deleted at any time and nothing is lost except the uploaded files, which the runner can build again.
