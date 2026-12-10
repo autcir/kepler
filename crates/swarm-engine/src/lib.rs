@@ -13,7 +13,7 @@ pub use engine::{
     SwarmConfig, SwarmEngine, SwarmError, SwarmEvent, SwarmReport, TaskOutcome, TaskReport,
 };
 pub use plan::{PlanError, PlannedTask, SwarmPlan};
-pub use runner::{AgentLaunch, Execution};
+pub use runner::{AgentLaunch, Execution, StopReason};
 pub use worktree::{Worktree, WorktreeError, WorktreeManager};
 
 #[cfg(test)]
