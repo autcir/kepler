@@ -5,38 +5,39 @@
 
 ## Context
 
-Kepler runs other people's CLIs. Two of them can reach the same model through a different endpoint,
-and the difference between them is not a feature of Kepler: it is the flag the model goes through and
-the environment the session runs with. Every time that difference was encoded as a provider inside the
-runtime, the runtime learned a vendor it should not know.
+Kepler runs other people's CLIs. Two of them can reach the same model through a different endpoint, and
+the difference between them is not a feature of Kepler: it is the model the session runs and the
+environment it runs with. Every time that difference was encoded as a provider inside the runtime, the
+runtime learned a vendor it should not know.
 
 ## Decision
 
-1. Kepler lancia le CLI con un profilo (flag del modello + ambiente della sessione); un endpoint
-   compatibile si aggiunge con un profilo.
-2. Il profilo tiene il nome del segreto, mai il valore. La chiave sta nell'ambiente della sessione,
-   letta dal runner al momento del lancio: non viene scritta in un file, non entra nel database, non
-   finisce nei log.
-3. Un profilo che non trova il segreto che nomina fallisce prima di avviare la CLI. Una CLI avviata
-   senza chiave fallisce dopo, e il suo errore incolpa il modello.
+1. Kepler launches a CLI from a profile: the model and the environment of the session. An endpoint that
+   speaks the CLI's protocol is a profile in a configuration file, not a branch in the runtime.
+2. A profile holds the *name* of a secret, never its value. The runner reads that name from its own
+   environment at launch, so the key is never written to a file, never enters the database and never
+   reaches a log line.
+3. A profile whose secret is missing fails before the CLI starts. A CLI launched without its key fails
+   later, with an error that blames the model.
 
-## Piano
+## Plan
 
-1. Il modello passa da un flag dichiarato nel profilo, non da un campo fisso del ruolo.
-2. Profili di lancio nel runner, con test su una CLI finta che stampa il suo ambiente.
-3. `agent.start` di Herdr accetta una mappa di ambiente, così il profilo vale anche per i processi che
-   nascono dentro un pane e non solo per quelli che il runner avvia da sé.
+1. The model comes from the profile instead of a fixed field of the role. The adapter still owns the
+   flag a CLI expects when the runtime spawns it (`crates/agent-adapters`); the profile's `model_flag`
+   is used only where the runner builds the invocation itself.
+2. Launch profiles in the runner, with a test on a fake CLI that prints its environment.
+3. The pane that hosts the CLI is created by Herdr, and `agent.start` carries `name`, `kind`, `pane_id`
+   and `args` only. Herdr's `workspace.create`, `tab.create` and `pane.split` already accept an `env`
+   map, so the environment can reach a pane by creating it with the profile's variables; the runner
+   creates its pane through `worktree.create`, which does not.
 
-Il passo 2 è chiuso da `crates/runner/src/profile.rs` e dai suoi test. Il passo 3 è aperto: la richiesta
-di `agent.start` porta oggi `name`, `kind`, `pane_id` e `args`, e inventare un campo che il socket non
-conosce romperebbe il percorso che funziona.
+Step 2 is closed by `crates/runner/src/profile.rs` and its tests. Step 3 is open: the runner's start
+path goes through Herdr, and inventing a field the socket does not read would be worse than the gap.
 
-## Conseguenze
+## Consequences
 
-- `LaunchProfile` in `crates/runner/src/profile.rs`: `model`, `model_flag`, `env`.
-- `env` è una mappa di variabile a `EnvValue`, che in configurazione si scrive come stringa per un
-  valore letterale e come `secret: NOME` per una chiave.
-- `RoleConfig.profile` è opzionale: un ruolo configurato prima di questa decisione continua a usare il
-  suo `model`.
-- Il runner non nomina alcun fornitore. Un endpoint nuovo è un file di configurazione, non un ramo di
-  codice.
+- `LaunchProfile` in `crates/runner/src/profile.rs`: `name`, `model`, `model_flag`, `env`.
+- `env` maps a variable to an `EnvValue`, written in configuration as a plain string for a literal and
+  as `secret: NAME` for a key.
+- `RoleConfig.profile` is optional: a role configured before this decision keeps using its `model`.
+- The runner names no vendor. A new endpoint is a configuration file.
