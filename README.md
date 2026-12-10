@@ -14,7 +14,8 @@ Kepler is one repository with three layers that ship together:
 | **Web client** | `web/` (Vite + React 19) | The browser workspace on the same `/api/v1` contract |
 | **Control Plane** | `crates/control-plane` (Axum 0.8 + SQLx) | Auth/RBAC, Tenancy, PostgreSQL 16, OpenAPI (`/api/v1`), SSE `Last-Event-ID`, Automations |
 | **Terminal Engine** | `crates/terminal-engine` | PTY (`portable-pty`) & pipe sessions, 1 MiB ring buffer, resize, signal/kill |
-| **Agent Discovery** | `crates/agent-discovery` | `PATH` scanning, `--version` probing, 3-state capability matrix (`supported`/`unsupported`/`unknown`) |
+| **Agent Discovery** | `crates/agent-discovery` | `PATH` scanning, `--version` probing, 3-state capability matrix (`supported`/`unsupported`/`unknown`), catalog of the 24 CLI kinds Herdr 0.9.5 can start |
+| **Herdr Runner** | `crates/runner` | Drives the real Herdr multiplexer over its socket: worktrees, panes, per-CLI model flags, evidence |
 | **Agent Adapters & Runtime** | `crates/agent-adapters`, `crates/agent-runtime` | Native, protocol, and `generic_cli` adapters; env secret sanitization; kill switch |
 | **Swarm Engine** | `crates/swarm-engine` | Parallel multi-agent swarm on top of `agent-runtime`: DAG plans, git worktrees, verifier |
 | **Knowledge Engine (K12/K20)** | `crates/knowledge-engine` | Rust/TS/JS/Python/SQL Tree-sitter AST, `petgraph` dependency/impact/cycle analysis, `extracted` vs `inferred` edges |
