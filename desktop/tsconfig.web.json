@@ -3,23 +3,33 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true,
+    "noEmit": true,
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "noEmit": true
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"]
   },
   "include": [
-    "src/renderer/src/vite-env.d.ts",
+    "src/preload/index.d.ts",
+    "src/shared/i18n/private.d.ts",
+    "src/shared/i18n/locales/**/*.ts",
+    "src/shared/i18n/**/*.ts",
     "src/renderer/src/webMain.tsx",
     "src/renderer/src/App.tsx",
     "src/renderer/src/command-center/**/*.ts",
     "src/renderer/src/command-center/**/*.tsx",
-    "src/shared/**/*.ts"
+    "src/shared/commandCenter.ts",
+    "src/shared/storeCatalog.ts",
+    "src/shared/visibility.ts",
+    "src/shared/workflows.ts",
+    "src/shared/workspaceBrowser.ts",
+    "src/shared/workspaceEditor.ts",
+    "src/shared/workspaceTools.ts"
   ],
-  "exclude": ["src/renderer/src/command-center/**/*.test.ts"]
+  "exclude": ["**/*.test.ts", "node_modules", "out", "dist"]
 }

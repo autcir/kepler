@@ -1,16 +1,14 @@
 {
-  "name": "kepler-workspace",
-  "version": "0.1.5-beta.5",
+  "name": "kepler",
   "private": true,
-  "workspaces": [
-    "desktop"
-  ],
+  "version": "0.1.0",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "dev": "npm --prefix desktop run dev",
-    "start": "npm --prefix desktop run start",
-    "build": "npm --prefix desktop run build",
-    "lint": "npm --prefix desktop run lint",
-    "typecheck": "npm --prefix desktop run typecheck",
-    "test": "npm --prefix desktop run test"
+    "dev": "pnpm --filter @kepler/web dev",
+    "build": "pnpm --filter @kepler/web build",
+    "typecheck": "pnpm --filter @kepler/web typecheck"
   }
 }

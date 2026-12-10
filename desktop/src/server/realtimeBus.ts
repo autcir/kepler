@@ -1,98 +1,97 @@
-import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import type { Response } from 'express';
 
-export interface RealtimeBusEvent {
+export type KeplerRealtimeEventType =
+  | 'connected'
+  | 'workspace:updated'
+  | 'herdr:updated'
+  | 'herdr:pty'
+  | 'brain:updated'
+  | 'task:updated'
+  | 'approval:updated'
+  | 'agent:updated';
+
+export interface KeplerRealtimeEvent {
   id: string;
-  type: string;
-  scope: string;
+  type: KeplerRealtimeEventType;
   timestamp: string;
-  payload?: unknown;
+  scope?: string;
+  detail?: Record<string, unknown>;
 }
 
-interface Subscriber {
+interface SseClient {
   id: string;
   userId: string;
   res: Response;
-  heartbeatTimer: NodeJS.Timeout;
 }
 
-class RealtimeEventBus {
-  private readonly subscribers = new Map<string, Subscriber>();
+class KeplerRealtimeBus {
+  private readonly emitter = new EventEmitter();
+  private readonly clients = new Map<string, SseClient>();
+  private seq = 0;
 
-  subscribe(userId: string, res: Response): string {
-    const id = `sse-${randomUUID().slice(0, 8)}`;
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  constructor() {
+    this.emitter.setMaxListeners(200);
+  }
+
+  publish(type: KeplerRealtimeEventType, scope?: string, detail?: Record<string, unknown>): KeplerRealtimeEvent {
+    const event: KeplerRealtimeEvent = {
+      id: `evt-${Date.now()}-${++this.seq}`,
+      type,
+      timestamp: new Date().toISOString(),
+      scope,
+      detail,
+    };
+    this.emitter.emit('event', event);
+    const payload = `id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+    for (const [clientId, client] of this.clients.entries()) {
+      try {
+        client.res.write(payload);
+      } catch {
+        this.clients.delete(clientId);
+      }
+    }
+    return event;
+  }
+
+  subscribe(userId: string, res: Response): () => void {
+    const clientId = `sse-${Date.now()}-${++this.seq}`;
+    res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
-    if (typeof res.flushHeaders === 'function') {
-      res.flushHeaders();
-    }
+    res.flushHeaders?.();
 
-    const hello: RealtimeBusEvent = {
-      id,
-      type: 'system:connected',
-      scope: 'global',
+    this.clients.set(clientId, { id: clientId, userId, res });
+
+    const welcome: KeplerRealtimeEvent = {
+      id: `evt-${Date.now()}-${++this.seq}`,
+      type: 'connected',
       timestamp: new Date().toISOString(),
-      payload: { subscriberId: id },
+      detail: { connectedClients: this.clients.size },
     };
-    try {
-      res.write(`event: ${hello.type}\ndata: ${JSON.stringify(hello)}\n\n`);
-    } catch {
-      return id;
-    }
+    res.write(`id: ${welcome.id}\nevent: connected\ndata: ${JSON.stringify(welcome)}\n\n`);
 
-    const heartbeatTimer = setInterval(() => {
+    const heartbeat = setInterval(() => {
       try {
-        res.write(`: keepalive ${Date.now()}\n\n`);
+        res.write(`: heartbeat ${Date.now()}\n\n`);
       } catch {
-        this.unsubscribe(id);
+        cleanup();
       }
-    }, 15_000);
-    heartbeatTimer.unref?.();
+    }, 25_000);
 
-    const sub: Subscriber = { id, userId, res, heartbeatTimer };
-    this.subscribers.set(id, sub);
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      this.clients.delete(clientId);
+    };
 
-    res.on('close', () => {
-      this.unsubscribe(id);
-    });
-    res.on('error', () => {
-      this.unsubscribe(id);
-    });
-
-    return id;
-  }
-
-  unsubscribe(id: string): void {
-    const sub = this.subscribers.get(id);
-    if (!sub) return;
-    clearInterval(sub.heartbeatTimer);
-    this.subscribers.delete(id);
+    res.on('close', cleanup);
+    return cleanup;
   }
 
   getConnectedCount(): number {
-    return this.subscribers.size;
-  }
-
-  publish(type: string, scope = 'global', payload?: unknown): void {
-    if (this.subscribers.size === 0) return;
-    const event: RealtimeBusEvent = {
-      id: `evt-${randomUUID().slice(0, 8)}`,
-      type,
-      scope,
-      timestamp: new Date().toISOString(),
-      payload,
-    };
-    const frame = `id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
-    for (const [id, sub] of this.subscribers.entries()) {
-      try {
-        sub.res.write(frame);
-      } catch {
-        this.unsubscribe(id);
-      }
-    }
+    return this.clients.size;
   }
 }
 
-export const realtimeBus = new RealtimeEventBus();
+export const realtimeBus = new KeplerRealtimeBus();
