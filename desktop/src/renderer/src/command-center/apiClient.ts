@@ -874,6 +874,8 @@ export const api = {
     stepId?: string;
     title?: string;
     initialPrompt?: string;
+    /** The model this CLI should run, from its own list. Omitted runs the CLI default. */
+    model?: string;
     remoteCwd?: string;
     activeSkillSlugs?: string[];
     activeMcpIds?: string[];

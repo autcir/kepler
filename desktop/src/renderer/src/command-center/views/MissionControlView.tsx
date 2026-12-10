@@ -585,6 +585,7 @@ export function MissionControlView({
   // Parallel Grid Command Wall State
   const [gridVerticalId, setGridVerticalId] = useState<string>('v02-backend');
   const [gridCliId, setGridCliId] = useState<string>('claude-code');
+  const [gridModel, setGridModel] = useState<string>('');
   const [gridPrompt, setGridPrompt] = useState<string>('');
   const [broadcastText, setBroadcastText] = useState<string>('');
   const [tileInputs, setTileInputs] = useState<Record<string, string>>({});
@@ -646,15 +647,15 @@ export function MissionControlView({
       setLatestCapabilities(autoRes.latestCapabilities);
       setOtlpConfig(autoRes.otlpConfig);
       setOtlpEndpointInput(autoRes.otlpConfig.endpointUrl || '');
-      setModelRoutes(autoRes.modelRoutes);
-      setModelComparisons(autoRes.modelComparisons);
-      setMandates(autoRes.mandates);
-      setSignals(autoRes.signals);
-      setWorkflows(autoRes.workflows);
-      setDaemonState(autoRes.daemonState);
-      setReadiness(autoRes.readiness);
-      setDefaultMandatePrompt(autoRes.defaultMandatePrompt);
-      setMandatePrompt((prev) => prev || autoRes.defaultMandatePrompt);
+      setModelRoutes(autoRes.modelRoutes ?? []);
+      setModelComparisons(autoRes.modelComparisons ?? []);
+      setMandates(autoRes.mandates ?? []);
+      setSignals(autoRes.signals ?? []);
+      setWorkflows(autoRes.workflows ?? []);
+      setDaemonState(autoRes.daemonState ?? null);
+      setReadiness(autoRes.readiness ?? null);
+      setDefaultMandatePrompt(autoRes.defaultMandatePrompt ?? '');
+      setMandatePrompt((prev) => prev || autoRes.defaultMandatePrompt || '');
 
       setHerdrRuntime(herdrRes.runtime);
       setHerdrCatalog(herdrRes.catalog);
@@ -1546,6 +1547,7 @@ export function MissionControlView({
       const prompt = gridPrompt.trim() || `Inspect workspace as ${v?.code || gridVerticalId} ${v?.name || ''}.`;
       const res = await api.spawnHerdrSession({
         cliId: gridCliId,
+        model: gridModel || undefined,
         projectId: repo?.projectId ?? projects[0]?.id,
         repositoryId: repo?.id,
         verticalId: gridVerticalId,
@@ -2340,6 +2342,8 @@ export function MissionControlView({
       setGridVerticalId,
       gridCliId,
       setGridCliId,
+      gridModel,
+      setGridModel,
       gridPrompt,
       setGridPrompt,
       broadcastText,
@@ -2411,6 +2415,7 @@ export function MissionControlView({
       planRoutingPreview,
       gridVerticalId,
       gridCliId,
+      gridModel,
       gridPrompt,
       broadcastText,
       tileInputs,

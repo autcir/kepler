@@ -29,6 +29,7 @@ import {
   getHerdrCliCatalog,
   getHerdrCliCatalogAsync,
   getHerdrCliDefinition,
+  herdrModelArgs,
   probeHerdrMachine,
   probeHerdrRuntime,
   registerHerdrMachineCli,
@@ -93,6 +94,8 @@ async function launchMission(input: {
   index?: ProjectIntelligenceIndex;
   memories?: MemoryEntry[];
   machineLabel?: string;
+  /** The model this CLI was asked to run, appended with the CLI's own syntax. */
+  model?: string;
 }) {
   let worktree: ReturnType<typeof createMissionWorktree> | null = null;
   if (!input.machineLabel) {
@@ -198,6 +201,7 @@ async function launchMission(input: {
     multiCliMcp,
     machineLabel: input.machineLabel,
     initialPrompt,
+    cliArgs: herdrModelArgs(input.agent?.preferredCliId ?? '', input.model),
   });
 
   if (!result.nativePaneId && worktree) {
@@ -833,6 +837,9 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       res.status(400).json({ error: `Unsupported Herdr CLI "${requestedCliId}"` });
       return;
     }
+    // The model belongs to the chosen CLI: only an id that CLI lists is accepted, else its default runs.
+    const requestedModelRaw = str(req.body?.model, 120) || '';
+    const requestedModel = (profile.models ?? []).includes(requestedModelRaw) ? requestedModelRaw : '';
 
     const machineId = str(req.body?.machineId, 80) || undefined;
     const machine = machineId ? state.herdrMachines.find((m) => m.id === machineId) : undefined;
@@ -1048,6 +1055,7 @@ export function createHerdrFabricRouter(store: CommandCenterStore, helpers: Herd
       repositoryName: repo?.fullName,
       vertical,
       agent: customAgent,
+      model: requestedModel || undefined,
       skills: stack.skills,
       mcps: stack.mcps,
       plugins: stack.plugins,
