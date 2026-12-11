@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bot,
+  Brain,
   Check,
   ChevronDown,
   ChevronRight,
@@ -214,6 +215,7 @@ export function KeplerLeftSidebar({
     : flatConversations.slice(0, 10);
 
   const isNavActive = (id: string): boolean => {
+    if (id === 'brain') return activeView === 'brain';
     if (id === 'automations') {
       return centerMode === 'automations' || centerMode === 'workflows' || activeView === 'automations';
     }
@@ -435,12 +437,12 @@ export function KeplerLeftSidebar({
         <nav className="kp-nav-primary" aria-label="Primary destinations">
           <button
             type="button"
-            className={`kp-nav-item ${centerMode === 'agent_thread' ? 'active' : ''}`}
-            onClick={() => onStartNewMission(focusedProjectId ?? undefined)}
-            aria-label="New conversation"
-            title="New conversation"
+            className={`kp-nav-item ${isNavActive('brain') ? 'active' : ''}`}
+            onClick={() => onNavigateView('brain')}
+            aria-label="Central Brain"
+            title="Central Brain"
           >
-            <MessageSquare size={16} aria-hidden="true" />
+            <Brain size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -507,9 +509,9 @@ export function KeplerLeftSidebar({
           <button
             type="button"
             className="kp-ag-logo-btn"
-            onClick={() => onStartNewMission(focusedProjectId ?? undefined)}
-            title={`Kepler · ${organizationName}`}
-            aria-label="Kepler Home"
+            onClick={() => onNavigateView('brain')}
+            title={`Kepler · ${organizationName} · Central Brain`}
+            aria-label="Kepler Central Brain"
           >
             <img width="18" height="18" src={keplerSymbol} alt="" />
           </button>
@@ -584,53 +586,31 @@ export function KeplerLeftSidebar({
           </div>
         )}
 
-        {/* Outlined New Conversation Button */}
-        <div className="kp-ag-cta-wrap">
-          <button
-            type="button"
-            className="kp-ag-nav-cta"
-            onClick={() => onStartNewMission(focusedProjectId ?? undefined)}
-          >
-            <Plus size={14} aria-hidden="true" />
-            <span>New Conversation</span>
-          </button>
-        </div>
-
-        {/* ONLY 2 Primary Antigravity Destinations: Automations & Plugins */}
+        {/* Two primary destinations: the Brain and the one orchestrator that drives agents. */}
         <nav className="kp-nav-primary kp-ag-nav-clean" aria-label="Primary navigation">
           <button
             type="button"
-            className={`kp-ag-nav-row ${isNavActive('automations') ? 'active' : ''}`}
-            onClick={() => onSetCenterMode('automations')}
+            className={`kp-ag-nav-row ${isNavActive('brain') ? 'active' : ''}`}
+            onClick={() => onNavigateView('brain')}
+            title="Central Brain: decisions, memory, plans and lessons"
           >
             <span className="kp-ag-nav-row-left">
-              <Clock size={15} aria-hidden="true" />
-              <span className="kp-ag-nav-row-label">Automations</span>
-            </span>
-            {attentionCount > 0 && <span className="kp-ag-sidebar-meta cc-num">{attentionCount}</span>}
-          </button>
-
-          <button
-            type="button"
-            className={`kp-ag-nav-row ${isNavActive('plugins') ? 'active' : ''}`}
-            onClick={() => onSetCenterMode('plugins')}
-          >
-            <span className="kp-ag-nav-row-left">
-              <LayoutGrid size={15} aria-hidden="true" />
-              <span className="kp-ag-nav-row-label">Plugins</span>
+              <Brain size={15} aria-hidden="true" />
+              <span className="kp-ag-nav-row-label">Brain</span>
             </span>
           </button>
 
           <button
             type="button"
             className={`kp-ag-nav-row ${orchestratorOpen ? 'active' : ''}`}
-            onClick={() => onNavigateView('agents', 'agents')}
-            title="Orchestrator: agent studio, roster, runs, CLIs"
+            onClick={() => onNavigateView('orchestrator')}
+            title="Orchestrator: plans, agents, verticals, runs, CLIs"
           >
             <span className="kp-ag-nav-row-left">
               <Bot size={15} aria-hidden="true" />
               <span className="kp-ag-nav-row-label">Orchestrator</span>
             </span>
+            {attentionCount > 0 && <span className="kp-ag-sidebar-meta cc-num">{attentionCount}</span>}
           </button>
         </nav>
 
@@ -821,6 +801,36 @@ export function KeplerLeftSidebar({
               )}
             </div>
           )}
+        </section>
+
+        {/* Secondary: scheduling and configuration, not the centre of the product. */}
+        <section className="kp-ag-section" aria-label="System">
+          <div className="kp-ag-section-head">
+            <span className="kp-ag-section-label">System</span>
+          </div>
+          <div className="kp-ag-tree">
+            <button
+              type="button"
+              className={`kp-ag-nav-row ${isNavActive('automations') ? 'active' : ''}`}
+              onClick={() => onSetCenterMode('automations')}
+            >
+              <span className="kp-ag-nav-row-left">
+                <Clock size={14} aria-hidden="true" />
+                <span className="kp-ag-nav-row-label">Automations</span>
+              </span>
+              {attentionCount > 0 && <span className="kp-ag-sidebar-meta cc-num">{attentionCount}</span>}
+            </button>
+            <button
+              type="button"
+              className={`kp-ag-nav-row ${isNavActive('plugins') ? 'active' : ''}`}
+              onClick={() => onSetCenterMode('plugins')}
+            >
+              <span className="kp-ag-nav-row-left">
+                <LayoutGrid size={14} aria-hidden="true" />
+                <span className="kp-ag-nav-row-label">Plugins</span>
+              </span>
+            </button>
+          </div>
         </section>
       </div>
 

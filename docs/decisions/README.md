@@ -11,6 +11,12 @@ decision that is replaced keeps its file and gains a `Superseded by` line.
 | [0004](0004-license.md) | Accepted | Apache-2.0 |
 | [0005](0005-autonomous-engineering-architecture.md) | Accepted | Autonomous Engineering Environment architecture, Herd upstream integration, and Universal Agent Runtime |
 | [0006](0006-kepler-consolidation-and-k12-k20.md) | Accepted (0001 supersedes the split) | Consolidation into one repository: desktop UI in `desktop/`, `herdr`, Electron Rust sidecar, K12–K20 engines |
+| [0007](0007-kepler-is-the-product.md) | Accepted | Kepler is the product; the work plan is Proposed |
+| [0008](0008-cli-launch-profiles.md) | Accepted | CLI launch profiles |
+| [0009](0009-swarm-board.md) | Accepted | A swarm board of our own |
+| [0010](0010-commands-are-skills.md) | Accepted | A command is a skill, not a table in the app |
+| [0011](0011-browser-is-a-permissioned-tool.md) | Accepted | The browser is a permissioned tool, not a default |
+| [0012](0012-brain-is-the-home.md) | Accepted | The Brain is the home; one Orchestrator owns agents and verticals |
 
 
 Template:

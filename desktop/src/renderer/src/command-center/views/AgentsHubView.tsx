@@ -42,6 +42,8 @@ import { VerticalsView } from './VerticalsView';
 export type AgentsHubTab = 'agents' | 'studio' | 'verticals' | 'runs' | 'herdr' | 'grid';
 
 interface AgentsHubViewProps {
+  heading?: string;
+  subtitle?: string;
   activeTab: AgentsHubTab;
   onTabChange: (tab: AgentsHubTab) => void;
   agents: Agent[];
@@ -59,6 +61,8 @@ interface AgentsHubViewProps {
 }
 
 export function AgentsHubView({
+  heading = 'Custom Agents',
+  subtitle = 'Configure custom agents, specialist verticals, Herdr CLI runners, and parallel subagents.',
   activeTab,
   onTabChange,
   agents,
@@ -293,10 +297,8 @@ export function AgentsHubView({
     <div className="cc-stack-md">
       <header className="kp-ag-cust-header">
         <div>
-          <h1 className="kp-ag-cust-title">Custom Agents</h1>
-          <p className="kp-ag-cust-subtitle">
-            Configure custom agents, specialist verticals, Herdr CLI runners, and parallel subagents.
-          </p>
+          <h1 className="kp-ag-cust-title">{heading}</h1>
+          <p className="kp-ag-cust-subtitle">{subtitle}</p>
         </div>
         <div className="kp-view-actions">
           <button

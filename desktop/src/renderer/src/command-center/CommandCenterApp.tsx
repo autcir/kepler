@@ -1,6 +1,7 @@
 import { WORKSPACE_AUTO_UPDATE_KEY } from '../../../shared/workspaceTools';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import {
+  Brain,
   Code2,
   FolderKanban,
   MessageSquare,
@@ -39,6 +40,7 @@ import keplerSymbol from '../assets/kepler/symbol-small.svg';
 import { AuthGate } from './AuthGate';
 import { CommandPalette, type PaletteQuickAction } from './components/CommandPalette';
 import type { AgentsHubTab } from './views/AgentsHubView';
+import { BrainView } from './views/BrainView';
 import type { AutomationsTab } from './views/AutomationsView';
 import type { CustomizationsSubView } from './views/CustomizationsView';
 import type { InboxHubTab } from './views/InboxHubView';
@@ -54,6 +56,8 @@ import {
 } from './themes';
 
 export type NavView =
+  | 'brain'
+  | 'orchestrator'
   | 'mission_control'
   | 'automations'
   | 'swarm'
@@ -73,12 +77,13 @@ interface NavHistoryEntry {
 }
 
 const NAV_ITEMS: Array<{ id: NavView; label: string; group: string; icon: typeof Workflow }> = [
-  { id: 'mission_control', label: 'Conversations', group: 'Workspace', icon: MessageSquare },
-  { id: 'automations', label: 'Automations', group: 'Execution', icon: Workflow },
-  { id: 'swarm', label: 'Swarm', group: 'Execution', icon: Network },
-  { id: 'plugins', label: 'Plugins', group: 'Customizations', icon: Puzzle },
+  { id: 'brain', label: 'Brain', group: 'Workspace', icon: Brain },
+  { id: 'orchestrator', label: 'Orchestrator', group: 'Workspace', icon: Network },
+  { id: 'mission_control', label: 'Conversations', group: 'Threads', icon: MessageSquare },
   { id: 'projects', label: 'Projects', group: 'Engineering', icon: FolderKanban },
-  { id: 'editor', label: 'Editor', group: 'Engineering', icon: Code2 },
+  { id: 'automations', label: 'Automations', group: 'System', icon: Workflow },
+  { id: 'plugins', label: 'Plugins', group: 'System', icon: Puzzle },
+  { id: 'editor', label: 'Editor', group: 'System', icon: Code2 },
   { id: 'settings', label: 'Settings', group: 'System', icon: Settings },
 ];
 
@@ -111,7 +116,7 @@ export function CommandCenterApp(): ReactElement {
   const [user, setUser] = useState<UserPublic | null>(null);
   const [org, setOrg] = useState<Organization | null>(null);
 
-  const [activeView, updateActiveView] = useState<NavView>('mission_control');
+  const [activeView, updateActiveView] = useState<NavView>('brain');
   const [automationsTab, setAutomationsTab] = useState<AutomationsTab>('workflows');
   const [inboxTab, setInboxTab] = useState<InboxHubTab>('queue');
   const [customSubView, setCustomSubView] = useState<CustomizationsSubView>('main');
@@ -123,7 +128,7 @@ export function CommandCenterApp(): ReactElement {
   const [navigationRevision, setNavigationRevision] = useState(0);
 
   const initialEntry: NavHistoryEntry = {
-    view: 'mission_control',
+    view: 'brain',
     automationsTab: 'workflows',
     customSubView: 'main',
     agentsTab: 'agents',
@@ -212,9 +217,17 @@ export function CommandCenterApp(): ReactElement {
     (target: string, explicitTab?: string) => {
       const cur = navStateRef.current;
       switch (target) {
+        case 'brain':
+          applyNavEntry({ ...cur, view: 'brain' }, true);
+          return;
+        case 'orchestrator':
+          applyNavEntry(
+            { ...cur, view: 'plugins', customSubView: 'orchestrator', agentsTab: 'verticals' },
+            true,
+          );
+          return;
         case 'mission_control':
         case 'agent_thread':
-        case 'brain':
           applyNavEntry({ ...cur, view: 'mission_control' }, true);
           return;
         case 'automations':
@@ -566,6 +579,28 @@ export function CommandCenterApp(): ReactElement {
 
   const workspaceContent = (
     <>
+      {activeView === 'brain' && (
+        <BrainView
+          sessions={brainSessions}
+          plans={orchestrationPlans}
+          verticals={verticals}
+          projects={projects}
+          repositories={repositories}
+          agents={agents}
+          approvals={approvals}
+          memoryEntries={memoryEntries}
+          modelRoutes={modelRoutes}
+          currentUser={user}
+          onRefresh={refreshAll}
+          onToast={showToast}
+          onNavigate={(view) => navigateTo(view)}
+          onWorkflowBrief={(projectId, text) => {
+            setFocusedProjectId(projectId);
+            navigateTo('workflows');
+            setWorkflowBrief({ projectId, text });
+          }}
+        />
+      )}
       {activeView === 'projects' && (
         <ProjectsHubView
           activeTab={projectsTab}

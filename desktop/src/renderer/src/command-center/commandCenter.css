@@ -1564,6 +1564,10 @@
   white-space: pre-wrap;
 }
 
+.cc-brain-msg-body .cc-md {
+  white-space: normal;
+}
+
 .cc-brain-events-disclosure {
   margin-top: 10px;
   padding-top: 8px;

@@ -316,7 +316,8 @@ export function VerticalsView({
                         {v.name}
                       </div>
                       <div className="cc-row-meta">
-                        {v.capabilities.length} capabilities · {v.authorizedTools.length} tools
+                        {v.capabilities.length} capabilities · {v.authorizedTools.length} tools ·{' '}
+                        {agents.filter((a) => a.assignedVerticalIds.includes(v.id)).length} agents
                         {v.canBlockHighRisk ? ' · High-Risk Gate Authority' : ''}
                       </div>
                     </div>

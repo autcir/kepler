@@ -2562,7 +2562,10 @@ export function MissionControlView({
         activeView={activeView}
         centerMode={centerMode}
         settingsTab={hubTabs.settings}
-        orchestratorOpen={activeView === 'plugins' && hubTabs.customSub === 'custom_agents'}
+        orchestratorOpen={
+          activeView === 'plugins' &&
+          (hubTabs.customSub === 'custom_agents' || hubTabs.customSub === 'orchestrator')
+        }
         organizationName={organizationName}
         currentUser={currentUser}
         userInitials={userInitials}
