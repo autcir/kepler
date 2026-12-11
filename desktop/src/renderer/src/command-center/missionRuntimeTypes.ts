@@ -38,6 +38,8 @@ export interface MissionRuntimeBridge {
   storePlugins: InstalledPlugin[];
   repoStudyReports: RepoStudyReportRecord[];
   realtimeConnected: boolean;
+  /** Phase, failed attempts and last error of the live stream; absent until the stream client reports them. */
+  realtime?: { phase?: string; attempt?: number; lastError?: string } | null;
   storageStats: {
     storage: { engine: 'sqlite-wal' | 'json-fallback'; dbPath: string; auditRows: number; streamTurns: number };
     realtime: { connectedClients: number };
