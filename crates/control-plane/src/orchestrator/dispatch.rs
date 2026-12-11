@@ -264,10 +264,42 @@ async fn run_workers(
             cleanup_worktrees: false,
             output_limit: 4000,
             board_dir: None,
+            prices_path: std::env::var_os("KEPLER_PRICES").map(PathBuf::from),
+            cost_warn_usd: std::env::var("KEPLER_COST_WARN_USD")
+                .ok()
+                .and_then(|value| value.parse().ok()),
+            cost_floor_usd: std::env::var("KEPLER_COST_FLOOR_USD")
+                .ok()
+                .and_then(|value| value.parse().ok()),
         },
     );
 
-    let failed = match engine.run(plan).await {
+    let mut events = engine.subscribe();
+    let forward = {
+        let state = state.clone();
+        tokio::spawn(async move {
+            while let Ok(event) = events.recv().await {
+                if let Ok(payload) = serde_json::to_value(&event) {
+                    let _ = state
+                        .swarm
+                        .append_event(
+                            run_id,
+                            "swarm".to_string(),
+                            "swarm_event".to_string(),
+                            payload,
+                        )
+                        .await;
+                }
+            }
+        })
+    };
+
+    let outcome = engine.run(plan).await;
+    drop(engine);
+    let _ = forward.await;
+
+    let mut spent_usd: Option<f64> = None;
+    let failed = match outcome {
         Ok(report) => {
             let by_name: BTreeMap<String, &TaskReport> = report
                 .tasks
@@ -282,7 +314,7 @@ async fn run_workers(
                     failed = true;
                     continue;
                 };
-                if !finalize_task(
+                let (done, cost) = finalize_task(
                     &state,
                     run_id,
                     organization,
@@ -293,8 +325,9 @@ async fn run_workers(
                     &worktrees,
                     review_model.as_deref(),
                 )
-                .await
-                {
+                .await;
+                spent_usd = add_money(spent_usd, cost);
+                if !done {
                     failed = true;
                 }
             }
@@ -308,7 +341,7 @@ async fn run_workers(
             true
         }
     };
-    finish_run(&state, run_id, failed, &[]).await;
+    finish_run(&state, run_id, failed, &[], spent_usd).await;
 }
 
 /// True when the task reached `done`: worker succeeded, evidence passed and the review said OK.
@@ -323,11 +356,11 @@ async fn finalize_task(
     repo: &str,
     worktrees: &Path,
     review_model: Option<&str>,
-) -> bool {
+) -> (bool, Option<f64>) {
     if !result.succeeded() {
         let message = summary_for(result);
         record_failure(state, run_id, dispatched, &message).await;
-        return false;
+        return (false, result.cost_usd);
     }
 
     let verify_command = order.verify.clone().unwrap_or_default();
@@ -381,9 +414,10 @@ async fn finalize_task(
             latest_review_ok: false,
         });
     let done = may_complete(&gate);
+    let cost = add_money(result.cost_usd, review.cost_usd);
     let mut summary = summary_for(result);
     summary.push_str(&format!(
-        "; reviewer={}; verdict={}; evidence_passed={evidence_passed}",
+        "; reviewer={}; verdict={}; evidence_passed={evidence_passed}; cost_usd={cost:?}",
         review.reviewer, verdict_text
     ));
     if !review.verdict.ok {
@@ -394,12 +428,14 @@ async fn finalize_task(
     }
     let status = if done { "done" } else { "failed" };
     record_status(state, run_id, dispatched, status, &summary, result).await;
-    done
+    (done, cost)
 }
 
 struct ReviewOutcome {
     verdict: ReviewVerdict,
     reviewer: String,
+    /// What the review itself cost, when the runtime told us.
+    cost_usd: Option<f64>,
 }
 
 /// Runs the cold review on the worker's branch. Any failure to review is a `FAIL`, never a pass.
@@ -456,6 +492,13 @@ async fn run_review(
             cleanup_worktrees: false,
             output_limit: 4000,
             board_dir: None,
+            prices_path: std::env::var_os("KEPLER_PRICES").map(PathBuf::from),
+            cost_warn_usd: std::env::var("KEPLER_COST_WARN_USD")
+                .ok()
+                .and_then(|value| value.parse().ok()),
+            cost_floor_usd: std::env::var("KEPLER_COST_FLOOR_USD")
+                .ok()
+                .and_then(|value| value.parse().ok()),
         },
     );
     let plan = SwarmPlan {
@@ -469,6 +512,7 @@ async fn run_review(
                 Some(verdict) => ReviewOutcome {
                     verdict,
                     reviewer: name,
+                    cost_usd: review.cost_usd,
                 },
                 None => failed_review(
                     &name,
@@ -489,14 +533,23 @@ fn failed_review(reviewer: &str, reason: impl Into<String>) -> ReviewOutcome {
             notes: vec![reason.into()],
         },
         reviewer: reviewer.to_string(),
+        cost_usd: None,
+    }
+}
+
+fn add_money(left: Option<f64>, right: Option<f64>) -> Option<f64> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left + right),
+        (left, None) => left,
+        (None, right) => right,
     }
 }
 
 fn summary_for(result: &TaskReport) -> String {
     match &result.outcome {
         TaskOutcome::Succeeded => format!(
-            "succeeded; exit_code={:?}; branch={:?}; files={:?}; models={:?}",
-            result.exit_code, result.branch, result.changed_files, result.models
+            "succeeded; exit_code={:?}; branch={:?}; files={:?}; models={:?}; cost_usd={:?}",
+            result.exit_code, result.branch, result.changed_files, result.models, result.cost_usd
         ),
         TaskOutcome::Failed(reason) => format!(
             "failed: {reason}; exit_code={:?}; models={:?}",
@@ -530,6 +583,9 @@ async fn record_failure(
             models: Vec::new(),
             commit_sha: None,
             verify_exit_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cost_usd: None,
             worker_output: String::new(),
             verify_output: None,
         },
@@ -575,7 +631,13 @@ async fn record_status(
         .await;
 }
 
-async fn finish_run(state: &AppState, run_id: Uuid, failed: bool, conflicts: &[String]) {
+async fn finish_run(
+    state: &AppState,
+    run_id: Uuid,
+    failed: bool,
+    conflicts: &[String],
+    spent_usd: Option<f64>,
+) {
     let status = if failed { "failed" } else { "done" };
     if let Err(error) = state.swarm.update_run(run_id, status.to_string(), 0).await {
         tracing::warn!(%error, %run_id, "failed to record the run outcome");
@@ -586,7 +648,7 @@ async fn finish_run(state: &AppState, run_id: Uuid, failed: bool, conflicts: &[S
             run_id,
             "orchestrator".to_string(),
             "run_finished".to_string(),
-            serde_json::json!({ "status": status, "conflicts": conflicts }),
+            serde_json::json!({ "status": status, "conflicts": conflicts, "cost_usd": spent_usd }),
         )
         .await;
 }
@@ -639,6 +701,9 @@ mod tests {
             models: Vec::new(),
             commit_sha: None,
             verify_exit_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cost_usd: None,
             worker_output: String::new(),
             verify_output: None,
         };

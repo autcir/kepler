@@ -13,6 +13,7 @@ use tokio::sync::{broadcast, Semaphore};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
+use crate::cost::{parse_usage, PriceTable, Usage};
 use crate::plan::{path_is_owned, PlanError, PlannedTask, SwarmPlan};
 use crate::runner::{spawn_agent, tail, wait_for, AgentLaunch, Execution, StopReason};
 use crate::worktree::{Worktree, WorktreeError, WorktreeManager};
@@ -56,6 +57,15 @@ pub struct SwarmConfig {
     /// Where the swarm writes its board, its roster and its plan. `None` runs without a board.
     #[serde(default)]
     pub board_dir: Option<PathBuf>,
+    /// The price list, in US dollars per million tokens. `None` leaves every cost unknown.
+    #[serde(default)]
+    pub prices_path: Option<PathBuf>,
+    /// Emit `CostWarning` once the run has spent this much, in US dollars.
+    #[serde(default)]
+    pub cost_warn_usd: Option<f64>,
+    /// Refuse to start a worker with a known price once the run has spent this much.
+    #[serde(default)]
+    pub cost_floor_usd: Option<f64>,
 }
 
 impl SwarmConfig {
@@ -72,6 +82,9 @@ impl SwarmConfig {
             cleanup_worktrees: true,
             output_limit: 8000,
             board_dir: None,
+            prices_path: None,
+            cost_warn_usd: None,
+            cost_floor_usd: None,
         }
     }
 }
@@ -98,6 +111,11 @@ pub enum SwarmEvent {
     },
     Finished {
         success: bool,
+    },
+    /// The run crossed the warning threshold. Emitted once.
+    CostWarning {
+        spent_usd: f64,
+        warn_usd: f64,
     },
 }
 
@@ -133,6 +151,12 @@ pub struct TaskReport {
     pub commit_sha: Option<String>,
     /// The exit code of the verification command, when one was configured.
     pub verify_exit_code: Option<i32>,
+    /// Input tokens the runtime reported, summed across attempts.
+    pub input_tokens: Option<u64>,
+    /// Output tokens the runtime reported, summed across attempts.
+    pub output_tokens: Option<u64>,
+    /// Cost in US dollars: the runtime's own number when it gave one, otherwise the price table.
+    pub cost_usd: Option<f64>,
     pub worker_output: String,
     pub verify_output: Option<String>,
 }
@@ -150,6 +174,9 @@ impl TaskReport {
             models: Vec::new(),
             commit_sha: None,
             verify_exit_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cost_usd: None,
             worker_output: String::new(),
             verify_output: None,
         }
@@ -157,6 +184,30 @@ impl TaskReport {
 
     pub fn succeeded(&self) -> bool {
         self.outcome == TaskOutcome::Succeeded
+    }
+}
+
+fn add_opt(left: Option<u64>, right: Option<u64>) -> Option<u64> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left + right),
+        (left, None) => left,
+        (None, right) => right,
+    }
+}
+
+/// Folds what one attempt reported into the task's totals. A known cost is never thrown away
+/// because another attempt kept silent.
+fn accumulate_usage(
+    report: &mut TaskReport,
+    prices: &PriceTable,
+    runtime: &str,
+    model: &str,
+    usage: Usage,
+) {
+    report.input_tokens = add_opt(report.input_tokens, usage.input_tokens);
+    report.output_tokens = add_opt(report.output_tokens, usage.output_tokens);
+    if let Some(cost) = usage.cost_with(prices, runtime, model) {
+        report.cost_usd = Some(report.cost_usd.unwrap_or(0.0) + cost);
     }
 }
 
@@ -168,6 +219,8 @@ pub struct SwarmReport {
     pub integration_branch: Option<String>,
     pub conflicts: Vec<String>,
     pub success: bool,
+    /// The sum of every cost the run knows. `None` when not a single worker reported one.
+    pub total_cost_usd: Option<f64>,
     /// The directory whose `board.jsonl`, `members.json` and `plan.json` describe this run.
     pub board_dir: Option<PathBuf>,
 }
@@ -184,6 +237,8 @@ pub struct SwarmEngine {
     manager: AgentRuntimeManager,
     worktrees: WorktreeManager,
     config: Arc<SwarmConfig>,
+    prices: PriceTable,
+    cost_warned: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     sessions: Arc<Mutex<Vec<Uuid>>>,
     events: broadcast::Sender<SwarmEvent>,
@@ -197,10 +252,23 @@ impl SwarmEngine {
         config: SwarmConfig,
     ) -> Self {
         let (events, _) = broadcast::channel(256);
+        let prices = config
+            .prices_path
+            .as_deref()
+            .and_then(|path| match PriceTable::load(path) {
+                Ok(table) => Some(table),
+                Err(error) => {
+                    tracing::warn!(%error, "price table ignored, every cost stays unknown");
+                    None
+                }
+            })
+            .unwrap_or_default();
         Self {
             manager,
             worktrees,
             config: Arc::new(config),
+            prices,
+            cost_warned: Arc::new(AtomicBool::new(false)),
             cancelled: Arc::new(AtomicBool::new(false)),
             sessions: Arc::new(Mutex::new(Vec::new())),
             events,
@@ -249,6 +317,20 @@ impl SwarmEngine {
                     continue;
                 }
 
+                if let Some(floor) = self.config.cost_floor_usd {
+                    let spent: f64 = done.values().filter_map(|report| report.cost_usd).sum();
+                    let launch = task.launch.as_ref().unwrap_or(&self.config.worker);
+                    let model = launch.model.as_deref().unwrap_or("");
+                    if spent >= floor && self.prices.is_paid(&launch.runtime, model) {
+                        let mut report = TaskReport::new(&task.id);
+                        report.outcome = TaskOutcome::Skipped(format!(
+                            "cost floor of {floor:.2} USD reached: the run has spent {spent:.2} USD"
+                        ));
+                        done.insert(task.id.clone(), report);
+                        continue;
+                    }
+                }
+
                 let blocked = task
                     .depends_on
                     .iter()
@@ -281,6 +363,16 @@ impl SwarmEngine {
                         done.insert(report.task_id.clone(), report);
                     }
                     Err(error) => tracing::error!(%error, "swarm task panicked"),
+                }
+            }
+
+            if let Some(warn) = self.config.cost_warn_usd {
+                let spent: f64 = done.values().filter_map(|report| report.cost_usd).sum();
+                if spent >= warn && !self.cost_warned.swap(true, Ordering::SeqCst) {
+                    self.emit(SwarmEvent::CostWarning {
+                        spent_usd: spent,
+                        warn_usd: warn,
+                    });
                 }
             }
         }
@@ -334,6 +426,12 @@ impl SwarmEngine {
             })
             .collect();
 
+        let known_costs: Vec<f64> = tasks.iter().filter_map(|task| task.cost_usd).collect();
+        let total_cost_usd = if known_costs.is_empty() {
+            None
+        } else {
+            Some(known_costs.iter().sum())
+        };
         let success = tasks.iter().all(TaskReport::succeeded)
             && conflicts.is_empty()
             && integration_branch.is_some();
@@ -346,6 +444,7 @@ impl SwarmEngine {
             integration_branch,
             conflicts,
             success,
+            total_cost_usd,
             board_dir: self.config.board_dir.clone(),
         })
     }
@@ -582,6 +681,15 @@ impl SwarmEngine {
                 Some(&member_name(&task.id)),
             )
             .await?;
+        if let Some(usage) = parse_usage(&execution.output) {
+            accumulate_usage(
+                report,
+                &self.prices,
+                &launch.runtime,
+                launch.model.as_deref().unwrap_or(""),
+                usage,
+            );
+        }
         report.worker_output = tail(&execution.output, self.config.output_limit);
         report.exit_code = execution.exit_code;
         match execution.stop {
@@ -846,6 +954,14 @@ fn post_event(state: &BoardState, event: &SwarmEvent) {
                 ));
             }
         }
+        SwarmEvent::CostWarning {
+            spent_usd,
+            warn_usd,
+        } => {
+            post(format!(
+                "@coordinator cost warning: {spent_usd:.2} USD spent, threshold {warn_usd:.2} USD"
+            ));
+        }
         SwarmEvent::Finished { success } => {
             post(if *success {
                 "swarm finished: success".to_string()
@@ -939,6 +1055,119 @@ mod tests {
         }
         assert!(finished, "Finished event must be published");
         teardown(&repo, &root);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_worker_that_reports_its_cost_is_counted_and_one_that_stays_silent_is_unknown() {
+        let (engine, repo, root) = setup(config(None, 0));
+        let report = engine
+            .run(SwarmPlan {
+                goal: "meter".to_string(),
+                tasks: vec![task(
+                    "a",
+                    "echo alpha > a.txt; echo 'KEPLER_USAGE {\"input_tokens\":1000,\"output_tokens\":500,\"cost_usd\":0.25}'",
+                    &[],
+                    &["a.txt"],
+                )],
+            })
+            .await
+            .expect("swarm runs");
+        let only = &report.tasks[0];
+        assert_eq!(only.input_tokens, Some(1000));
+        assert_eq!(only.output_tokens, Some(500));
+        assert_eq!(only.cost_usd, Some(0.25));
+        assert_eq!(report.total_cost_usd, Some(0.25));
+        teardown(&repo, &root);
+
+        let (engine, repo, root) = setup(config(None, 0));
+        let report = engine
+            .run(SwarmPlan {
+                goal: "meter".to_string(),
+                tasks: vec![task("b", "echo beta > b.txt", &[], &["b.txt"])],
+            })
+            .await
+            .expect("swarm runs");
+        assert_eq!(report.tasks[0].cost_usd, None);
+        assert_eq!(
+            report.total_cost_usd, None,
+            "no reported cost means unknown, not zero"
+        );
+        teardown(&repo, &root);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn token_counts_become_money_only_through_the_price_table() {
+        let prices = unique_dir("prices").join("prices.yaml");
+        std::fs::write(
+            &prices,
+            "prices:\n  - runtime: generic_cli\n    model: billed\n    input_per_million: 3.0\n    output_per_million: 15.0\n",
+        )
+        .expect("write prices");
+        let mut config = config(None, 0);
+        config.worker.model = Some("billed".to_string());
+        config.prices_path = Some(prices.clone());
+        let (engine, repo, root) = setup(config);
+
+        let report = engine
+            .run(SwarmPlan {
+                goal: "table".to_string(),
+                tasks: vec![task(
+                    "a",
+                    "echo alpha > a.txt; echo 'KEPLER_USAGE {\"input_tokens\":1000000,\"output_tokens\":1000000}'",
+                    &[],
+                    &["a.txt"],
+                )],
+            })
+            .await
+            .expect("swarm runs");
+        assert_eq!(report.tasks[0].cost_usd, Some(18.0));
+        teardown(&repo, &root);
+        let _ = std::fs::remove_dir_all(prices.parent().expect("prices dir"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_cost_floor_stops_a_paid_worker_that_depends_on_an_earlier_one() {
+        let prices = unique_dir("prices").join("prices.yaml");
+        std::fs::write(
+            &prices,
+            "prices:\n  - runtime: generic_cli\n    model: billed\n    input_per_million: 1.0\n    output_per_million: 1.0\n",
+        )
+        .expect("write prices");
+        let mut config = config(None, 0);
+        config.worker.model = Some("billed".to_string());
+        config.prices_path = Some(prices.clone());
+        config.cost_floor_usd = Some(0.5);
+        let (engine, repo, root) = setup(config);
+
+        let report = engine
+            .run(SwarmPlan {
+                goal: "floor".to_string(),
+                tasks: vec![
+                    task(
+                        "a",
+                        "echo alpha > a.txt; echo 'KEPLER_USAGE {\"cost_usd\":0.6}'",
+                        &[],
+                        &["a.txt"],
+                    ),
+                    task("b", "echo beta > b.txt", &["a"], &["b.txt"]),
+                ],
+            })
+            .await
+            .expect("swarm runs");
+
+        let first = &report.tasks[0];
+        let second = &report.tasks[1];
+        assert!(first.succeeded(), "report: {first:?}");
+        match &second.outcome {
+            TaskOutcome::Skipped(reason) => {
+                assert!(reason.contains("cost floor"), "reason: {reason}")
+            }
+            other => panic!("the paid second worker must be skipped, got {other:?}"),
+        }
+        assert!(second.changed_files.is_empty());
+        assert_eq!(report.total_cost_usd, Some(0.6));
+        teardown(&repo, &root);
+        let _ = std::fs::remove_dir_all(prices.parent().expect("prices dir"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
