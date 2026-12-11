@@ -16,7 +16,8 @@ decision that is replaced keeps its file and gains a `Superseded by` line.
 | [0009](0009-swarm-board.md) | Accepted | A swarm board of our own |
 | [0010](0010-commands-are-skills.md) | Accepted | A command is a skill, not a table in the app |
 | [0011](0011-browser-is-a-permissioned-tool.md) | Accepted | The browser is a permissioned tool, not a default |
-| [0012](0012-brain-is-the-home.md) | Accepted | The Brain is the home; one Orchestrator owns agents and verticals |
+| [0012](0012-brain-is-the-home.md) | Superseded by 0013 for the home | The Brain is the home; one Orchestrator owns agents and verticals |
+| [0013](0013-orchestrator-chat-is-the-home.md) | Accepted | The Orchestrator chat is the home; the Brain is its memory |
 
 
 Template:
