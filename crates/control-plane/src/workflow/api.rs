@@ -82,6 +82,7 @@ pub async fn create_workflow(
             payload.max_attempts,
             payload.timeout_seconds,
             payload.approval_required,
+            payload.approval_reason,
             payload.idempotency_key,
         )
         .await

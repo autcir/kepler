@@ -6,7 +6,8 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use super::models::{
-    AgentNode, EvidenceRecord, Memory, ProjectTree, Run, RunNode, SwarmEvent, Task,
+    AgentNode, CompletionGate, EvidenceRecord, Memory, ProjectTree, Run, RunNode, SwarmEvent, Task,
+    TaskReview,
 };
 use super::scheduler;
 
@@ -217,15 +218,12 @@ impl SwarmStore {
         result_summary: Option<String>,
     ) -> anyhow::Result<Option<Task>> {
         if status == "done" {
-            let passing = sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) FROM evidence_records WHERE task_id = $1 AND passed = true",
-            )
-            .bind(task_id)
-            .fetch_one(&self.pool)
-            .await?;
-
-            if passing == 0 {
+            let gate = self.completion_gate(task_id).await?;
+            if !gate.passing_evidence {
                 anyhow::bail!("cannot mark task done without passing evidence");
+            }
+            if !gate.latest_review_ok {
+                anyhow::bail!("cannot mark task done without an OK review");
             }
         }
 
@@ -347,6 +345,81 @@ impl SwarmStore {
     }
 
     #[allow(clippy::too_many_arguments)] // Store boundary mirrors the persisted columns.
+    /// Reads the two facts that decide whether a task may be marked done: any passing evidence,
+    /// and the verdict of the latest review.
+    pub async fn completion_gate(&self, task_id: Uuid) -> anyhow::Result<CompletionGate> {
+        let row: (bool, Option<String>) = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM evidence_records WHERE task_id = $1 AND passed = true), \
+                    (SELECT verdict FROM task_reviews WHERE task_id = $1 ORDER BY created_at DESC LIMIT 1)",
+        )
+        .bind(task_id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(CompletionGate {
+            passing_evidence: row.0,
+            latest_review_ok: row.1.as_deref() == Some("ok"),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_review(
+        &self,
+        organization_id: Uuid,
+        task_id: Uuid,
+        run_id: Uuid,
+        reviewer: String,
+        verdict: String,
+        notes: String,
+    ) -> anyhow::Result<TaskReview> {
+        let review = TaskReview {
+            id: Uuid::new_v4(),
+            task_id,
+            run_id,
+            reviewer,
+            verdict,
+            notes,
+            created_at: Utc::now(),
+        };
+        sqlx::query(
+            "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, verdict, notes, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(review.id)
+        .bind(organization_id)
+        .bind(review.task_id)
+        .bind(review.run_id)
+        .bind(&review.reviewer)
+        .bind(&review.verdict)
+        .bind(&review.notes)
+        .bind(review.created_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(review)
+    }
+
+    pub async fn list_reviews(&self, task_id: Uuid) -> anyhow::Result<Vec<TaskReview>> {
+        let rows = sqlx::query(
+            "SELECT id, task_id, run_id, reviewer, verdict, notes, created_at FROM task_reviews WHERE task_id = $1 ORDER BY created_at DESC",
+        )
+        .bind(task_id)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(TaskReview {
+                    id: row.try_get(0)?,
+                    task_id: row.try_get(1)?,
+                    run_id: row.try_get(2)?,
+                    reviewer: row.try_get(3)?,
+                    verdict: row.try_get(4)?,
+                    notes: row.try_get(5)?,
+                    created_at: row.try_get(6)?,
+                })
+            })
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_evidence(
         &self,
         task_id: Uuid,

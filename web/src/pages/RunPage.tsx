@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import type { Run, Task, TaskBoardColumn } from '../api/types';
-import { navigate, projectPath } from '../router';
+import { navigate, orchestratorPath, projectPath } from '../router';
 import { ChevronLeftIcon, PlusIcon, SparkIcon } from '../components/Icons';
 import {
   EmptyState,
@@ -124,6 +124,13 @@ export function RunPage({ runId }: { runId: string }) {
         actions={
           <div className="k-run-head-actions">
             <StatusPill status={run.status} />
+            <button
+              type="button"
+              className="k-button k-button--ghost"
+              onClick={() => navigate(orchestratorPath(run.id))}
+            >
+              Orchestrator
+            </button>
             <button type="button" className="k-button k-button--primary" onClick={() => setAdding((value) => !value)}>
               <PlusIcon size={16} />
               Add task

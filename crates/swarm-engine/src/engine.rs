@@ -13,8 +13,9 @@ use tokio::sync::{broadcast, Semaphore};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
+use crate::cost::{parse_usage, PriceTable, Usage};
 use crate::plan::{path_is_owned, PlanError, PlannedTask, SwarmPlan};
-use crate::runner::{spawn_agent, tail, wait_for, AgentLaunch, Execution};
+use crate::runner::{spawn_agent, tail, wait_for, AgentLaunch, Execution, StopReason};
 use crate::worktree::{Worktree, WorktreeError, WorktreeManager};
 
 #[derive(Debug, Error)]
@@ -40,6 +41,14 @@ pub struct SwarmConfig {
     pub verify_command: Option<String>,
     /// Extra attempts after a failed worker run or failed verification.
     pub max_retries: u32,
+    /// A worker that writes nothing for this many seconds is terminated and the next model in its
+    /// chain takes over. `None` disables the silence watchdog.
+    #[serde(default)]
+    pub silence_secs: Option<u64>,
+    /// Total time one task may take, across attempts and models. `None` leaves each process limit
+    /// to `AgentLaunch::timeout_secs` only.
+    #[serde(default)]
+    pub task_timeout_secs: Option<u64>,
     /// Append ownership rules and verifier feedback to the prompt.
     pub inject_guidance: bool,
     /// Remove the worktree directories of succeeded tasks (branches are kept).
@@ -48,6 +57,15 @@ pub struct SwarmConfig {
     /// Where the swarm writes its board, its roster and its plan. `None` runs without a board.
     #[serde(default)]
     pub board_dir: Option<PathBuf>,
+    /// The price list, in US dollars per million tokens. `None` leaves every cost unknown.
+    #[serde(default)]
+    pub prices_path: Option<PathBuf>,
+    /// Emit `CostWarning` once the run has spent this much, in US dollars.
+    #[serde(default)]
+    pub cost_warn_usd: Option<f64>,
+    /// Refuse to start a worker with a known price once the run has spent this much.
+    #[serde(default)]
+    pub cost_floor_usd: Option<f64>,
 }
 
 impl SwarmConfig {
@@ -58,10 +76,15 @@ impl SwarmConfig {
             worker,
             verify_command: None,
             max_retries: 1,
+            silence_secs: Some(120),
+            task_timeout_secs: Some(1800),
             inject_guidance: true,
             cleanup_worktrees: true,
             output_limit: 8000,
             board_dir: None,
+            prices_path: None,
+            cost_warn_usd: None,
+            cost_floor_usd: None,
         }
     }
 }
@@ -89,6 +112,11 @@ pub enum SwarmEvent {
     Finished {
         success: bool,
     },
+    /// The run crossed the warning threshold. Emitted once.
+    CostWarning {
+        spent_usd: f64,
+        warn_usd: f64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -98,6 +126,13 @@ pub enum TaskOutcome {
     Failed(String),
     Skipped(String),
     Cancelled,
+}
+
+/// Why one attempt did not succeed: a rejected try, a silent worker, or a worker past its cap.
+enum AttemptFailure {
+    Rejected(String),
+    Silenced,
+    OverDeadline,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -110,6 +145,18 @@ pub struct TaskReport {
     pub changed_files: Vec<String>,
     /// The worker process exit code, when the runtime reported one.
     pub exit_code: Option<i32>,
+    /// The model each attempt ran with, in order (empty when the launch names no model).
+    pub models: Vec<String>,
+    /// The commit the task produced.
+    pub commit_sha: Option<String>,
+    /// The exit code of the verification command, when one was configured.
+    pub verify_exit_code: Option<i32>,
+    /// Input tokens the runtime reported, summed across attempts.
+    pub input_tokens: Option<u64>,
+    /// Output tokens the runtime reported, summed across attempts.
+    pub output_tokens: Option<u64>,
+    /// Cost in US dollars: the runtime's own number when it gave one, otherwise the price table.
+    pub cost_usd: Option<f64>,
     pub worker_output: String,
     pub verify_output: Option<String>,
 }
@@ -124,6 +171,12 @@ impl TaskReport {
             worktree_path: None,
             changed_files: Vec::new(),
             exit_code: None,
+            models: Vec::new(),
+            commit_sha: None,
+            verify_exit_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cost_usd: None,
             worker_output: String::new(),
             verify_output: None,
         }
@@ -131,6 +184,30 @@ impl TaskReport {
 
     pub fn succeeded(&self) -> bool {
         self.outcome == TaskOutcome::Succeeded
+    }
+}
+
+fn add_opt(left: Option<u64>, right: Option<u64>) -> Option<u64> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left + right),
+        (left, None) => left,
+        (None, right) => right,
+    }
+}
+
+/// Folds what one attempt reported into the task's totals. A known cost is never thrown away
+/// because another attempt kept silent.
+fn accumulate_usage(
+    report: &mut TaskReport,
+    prices: &PriceTable,
+    runtime: &str,
+    model: &str,
+    usage: Usage,
+) {
+    report.input_tokens = add_opt(report.input_tokens, usage.input_tokens);
+    report.output_tokens = add_opt(report.output_tokens, usage.output_tokens);
+    if let Some(cost) = usage.cost_with(prices, runtime, model) {
+        report.cost_usd = Some(report.cost_usd.unwrap_or(0.0) + cost);
     }
 }
 
@@ -142,6 +219,8 @@ pub struct SwarmReport {
     pub integration_branch: Option<String>,
     pub conflicts: Vec<String>,
     pub success: bool,
+    /// The sum of every cost the run knows. `None` when not a single worker reported one.
+    pub total_cost_usd: Option<f64>,
     /// The directory whose `board.jsonl`, `members.json` and `plan.json` describe this run.
     pub board_dir: Option<PathBuf>,
 }
@@ -158,6 +237,8 @@ pub struct SwarmEngine {
     manager: AgentRuntimeManager,
     worktrees: WorktreeManager,
     config: Arc<SwarmConfig>,
+    prices: PriceTable,
+    cost_warned: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     sessions: Arc<Mutex<Vec<Uuid>>>,
     events: broadcast::Sender<SwarmEvent>,
@@ -171,10 +252,23 @@ impl SwarmEngine {
         config: SwarmConfig,
     ) -> Self {
         let (events, _) = broadcast::channel(256);
+        let prices = config
+            .prices_path
+            .as_deref()
+            .and_then(|path| match PriceTable::load(path) {
+                Ok(table) => Some(table),
+                Err(error) => {
+                    tracing::warn!(%error, "price table ignored, every cost stays unknown");
+                    None
+                }
+            })
+            .unwrap_or_default();
         Self {
             manager,
             worktrees,
             config: Arc::new(config),
+            prices,
+            cost_warned: Arc::new(AtomicBool::new(false)),
             cancelled: Arc::new(AtomicBool::new(false)),
             sessions: Arc::new(Mutex::new(Vec::new())),
             events,
@@ -223,6 +317,20 @@ impl SwarmEngine {
                     continue;
                 }
 
+                if let Some(floor) = self.config.cost_floor_usd {
+                    let spent: f64 = done.values().filter_map(|report| report.cost_usd).sum();
+                    let launch = task.launch.as_ref().unwrap_or(&self.config.worker);
+                    let model = launch.model.as_deref().unwrap_or("");
+                    if spent >= floor && self.prices.is_paid(&launch.runtime, model) {
+                        let mut report = TaskReport::new(&task.id);
+                        report.outcome = TaskOutcome::Skipped(format!(
+                            "cost floor of {floor:.2} USD reached: the run has spent {spent:.2} USD"
+                        ));
+                        done.insert(task.id.clone(), report);
+                        continue;
+                    }
+                }
+
                 let blocked = task
                     .depends_on
                     .iter()
@@ -255,6 +363,16 @@ impl SwarmEngine {
                         done.insert(report.task_id.clone(), report);
                     }
                     Err(error) => tracing::error!(%error, "swarm task panicked"),
+                }
+            }
+
+            if let Some(warn) = self.config.cost_warn_usd {
+                let spent: f64 = done.values().filter_map(|report| report.cost_usd).sum();
+                if spent >= warn && !self.cost_warned.swap(true, Ordering::SeqCst) {
+                    self.emit(SwarmEvent::CostWarning {
+                        spent_usd: spent,
+                        warn_usd: warn,
+                    });
                 }
             }
         }
@@ -308,6 +426,12 @@ impl SwarmEngine {
             })
             .collect();
 
+        let known_costs: Vec<f64> = tasks.iter().filter_map(|task| task.cost_usd).collect();
+        let total_cost_usd = if known_costs.is_empty() {
+            None
+        } else {
+            Some(known_costs.iter().sum())
+        };
         let success = tasks.iter().all(TaskReport::succeeded)
             && conflicts.is_empty()
             && integration_branch.is_some();
@@ -320,6 +444,7 @@ impl SwarmEngine {
             integration_branch,
             conflicts,
             success,
+            total_cost_usd,
             board_dir: self.config.board_dir.clone(),
         })
     }
@@ -448,10 +573,29 @@ impl SwarmEngine {
         }
         let before = self.worktrees.head(&worktree).await?;
 
+        let base = task
+            .launch
+            .clone()
+            .unwrap_or_else(|| self.config.worker.clone());
+        let mut chain: Vec<Option<String>> = vec![base.model.clone()];
+        chain.extend(base.fallbacks.iter().cloned().map(Some));
+        let mut chain_index = 0usize;
+        let deadline = self
+            .config
+            .task_timeout_secs
+            .map(|secs| tokio::time::Instant::now() + Duration::from_secs(secs));
+
         let mut feedback: Option<String> = None;
         for attempt in 1..=self.config.max_retries + 1 {
             if self.is_cancelled() {
                 report.outcome = TaskOutcome::Cancelled;
+                return Ok(());
+            }
+            if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+                report.outcome = TaskOutcome::Failed(format!(
+                    "task exceeded its total time cap of {} s",
+                    self.config.task_timeout_secs.unwrap_or_default()
+                ));
                 return Ok(());
             }
             report.attempts = attempt;
@@ -460,17 +604,50 @@ impl SwarmEngine {
                 attempt,
             });
 
+            let model = chain.get(chain_index).cloned().flatten();
             match self
-                .attempt(task, &worktree, &before, feedback.as_deref(), report)
+                .attempt(
+                    task,
+                    &worktree,
+                    &before,
+                    feedback.as_deref(),
+                    model.as_deref(),
+                    report,
+                )
                 .await?
             {
                 Ok(()) => {
                     report.outcome = TaskOutcome::Succeeded;
                     return Ok(());
                 }
-                Err(reason) => {
+                Err(AttemptFailure::Rejected(reason)) => {
                     report.outcome = TaskOutcome::Failed(reason.clone());
                     feedback = Some(reason);
+                }
+                Err(AttemptFailure::Silenced) => {
+                    // Fencing: the silent worker may have written a partial file before dying.
+                    // Throw its work away before another worker touches the same worktree.
+                    self.worktrees.reset_clean(&worktree, &before).await?;
+                    report.changed_files.clear();
+                    if chain_index + 1 < chain.len() {
+                        chain_index += 1;
+                        feedback = Some(
+                            "The previous worker wrote nothing and was terminated. Do the same task."
+                                .to_string(),
+                        );
+                        report.outcome = TaskOutcome::Failed("silent worker".to_string());
+                    } else {
+                        report.outcome = TaskOutcome::Failed(
+                            "the worker was silent and the model chain is exhausted".to_string(),
+                        );
+                        return Ok(());
+                    }
+                }
+                Err(AttemptFailure::OverDeadline) => {
+                    report.outcome = TaskOutcome::Failed(
+                        "the worker exceeded its process time limit".to_string(),
+                    );
+                    return Ok(());
                 }
             }
         }
@@ -484,66 +661,101 @@ impl SwarmEngine {
         worktree: &Worktree,
         before: &str,
         feedback: Option<&str>,
+        model: Option<&str>,
         report: &mut TaskReport,
-    ) -> Result<Result<(), String>, SwarmError> {
+    ) -> Result<Result<(), AttemptFailure>, SwarmError> {
         let prompt = self.build_prompt(task, feedback);
-        let launch = task.launch.as_ref().unwrap_or(&self.config.worker);
+        let mut launch = task
+            .launch
+            .clone()
+            .unwrap_or_else(|| self.config.worker.clone());
+        if model.is_some() {
+            launch.model = model.map(str::to_string);
+        }
+        report.models.push(launch.model.clone().unwrap_or_default());
         let execution = self
             .run_agent(
-                launch,
+                &launch,
                 &prompt,
                 &worktree.path,
                 Some(&member_name(&task.id)),
             )
             .await?;
+        if let Some(usage) = parse_usage(&execution.output) {
+            accumulate_usage(
+                report,
+                &self.prices,
+                &launch.runtime,
+                launch.model.as_deref().unwrap_or(""),
+                usage,
+            );
+        }
         report.worker_output = tail(&execution.output, self.config.output_limit);
         report.exit_code = execution.exit_code;
+        match execution.stop {
+            StopReason::Silence => return Ok(Err(AttemptFailure::Silenced)),
+            StopReason::Deadline => return Ok(Err(AttemptFailure::OverDeadline)),
+            StopReason::Finished => {}
+        }
         if !execution.succeeded() {
-            return Ok(Err(format!(
+            return Ok(Err(AttemptFailure::Rejected(format!(
                 "worker ended with status {:?} and exit code {:?}",
                 execution.status, execution.exit_code
-            )));
+            ))));
         }
 
         let changed = self.worktrees.worktree_changes(worktree).await?;
         report.changed_files = changed.clone();
 
-        let outside: Vec<&str> = changed
-            .iter()
-            .filter(|file| {
-                !task.owned_paths.is_empty()
-                    && !task
-                        .owned_paths
-                        .iter()
-                        .any(|owned| path_is_owned(file, owned))
-            })
-            .map(String::as_str)
-            .collect();
-        if !outside.is_empty() {
-            let message = format!("wrote outside owned paths: {}", outside.join(", "));
-            self.worktrees.reset_hard(worktree, before).await?;
-            report.changed_files.clear();
-            return Ok(Err(message));
+        if task.read_only {
+            if !changed.is_empty() {
+                let message = format!("a read-only task changed files: {}", changed.join(", "));
+                self.worktrees.reset_clean(worktree, before).await?;
+                report.changed_files.clear();
+                return Ok(Err(AttemptFailure::Rejected(message)));
+            }
+        } else {
+            let outside: Vec<&str> = changed
+                .iter()
+                .filter(|file| {
+                    !task.owned_paths.is_empty()
+                        && !task
+                            .owned_paths
+                            .iter()
+                            .any(|owned| path_is_owned(file, owned))
+                })
+                .map(String::as_str)
+                .collect();
+            if !outside.is_empty() {
+                let message = format!("wrote outside owned paths: {}", outside.join(", "));
+                self.worktrees.reset_hard(worktree, before).await?;
+                report.changed_files.clear();
+                return Ok(Err(AttemptFailure::Rejected(message)));
+            }
+            if changed.is_empty() {
+                return Ok(Err(AttemptFailure::Rejected(
+                    "worker produced no changes".to_string(),
+                )));
+            }
+            self.worktrees
+                .commit_files(worktree, &changed, &format!("swarm: {}", task.id))
+                .await?;
+            report.commit_sha = Some(self.worktrees.head(worktree).await?);
         }
-        if changed.is_empty() {
-            return Ok(Err("worker produced no changes".to_string()));
-        }
-        self.worktrees
-            .commit_files(worktree, &changed, &format!("swarm: {}", task.id))
-            .await?;
 
-        if let Some(command) = &self.config.verify_command {
+        if let Some(command) = task.verify.as_ref().or(self.config.verify_command.as_ref()) {
             let launch = self.verify_launch();
             let verification = self
                 .run_agent(&launch, command, &worktree.path, None)
                 .await?;
             report.verify_output = Some(tail(&verification.output, self.config.output_limit));
+            report.verify_exit_code = verification.exit_code;
             if !verification.succeeded() {
-                return Ok(Err(format!(
+                return Ok(Err(AttemptFailure::Rejected(format!(
                     "verification failed ({:?}):\n{}",
                     verification.status,
                     tail(&verification.output, 2000)
-                )));
+                ))));
             }
         }
 
@@ -575,6 +787,7 @@ impl SwarmEngine {
             command: "sh".to_string(),
             base_args: vec!["-c".to_string()],
             model: None,
+            fallbacks: Vec::new(),
             timeout_secs: self.config.worker.timeout_secs,
             env: BTreeMap::new(),
         }
@@ -601,7 +814,8 @@ impl SwarmEngine {
             sessions.push(snapshot.id);
         }
         let limit = Duration::from_secs(launch.timeout_secs.unwrap_or(3600) + 30);
-        Ok(wait_for(&self.manager, snapshot.id, limit).await?)
+        let silence = self.config.silence_secs.map(Duration::from_secs);
+        Ok(wait_for(&self.manager, snapshot.id, limit, silence).await?)
     }
 
     fn is_cancelled(&self) -> bool {
@@ -740,6 +954,14 @@ fn post_event(state: &BoardState, event: &SwarmEvent) {
                 ));
             }
         }
+        SwarmEvent::CostWarning {
+            spent_usd,
+            warn_usd,
+        } => {
+            post(format!(
+                "@coordinator cost warning: {spent_usd:.2} USD spent, threshold {warn_usd:.2} USD"
+            ));
+        }
         SwarmEvent::Finished { success } => {
             post(if *success {
                 "swarm finished: success".to_string()
@@ -761,6 +983,7 @@ mod tests {
             command: "sh".to_string(),
             base_args: vec!["-c".to_string()],
             model: None,
+            fallbacks: Vec::new(),
             timeout_secs: Some(30),
             env: BTreeMap::new(),
         });
@@ -777,6 +1000,8 @@ mod tests {
             owned_paths: owned.iter().map(|p| p.to_string()).collect(),
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
             launch: None,
+            verify: None,
+            read_only: false,
         }
     }
 
@@ -829,6 +1054,293 @@ mod tests {
             }
         }
         assert!(finished, "Finished event must be published");
+        teardown(&repo, &root);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_worker_that_reports_its_cost_is_counted_and_one_that_stays_silent_is_unknown() {
+        let (engine, repo, root) = setup(config(None, 0));
+        let report = engine
+            .run(SwarmPlan {
+                goal: "meter".to_string(),
+                tasks: vec![task(
+                    "a",
+                    "echo alpha > a.txt; echo 'KEPLER_USAGE {\"input_tokens\":1000,\"output_tokens\":500,\"cost_usd\":0.25}'",
+                    &[],
+                    &["a.txt"],
+                )],
+            })
+            .await
+            .expect("swarm runs");
+        let only = &report.tasks[0];
+        assert_eq!(only.input_tokens, Some(1000));
+        assert_eq!(only.output_tokens, Some(500));
+        assert_eq!(only.cost_usd, Some(0.25));
+        assert_eq!(report.total_cost_usd, Some(0.25));
+        teardown(&repo, &root);
+
+        let (engine, repo, root) = setup(config(None, 0));
+        let report = engine
+            .run(SwarmPlan {
+                goal: "meter".to_string(),
+                tasks: vec![task("b", "echo beta > b.txt", &[], &["b.txt"])],
+            })
+            .await
+            .expect("swarm runs");
+        assert_eq!(report.tasks[0].cost_usd, None);
+        assert_eq!(
+            report.total_cost_usd, None,
+            "no reported cost means unknown, not zero"
+        );
+        teardown(&repo, &root);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn token_counts_become_money_only_through_the_price_table() {
+        let prices = unique_dir("prices").join("prices.yaml");
+        std::fs::write(
+            &prices,
+            "prices:\n  - runtime: generic_cli\n    model: billed\n    input_per_million: 3.0\n    output_per_million: 15.0\n",
+        )
+        .expect("write prices");
+        let mut config = config(None, 0);
+        config.worker.model = Some("billed".to_string());
+        config.prices_path = Some(prices.clone());
+        let (engine, repo, root) = setup(config);
+
+        let report = engine
+            .run(SwarmPlan {
+                goal: "table".to_string(),
+                tasks: vec![task(
+                    "a",
+                    "echo alpha > a.txt; echo 'KEPLER_USAGE {\"input_tokens\":1000000,\"output_tokens\":1000000}'",
+                    &[],
+                    &["a.txt"],
+                )],
+            })
+            .await
+            .expect("swarm runs");
+        assert_eq!(report.tasks[0].cost_usd, Some(18.0));
+        teardown(&repo, &root);
+        let _ = std::fs::remove_dir_all(prices.parent().expect("prices dir"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_cost_floor_stops_a_paid_worker_that_depends_on_an_earlier_one() {
+        let prices = unique_dir("prices").join("prices.yaml");
+        std::fs::write(
+            &prices,
+            "prices:\n  - runtime: generic_cli\n    model: billed\n    input_per_million: 1.0\n    output_per_million: 1.0\n",
+        )
+        .expect("write prices");
+        let mut config = config(None, 0);
+        config.worker.model = Some("billed".to_string());
+        config.prices_path = Some(prices.clone());
+        config.cost_floor_usd = Some(0.5);
+        let (engine, repo, root) = setup(config);
+
+        let report = engine
+            .run(SwarmPlan {
+                goal: "floor".to_string(),
+                tasks: vec![
+                    task(
+                        "a",
+                        "echo alpha > a.txt; echo 'KEPLER_USAGE {\"cost_usd\":0.6}'",
+                        &[],
+                        &["a.txt"],
+                    ),
+                    task("b", "echo beta > b.txt", &["a"], &["b.txt"]),
+                ],
+            })
+            .await
+            .expect("swarm runs");
+
+        let first = &report.tasks[0];
+        let second = &report.tasks[1];
+        assert!(first.succeeded(), "report: {first:?}");
+        match &second.outcome {
+            TaskOutcome::Skipped(reason) => {
+                assert!(reason.contains("cost floor"), "reason: {reason}")
+            }
+            other => panic!("the paid second worker must be skipped, got {other:?}"),
+        }
+        assert!(second.changed_files.is_empty());
+        assert_eq!(report.total_cost_usd, Some(0.6));
+        teardown(&repo, &root);
+        let _ = std::fs::remove_dir_all(prices.parent().expect("prices dir"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_read_only_task_may_read_but_must_not_write_a_single_file() {
+        let (engine, repo, root) = setup(config(None, 0));
+        let mut reader = task("review", "cat README.md", &[], &[]);
+        reader.read_only = true;
+
+        let report = engine
+            .run(SwarmPlan {
+                goal: "review".to_string(),
+                tasks: vec![reader],
+            })
+            .await
+            .expect("swarm runs");
+        let reader = &report.tasks[0];
+        assert!(reader.succeeded(), "report: {reader:?}");
+        assert!(reader.changed_files.is_empty());
+        assert!(
+            reader.commit_sha.is_none(),
+            "a reviewer must not produce a commit"
+        );
+        assert!(reader.worker_output.contains("seed"));
+        teardown(&repo, &root);
+
+        let (engine, repo, root) = setup(config(None, 0));
+        let mut writer = task("review", "echo sneaky > a.txt", &[], &[]);
+        writer.read_only = true;
+        let report = engine
+            .run(SwarmPlan {
+                goal: "review".to_string(),
+                tasks: vec![writer],
+            })
+            .await
+            .expect("swarm runs");
+        let writer = &report.tasks[0];
+        assert!(!writer.succeeded(), "a reviewer that writes must fail");
+        match &writer.outcome {
+            TaskOutcome::Failed(reason) => assert!(
+                reason.contains("read-only task changed files"),
+                "reason: {reason}"
+            ),
+            other => panic!("expected a rejection, got {other:?}"),
+        }
+        let worktree = writer.worktree_path.as_ref().expect("worktree");
+        assert!(
+            !worktree.join("a.txt").exists(),
+            "the reviewer's write must be discarded"
+        );
+        teardown(&repo, &root);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_task_runs_the_verify_command_its_order_names() {
+        let (engine, repo, root) = setup(config(None, 0));
+        let mut worker = task("a", "echo alpha > a.txt", &[], &["a.txt"]);
+        worker.verify = Some("grep -q alpha a.txt".to_string());
+        let report = engine
+            .run(SwarmPlan {
+                goal: "verify".to_string(),
+                tasks: vec![worker],
+            })
+            .await
+            .expect("swarm runs");
+        let worker = &report.tasks[0];
+        assert!(worker.succeeded(), "report: {worker:?}");
+        assert_eq!(worker.verify_exit_code, Some(0));
+        teardown(&repo, &root);
+
+        let (engine, repo, root) = setup(config(None, 0));
+        let mut worker = task("b", "echo alpha > b.txt", &[], &["b.txt"]);
+        worker.verify = Some("grep -q beta b.txt".to_string());
+        let report = engine
+            .run(SwarmPlan {
+                goal: "verify".to_string(),
+                tasks: vec![worker],
+            })
+            .await
+            .expect("swarm runs");
+        let worker = &report.tasks[0];
+        assert!(
+            !worker.succeeded(),
+            "a failing per-order verify must fail the task"
+        );
+        assert_ne!(worker.verify_exit_code, Some(0));
+        teardown(&repo, &root);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_silent_worker_is_killed_its_partial_work_discarded_and_the_next_model_runs() {
+        let marker = unique_dir("silence-marker");
+        let marker_file = marker.join("first-attempt-ran");
+        let script = format!(
+            "if [ -f {marker} ]; then echo ok > a.txt; else echo stale > stale.txt; touch {marker}; sleep 5; fi",
+            marker = marker_file.display()
+        );
+        let mut config = config(None, 1);
+        config.silence_secs = Some(1);
+        config.task_timeout_secs = Some(30);
+        let (engine, repo, root) = setup(config);
+
+        let mut task = task("a", &script, &[], &["a.txt"]);
+        task.launch = Some(AgentLaunch {
+            runtime: GENERIC_CLI_RUNTIME.to_string(),
+            command: "sh".to_string(),
+            base_args: vec!["-c".to_string()],
+            model: Some("first".to_string()),
+            fallbacks: vec!["second".to_string()],
+            timeout_secs: Some(30),
+            env: BTreeMap::new(),
+        });
+
+        let started = std::time::Instant::now();
+        let report = engine
+            .run(SwarmPlan {
+                goal: "silence".to_string(),
+                tasks: vec![task],
+            })
+            .await
+            .expect("swarm runs");
+
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "the silent worker must be killed after one second, not left for five"
+        );
+        let report = &report.tasks[0];
+        assert!(report.succeeded(), "report: {report:?}");
+        assert_eq!(
+            report.models,
+            vec!["first".to_string(), "second".to_string()]
+        );
+        assert_eq!(report.changed_files, vec!["a.txt".to_string()]);
+        let worktree = report.worktree_path.as_ref().expect("worktree");
+        assert!(
+            !worktree.join("stale.txt").exists(),
+            "the silent attempt's partial file must be discarded"
+        );
+
+        teardown(&repo, &root);
+        let _ = std::fs::remove_dir_all(&marker);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_worker_past_its_process_limit_is_stopped_and_the_task_fails() {
+        let mut config = config(None, 0);
+        config.silence_secs = None;
+        let (engine, repo, root) = setup(config);
+
+        let mut task = task("a", "sleep 10", &[], &["a.txt"]);
+        task.launch = Some(AgentLaunch {
+            runtime: GENERIC_CLI_RUNTIME.to_string(),
+            command: "sh".to_string(),
+            base_args: vec!["-c".to_string()],
+            model: None,
+            fallbacks: Vec::new(),
+            timeout_secs: Some(1),
+            env: BTreeMap::new(),
+        });
+
+        let started = std::time::Instant::now();
+        let report = engine
+            .run(SwarmPlan {
+                goal: "deadline".to_string(),
+                tasks: vec![task],
+            })
+            .await
+            .expect("swarm runs");
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let report = &report.tasks[0];
+        assert!(!report.succeeded(), "a killed worker must fail the task");
+        assert!(!report.worker_output.contains("ok"));
+
         teardown(&repo, &root);
     }
 

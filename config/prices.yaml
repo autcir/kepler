@@ -1,0 +1,15 @@
+# Prices in US dollars per million tokens.
+#
+# No price is invented: this file starts empty. Fill a row only with a number you can prove
+# (the provider's own price page, or a bill). A model with no row has an unknown cost: the meter
+# reports it as unknown and never treats it as free.
+#
+# runtime is the id the engine uses (opencode, claude_code, codex, gemini_cli, ...) or `*`.
+# model is the model id the CLI receives, or `*` for every model of that runtime.
+#
+# prices:
+#   - runtime: claude_code
+#     model: sonnet
+#     input_per_million: 3.0
+#     output_per_million: 15.0
+prices: []

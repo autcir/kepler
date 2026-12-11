@@ -152,3 +152,58 @@ export interface AgentSessionDetail {
   output_history: string;
   events: AgentSessionEventRecord[];
 }
+
+export interface OrderViolation {
+  rule: string;
+  message: string;
+}
+
+export interface OrderVerdict {
+  index: number;
+  goal: string;
+  files: string[];
+  steps: number;
+  check: number;
+  valid: boolean;
+  violations: OrderViolation[];
+}
+
+export interface ValidateOrdersResponse {
+  valid: boolean;
+  orders: OrderVerdict[];
+}
+
+export interface DispatchedTask {
+  task_id: string;
+  order_index: number;
+  title: string;
+  agent: string;
+}
+
+export interface DispatchResponse {
+  run_id: string;
+  tasks: DispatchedTask[];
+}
+
+export interface TaskReview {
+  id: string;
+  task_id: string;
+  run_id: string;
+  reviewer: string;
+  verdict: 'ok' | 'fail' | string;
+  notes: string;
+  created_at: string;
+}
+
+export interface EvidenceRecord {
+  id: string;
+  task_id: string;
+  run_id: string;
+  commit_sha: string;
+  commands: string[];
+  exit_codes: number[];
+  test_report: string;
+  artifact_url: string | null;
+  passed: boolean;
+  created_at: string;
+}

@@ -76,6 +76,7 @@ use crate::{
         orchestrator::api::orchestrate,
         orchestrator::api::validate_orders,
         orchestrator::api::dispatch_run,
+        orchestrator::api::list_reviews,
         knowledge::index_repo,
         knowledge::list_repos,
         knowledge::query_graph,

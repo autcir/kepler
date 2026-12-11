@@ -1,7 +1,7 @@
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::post,
+    routing::{get, post},
     Json,
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ pub fn router() -> axum::Router<AppState> {
             post(validate_orders),
         )
         .route("/api/v1/runs/{run_id}/dispatch", post(dispatch_run))
+        .route("/api/v1/tasks/{task_id}/reviews", get(list_reviews))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -86,6 +87,32 @@ pub async fn dispatch_run(
         StatusCode::ACCEPTED,
         Json(DispatchResponse { run_id, tasks }),
     ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/tasks/{task_id}/reviews",
+    tag = "orchestrator",
+    params(("task_id" = Uuid, Path, description = "Task identifier")),
+    responses(
+        (status = 200, description = "Reviews, newest first", body = Vec<crate::swarm::models::TaskReview>),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 422, description = "Task not found", body = ApiError)
+    )
+)]
+pub async fn list_reviews(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<Uuid>,
+) -> Result<Json<Vec<crate::swarm::models::TaskReview>>, ApiError> {
+    guards::ensure_task_access(&state, &headers, task_id).await?;
+    let reviews = state
+        .swarm
+        .list_reviews(task_id)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(reviews))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::models::WorkflowExecution;
 
-const COLUMNS: &str = "id, run_id, task_id, workflow_type, status, attempt, max_attempts, timeout_seconds, next_run_at, approval_required, approved_by, last_error, idempotency_key, created_at, updated_at";
+const COLUMNS: &str = "id, run_id, task_id, workflow_type, status, attempt, max_attempts, timeout_seconds, next_run_at, approval_required, approved_by, last_error, idempotency_key, created_at, updated_at, approval_reason";
 
 #[derive(Clone)]
 pub struct WorkflowStore {
@@ -25,8 +25,12 @@ impl WorkflowStore {
         max_attempts: u32,
         timeout_seconds: u64,
         approval_required: bool,
+        approval_reason: Option<String>,
         idempotency_key: Option<String>,
     ) -> anyhow::Result<WorkflowExecution> {
+        if !super::models::approval_reason_is_valid(approval_required, approval_reason.as_deref()) {
+            anyhow::bail!("an approval needs a stated reason, and a reason needs an approval");
+        }
         if let Some(key) = &idempotency_key {
             if let Some(existing) = self.get_by_idempotency_key(key).await? {
                 return Ok(existing);
@@ -45,6 +49,7 @@ impl WorkflowStore {
             timeout_seconds,
             next_run_at: Some(now),
             approval_required,
+            approval_reason,
             approved_by: None,
             last_error: None,
             idempotency_key,
@@ -53,7 +58,7 @@ impl WorkflowStore {
         };
 
         sqlx::query(
-            "INSERT INTO workflow_executions (id, run_id, task_id, workflow_type, status, attempt, max_attempts, timeout_seconds, next_run_at, approval_required, approved_by, last_error, idempotency_key, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+            "INSERT INTO workflow_executions (id, run_id, task_id, workflow_type, status, attempt, max_attempts, timeout_seconds, next_run_at, approval_required, approved_by, last_error, idempotency_key, created_at, updated_at, approval_reason) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
         )
         .bind(workflow.id)
         .bind(workflow.run_id)
@@ -70,6 +75,7 @@ impl WorkflowStore {
         .bind(&workflow.idempotency_key)
         .bind(workflow.created_at)
         .bind(workflow.updated_at)
+        .bind(&workflow.approval_reason)
         .execute(&self.pool)
         .await?;
 
@@ -245,7 +251,10 @@ impl WorkflowStore {
                         format!("escalation:{task_id}"),
                         current.max_attempts,
                         current.timeout_seconds,
-                        false,
+                        true,
+                        Some(format!(
+                            "attempt {attempt} failed: {error}; the escalation needs an owner"
+                        )),
                         Some(format!("{}-escalation-{task_id}", current.run_id)),
                     )
                     .await?;
@@ -400,6 +409,7 @@ fn map_workflow(row: sqlx::postgres::PgRow) -> anyhow::Result<WorkflowExecution>
         idempotency_key: row.try_get(12)?,
         created_at: row.try_get(13)?,
         updated_at: row.try_get(14)?,
+        approval_reason: row.try_get(15)?,
     })
 }
 
@@ -420,6 +430,7 @@ mod tests {
             timeout_seconds: 900,
             next_run_at: Some(now),
             approval_required: false,
+            approval_reason: None,
             approved_by: None,
             last_error: None,
             idempotency_key: None,

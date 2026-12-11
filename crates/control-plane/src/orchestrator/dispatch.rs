@@ -1,11 +1,12 @@
-//! Dispatch: turn validated orders into isolated workers.
+//! Dispatch: turn validated orders into isolated workers, then review them.
 //!
 //! One order becomes one task, one worktree, one branch and one worker process. The engine is
 //! `kepler-swarm-engine`, which owns the waves, the file perimeter, the retries and the report;
-//! this module only decides which agent runs each order and records the outcome on the run.
+//! this module decides which agent runs each order, runs the cold review afterwards, and records
+//! the evidence and the verdict. A task reaches `done` only with passing evidence and an OK review.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kepler_swarm_engine::{
     AgentLaunch, PlannedTask, SwarmConfig, SwarmEngine, SwarmPlan, TaskOutcome, TaskReport,
@@ -16,13 +17,15 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::orders::Order;
+use super::review::{parse_verdict, review_prompt, reviewer_launch, reviewer_name, ReviewVerdict};
 use crate::error::ApiError;
 use crate::state::AppState;
+use crate::swarm::models::{may_complete, CompletionGate};
 
-/// The CLI that runs an order, from the `model:` line. The segment before the slash names the
-/// runtime, the rest is the model id the CLI receives.
-pub fn launch_for_order(order: &Order) -> Result<AgentLaunch, String> {
-    let raw = order.model.trim();
+/// The CLI that runs a `model:` line: the segment before the slash names the runtime, the rest is
+/// the model id the CLI receives.
+pub fn launch_for_model(raw: &str) -> Result<AgentLaunch, String> {
+    let raw = raw.trim();
     let (alias, model) = raw.split_once('/').unwrap_or((raw, ""));
     let model = model.trim();
     if model.is_empty() {
@@ -50,9 +53,14 @@ pub fn launch_for_order(order: &Order) -> Result<AgentLaunch, String> {
         command: binary.to_string(),
         base_args: Vec::new(),
         model: Some(model.to_string()),
+        fallbacks: Vec::new(),
         timeout_secs: Some(900),
         env: BTreeMap::new(),
     })
+}
+
+pub fn launch_for_order(order: &Order) -> Result<AgentLaunch, String> {
+    launch_for_model(&order.model)
 }
 
 /// The readable part of a task: the stem of its first file, so `src/greet.rs` becomes `greet`.
@@ -69,16 +77,30 @@ fn task_name(order: &Order) -> String {
 }
 
 /// Builds the plan and refuses it before any work starts: duplicate task names, overlapping
-/// perimeters in the same wave and unknown runtimes are all rejected here.
+/// perimeters in the same wave, unknown runtimes and orders without a check are rejected here.
 pub fn plan_for_orders(goal: &str, orders: &[Order]) -> Result<SwarmPlan, String> {
     let mut tasks = Vec::with_capacity(orders.len());
     for order in orders {
+        if order.kind.trim() == "review" {
+            return Err(
+                "A review order is not needed: every order is reviewed after its worker."
+                    .to_string(),
+            );
+        }
+        if order.verify.as_deref().unwrap_or("").trim().is_empty() {
+            return Err(format!(
+                "The order for \"{}\" has no `verify:` command, so nothing can prove the work.",
+                order.goal
+            ));
+        }
         tasks.push(PlannedTask {
             id: task_name(order),
             prompt: order.mandate(),
             owned_paths: order.files.clone(),
             depends_on: Vec::new(),
             launch: Some(launch_for_order(order)?),
+            verify: order.verify.clone(),
+            read_only: false,
         });
     }
     let plan = SwarmPlan {
@@ -117,6 +139,17 @@ async fn repository_root(state: &AppState, project_id: Uuid) -> Result<String, A
     })
 }
 
+async fn organization_id(state: &AppState, run_id: Uuid) -> Result<Uuid, ApiError> {
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT p.organization_id FROM runs r JOIN projects p ON p.id = r.project_id WHERE r.id = $1",
+    )
+    .bind(run_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::internal)?;
+    id.ok_or_else(|| ApiError::validation("Run not found"))
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct DispatchedTask {
     pub task_id: Uuid,
@@ -126,7 +159,7 @@ pub struct DispatchedTask {
 }
 
 /// Creates one task per order, starts the workers in the background and returns immediately.
-/// The outcome is written on each task and on the run, and published on the run event stream.
+/// The outcome lands on each task, on the evidence and review tables and on the run event stream.
 pub async fn dispatch_run(
     state: &AppState,
     run_id: Uuid,
@@ -138,12 +171,13 @@ pub async fn dispatch_run(
         .await
         .map_err(ApiError::internal)?
         .ok_or_else(|| ApiError::validation("Run not found"))?;
+    let organization = organization_id(state, run_id).await?;
     let root = repository_root(state, run.project_id).await?;
     let plan = plan_for_orders(&run.goal, &orders).map_err(ApiError::validation)?;
 
     let plan_ids: Vec<String> = plan.tasks.iter().map(|task| task.id.clone()).collect();
     let mut spawned = Vec::with_capacity(orders.len());
-    let mut dispatched = Vec::with_capacity(orders.len());
+    let mut assignments = Vec::with_capacity(orders.len());
     for (index, order) in orders.iter().enumerate() {
         let task = state
             .swarm
@@ -163,7 +197,7 @@ pub async fn dispatch_run(
             agent: task.agent,
         };
         spawned.push(record.clone());
-        dispatched.push((record, plan_ids[index].clone()));
+        assignments.push((record, plan_ids[index].clone(), order.clone()));
     }
 
     state
@@ -178,22 +212,37 @@ pub async fn dispatch_run(
         .first()
         .and_then(|task| task.launch.clone())
         .ok_or_else(|| ApiError::validation("No order to dispatch."))?;
+    let review_model = std::env::var("KEPLER_REVIEW_MODEL").ok();
     let state = state.clone();
     tokio::spawn(async move {
-        run_workers(state, run_id, plan, dispatched, root, worktrees, worker).await;
+        run_workers(
+            state,
+            run_id,
+            organization,
+            plan,
+            assignments,
+            root,
+            worktrees,
+            worker,
+            review_model,
+        )
+        .await;
     });
 
     Ok(spawned)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_workers(
     state: AppState,
     run_id: Uuid,
+    organization: Uuid,
     plan: SwarmPlan,
-    tasks: Vec<(DispatchedTask, String)>,
+    tasks: Vec<(DispatchedTask, String, Order)>,
     root: String,
     worktrees: PathBuf,
     worker: AgentLaunch,
+    review_model: Option<String>,
 ) {
     let parallel = std::env::var("KEPLER_DISPATCH_PARALLEL")
         .ok()
@@ -209,81 +258,359 @@ async fn run_workers(
             worker,
             verify_command: None,
             max_retries: 1,
+            silence_secs: Some(120),
+            task_timeout_secs: Some(1800),
             inject_guidance: true,
             cleanup_worktrees: false,
             output_limit: 4000,
             board_dir: None,
+            prices_path: std::env::var_os("KEPLER_PRICES").map(PathBuf::from),
+            cost_warn_usd: std::env::var("KEPLER_COST_WARN_USD")
+                .ok()
+                .and_then(|value| value.parse().ok()),
+            cost_floor_usd: std::env::var("KEPLER_COST_FLOOR_USD")
+                .ok()
+                .and_then(|value| value.parse().ok()),
         },
     );
 
-    match engine.run(plan).await {
+    let mut events = engine.subscribe();
+    let forward = {
+        let state = state.clone();
+        tokio::spawn(async move {
+            while let Ok(event) = events.recv().await {
+                if let Ok(payload) = serde_json::to_value(&event) {
+                    let _ = state
+                        .swarm
+                        .append_event(
+                            run_id,
+                            "swarm".to_string(),
+                            "swarm_event".to_string(),
+                            payload,
+                        )
+                        .await;
+                }
+            }
+        })
+    };
+
+    let outcome = engine.run(plan).await;
+    drop(engine);
+    let _ = forward.await;
+
+    let mut spent_usd: Option<f64> = None;
+    let failed = match outcome {
         Ok(report) => {
             let by_name: BTreeMap<String, &TaskReport> = report
                 .tasks
                 .iter()
                 .map(|task| (task.task_id.clone(), task))
                 .collect();
-            for (dispatched, plan_id) in &tasks {
+            let mut failed = !report.conflicts.is_empty();
+            for (dispatched, plan_id, order) in &tasks {
                 let Some(result) = by_name.get(plan_id) else {
+                    let message = "the engine returned no report for this task".to_string();
+                    record_failure(&state, run_id, dispatched, &message).await;
+                    failed = true;
                     continue;
                 };
-                record_task(&state, run_id, dispatched, result).await;
+                let (done, cost) = finalize_task(
+                    &state,
+                    run_id,
+                    organization,
+                    dispatched,
+                    order,
+                    result,
+                    &root,
+                    &worktrees,
+                    review_model.as_deref(),
+                )
+                .await;
+                spent_usd = add_money(spent_usd, cost);
+                if !done {
+                    failed = true;
+                }
             }
-            let failed = report.tasks.iter().any(|task| !task.succeeded());
-            finish_run(&state, run_id, failed, &report.conflicts).await;
+            failed
         }
         Err(error) => {
             let message = error.to_string();
-            for (dispatched, _) in &tasks {
-                let result = TaskReport {
-                    task_id: String::new(),
-                    outcome: TaskOutcome::Failed(message.clone()),
-                    attempts: 0,
-                    branch: None,
-                    worktree_path: None,
-                    changed_files: Vec::new(),
-                    exit_code: None,
-                    worker_output: String::new(),
-                    verify_output: None,
-                };
-                record_task(&state, run_id, dispatched, &result).await;
+            for (dispatched, _, _) in &tasks {
+                record_failure(&state, run_id, dispatched, &message).await;
             }
-            finish_run(&state, run_id, true, &[message]).await;
+            true
         }
+    };
+    finish_run(&state, run_id, failed, &[], spent_usd).await;
+}
+
+/// True when the task reached `done`: worker succeeded, evidence passed and the review said OK.
+#[allow(clippy::too_many_arguments)]
+async fn finalize_task(
+    state: &AppState,
+    run_id: Uuid,
+    organization: Uuid,
+    dispatched: &DispatchedTask,
+    order: &Order,
+    result: &TaskReport,
+    repo: &str,
+    worktrees: &Path,
+    review_model: Option<&str>,
+) -> (bool, Option<f64>) {
+    if !result.succeeded() {
+        let message = summary_for(result);
+        record_failure(state, run_id, dispatched, &message).await;
+        return (false, result.cost_usd);
+    }
+
+    let verify_command = order.verify.clone().unwrap_or_default();
+    let exit_code = result.verify_exit_code;
+    let evidence_passed = exit_code == Some(0) && result.commit_sha.is_some();
+    let commands = if verify_command.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![verify_command]
+    };
+    if let Err(error) = state
+        .swarm
+        .create_evidence(
+            dispatched.task_id,
+            run_id,
+            result.commit_sha.clone().unwrap_or_default(),
+            commands,
+            exit_code.into_iter().collect(),
+            result.worker_output.clone(),
+            None,
+            evidence_passed,
+        )
+        .await
+    {
+        tracing::warn!(%error, task = %dispatched.task_id, "failed to record the evidence");
+    }
+
+    let review = run_review(state, order, result, repo, worktrees, review_model).await;
+    let verdict_text = if review.verdict.ok { "ok" } else { "fail" };
+    if let Err(error) = state
+        .swarm
+        .create_review(
+            organization,
+            dispatched.task_id,
+            run_id,
+            review.reviewer.clone(),
+            verdict_text.to_string(),
+            review.verdict.notes.join("\n"),
+        )
+        .await
+    {
+        tracing::warn!(%error, task = %dispatched.task_id, "failed to record the review");
+    }
+
+    let gate = state
+        .swarm
+        .completion_gate(dispatched.task_id)
+        .await
+        .unwrap_or(CompletionGate {
+            passing_evidence: false,
+            latest_review_ok: false,
+        });
+    let done = may_complete(&gate);
+    let cost = add_money(result.cost_usd, review.cost_usd);
+    let mut summary = summary_for(result);
+    summary.push_str(&format!(
+        "; reviewer={}; verdict={}; evidence_passed={evidence_passed}; cost_usd={cost:?}",
+        review.reviewer, verdict_text
+    ));
+    if !review.verdict.ok {
+        summary.push_str(&format!(
+            "; review notes: {}",
+            review.verdict.notes.join(" | ")
+        ));
+    }
+    let status = if done { "done" } else { "failed" };
+    record_status(state, run_id, dispatched, status, &summary, result).await;
+    (done, cost)
+}
+
+struct ReviewOutcome {
+    verdict: ReviewVerdict,
+    reviewer: String,
+    /// What the review itself cost, when the runtime told us.
+    cost_usd: Option<f64>,
+}
+
+/// Runs the cold review on the worker's branch. Any failure to review is a `FAIL`, never a pass.
+async fn run_review(
+    state: &AppState,
+    order: &Order,
+    result: &TaskReport,
+    repo: &str,
+    worktrees: &Path,
+    review_model: Option<&str>,
+) -> ReviewOutcome {
+    let worker = match launch_for_order(order) {
+        Ok(launch) => launch,
+        Err(reason) => return failed_review("worker-runtime", reason),
+    };
+    let reviewer = match reviewer_launch(&worker, review_model) {
+        Ok(launch) => launch,
+        Err(reason) => return failed_review("reviewer-runtime", reason),
+    };
+    let name = reviewer_name(&reviewer);
+
+    let Some(branch) = result.branch.as_deref() else {
+        return failed_review(&name, "the worker produced no branch to review");
+    };
+    let diff = match WorktreeManager::new(repo, worktrees)
+        .diff_between("HEAD", branch)
+        .await
+    {
+        Ok(diff) => diff,
+        Err(error) => return failed_review(&name, format!("cannot read the diff: {error}")),
+    };
+
+    let task = PlannedTask {
+        id: format!("review-{}", task_name(order)),
+        prompt: review_prompt(order, &result.changed_files, &diff),
+        owned_paths: Vec::new(),
+        depends_on: Vec::new(),
+        launch: Some(reviewer.clone()),
+        verify: None,
+        read_only: true,
+    };
+    let engine = SwarmEngine::new(
+        state.runtime.clone(),
+        WorktreeManager::new(repo, worktrees).with_flat_prefix("review"),
+        SwarmConfig {
+            max_parallel: 1,
+            base_ref: branch.to_string(),
+            worker: reviewer,
+            verify_command: None,
+            max_retries: 0,
+            silence_secs: Some(120),
+            task_timeout_secs: Some(600),
+            inject_guidance: false,
+            cleanup_worktrees: false,
+            output_limit: 4000,
+            board_dir: None,
+            prices_path: std::env::var_os("KEPLER_PRICES").map(PathBuf::from),
+            cost_warn_usd: std::env::var("KEPLER_COST_WARN_USD")
+                .ok()
+                .and_then(|value| value.parse().ok()),
+            cost_floor_usd: std::env::var("KEPLER_COST_FLOOR_USD")
+                .ok()
+                .and_then(|value| value.parse().ok()),
+        },
+    );
+    let plan = SwarmPlan {
+        goal: format!("review: {}", order.goal),
+        tasks: vec![task],
+    };
+
+    match engine.run(plan).await {
+        Ok(report) => match report.tasks.first() {
+            Some(review) if review.succeeded() => match parse_verdict(&review.worker_output) {
+                Some(verdict) => ReviewOutcome {
+                    verdict,
+                    reviewer: name,
+                    cost_usd: review.cost_usd,
+                },
+                None => failed_review(
+                    &name,
+                    "the reviewer did not answer OK or FAIL, so the review cannot pass",
+                ),
+            },
+            Some(review) => failed_review(&name, summary_for(review)),
+            None => failed_review(&name, "the review engine returned no report"),
+        },
+        Err(error) => failed_review(&name, error.to_string()),
     }
 }
 
-/// A failed or skipped worker makes the task fail, so QA cannot pass a run where a worker died.
-fn outcome_status(outcome: &TaskOutcome) -> (&'static str, String) {
-    match outcome {
-        TaskOutcome::Succeeded => ("done", "succeeded".to_string()),
-        TaskOutcome::Failed(reason) => ("failed", format!("failed: {reason}")),
-        TaskOutcome::Skipped(reason) => ("failed", format!("skipped: {reason}")),
-        TaskOutcome::Cancelled => ("failed", "cancelled".to_string()),
+fn failed_review(reviewer: &str, reason: impl Into<String>) -> ReviewOutcome {
+    ReviewOutcome {
+        verdict: ReviewVerdict {
+            ok: false,
+            notes: vec![reason.into()],
+        },
+        reviewer: reviewer.to_string(),
+        cost_usd: None,
     }
 }
 
-async fn record_task(
+fn add_money(left: Option<f64>, right: Option<f64>) -> Option<f64> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left + right),
+        (left, None) => left,
+        (None, right) => right,
+    }
+}
+
+fn summary_for(result: &TaskReport) -> String {
+    match &result.outcome {
+        TaskOutcome::Succeeded => format!(
+            "succeeded; exit_code={:?}; branch={:?}; files={:?}; models={:?}; cost_usd={:?}",
+            result.exit_code, result.branch, result.changed_files, result.models, result.cost_usd
+        ),
+        TaskOutcome::Failed(reason) => format!(
+            "failed: {reason}; exit_code={:?}; models={:?}",
+            result.exit_code, result.models
+        ),
+        TaskOutcome::Skipped(reason) => format!("skipped: {reason}"),
+        TaskOutcome::Cancelled => "cancelled".to_string(),
+    }
+}
+
+async fn record_failure(
     state: &AppState,
     run_id: Uuid,
     dispatched: &DispatchedTask,
+    summary: &str,
+) {
+    record_status(
+        state,
+        run_id,
+        dispatched,
+        "failed",
+        summary,
+        &TaskReport {
+            task_id: String::new(),
+            outcome: TaskOutcome::Failed(summary.to_string()),
+            attempts: 0,
+            branch: None,
+            worktree_path: None,
+            changed_files: Vec::new(),
+            exit_code: None,
+            models: Vec::new(),
+            commit_sha: None,
+            verify_exit_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cost_usd: None,
+            worker_output: String::new(),
+            verify_output: None,
+        },
+    )
+    .await;
+}
+
+async fn record_status(
+    state: &AppState,
+    run_id: Uuid,
+    dispatched: &DispatchedTask,
+    status: &str,
+    summary: &str,
     result: &TaskReport,
 ) {
-    let (status, outcome) = outcome_status(&result.outcome);
-    let summary = format!(
-        "{outcome}; exit_code={:?}; branch={:?}; files={:?}",
-        result.exit_code, result.branch, result.changed_files
-    );
     if let Err(error) = state
         .swarm
         .update_task(
             dispatched.task_id,
             status.to_string(),
-            Some(summary.clone()),
+            Some(summary.to_string()),
         )
         .await
     {
-        tracing::warn!(%error, task = %dispatched.task_id, "failed to record the worker outcome");
+        tracing::warn!(%error, task = %dispatched.task_id, status, "failed to record the task outcome");
     }
     let _ = state
         .swarm
@@ -296,12 +623,21 @@ async fn record_task(
                 "status": status,
                 "exit_code": result.exit_code,
                 "changed_files": result.changed_files,
+                "models": result.models,
+                "commit_sha": result.commit_sha,
+                "summary": summary,
             }),
         )
         .await;
 }
 
-async fn finish_run(state: &AppState, run_id: Uuid, failed: bool, conflicts: &[String]) {
+async fn finish_run(
+    state: &AppState,
+    run_id: Uuid,
+    failed: bool,
+    conflicts: &[String],
+    spent_usd: Option<f64>,
+) {
     let status = if failed { "failed" } else { "done" };
     if let Err(error) = state.swarm.update_run(run_id, status.to_string(), 0).await {
         tracing::warn!(%error, %run_id, "failed to record the run outcome");
@@ -312,7 +648,7 @@ async fn finish_run(state: &AppState, run_id: Uuid, failed: bool, conflicts: &[S
             run_id,
             "orchestrator".to_string(),
             "run_finished".to_string(),
-            serde_json::json!({ "status": status, "conflicts": conflicts }),
+            serde_json::json!({ "status": status, "conflicts": conflicts, "cost_usd": spent_usd }),
         )
         .await;
 }
@@ -333,6 +669,7 @@ mod tests {
                 .map(|file| format!("Create `{file}`."))
                 .collect(),
             check: vec!["It exists.".to_string()],
+            verify: Some("true".to_string()),
         }
     }
 
@@ -353,16 +690,25 @@ mod tests {
 
     #[test]
     fn a_worker_that_failed_or_was_skipped_cannot_be_done() {
-        assert_eq!(outcome_status(&TaskOutcome::Succeeded).0, "done");
-        assert_eq!(
-            outcome_status(&TaskOutcome::Failed("exit code 1".into())).0,
-            "failed"
-        );
-        assert_eq!(
-            outcome_status(&TaskOutcome::Skipped("dependency failed".into())).0,
-            "failed"
-        );
-        assert_eq!(outcome_status(&TaskOutcome::Cancelled).0, "failed");
+        let failed = TaskReport {
+            task_id: "a".to_string(),
+            outcome: TaskOutcome::Failed("exit code 1".to_string()),
+            attempts: 1,
+            branch: None,
+            worktree_path: None,
+            changed_files: Vec::new(),
+            exit_code: Some(1),
+            models: Vec::new(),
+            commit_sha: None,
+            verify_exit_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cost_usd: None,
+            worker_output: String::new(),
+            verify_output: None,
+        };
+        assert!(summary_for(&failed).contains("exit code 1"));
+        assert!(!failed.succeeded());
     }
 
     #[test]
@@ -382,6 +728,12 @@ mod tests {
             "claude_code",
             "each task keeps the runtime its own order named"
         );
+        assert_eq!(
+            plan.tasks[0].verify.as_deref(),
+            Some("true"),
+            "the order's verify command travels with its task"
+        );
+        assert!(!plan.tasks[0].read_only);
 
         let overlap = plan_for_orders(
             "goal",
@@ -400,5 +752,33 @@ mod tests {
             ],
         );
         assert!(duplicate.is_err(), "two tasks cannot share a name");
+    }
+
+    #[test]
+    fn an_order_without_a_check_or_a_separate_review_order_is_refused() {
+        let mut unchecked = order("opencode/a", &["src/a.rs"]);
+        unchecked.verify = None;
+        assert!(plan_for_orders("goal", &[unchecked]).is_err());
+
+        let mut review = order("opencode/a", &["src/a.rs"]);
+        review.kind = "review".to_string();
+        let error = plan_for_orders("goal", &[review]).unwrap_err();
+        assert!(error.contains("reviewed after its worker"));
+    }
+
+    #[test]
+    fn a_run_needs_passing_evidence_and_an_ok_review_to_be_done() {
+        assert!(may_complete(&CompletionGate {
+            passing_evidence: true,
+            latest_review_ok: true,
+        }));
+        assert!(!may_complete(&CompletionGate {
+            passing_evidence: true,
+            latest_review_ok: false,
+        }));
+        assert!(!may_complete(&CompletionGate {
+            passing_evidence: false,
+            latest_review_ok: true,
+        }));
     }
 }

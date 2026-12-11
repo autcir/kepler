@@ -4,16 +4,18 @@
 //! is executed through `kepler-agent-runtime`, is checked against the paths it owns, is verified
 //! by a separate command, and is finally merged into an integration branch.
 
+pub mod cost;
 pub mod engine;
 pub mod plan;
 pub mod runner;
 pub mod worktree;
 
+pub use cost::{parse_usage, ModelPrice, PriceTable, Usage};
 pub use engine::{
     SwarmConfig, SwarmEngine, SwarmError, SwarmEvent, SwarmReport, TaskOutcome, TaskReport,
 };
 pub use plan::{PlanError, PlannedTask, SwarmPlan};
-pub use runner::{AgentLaunch, Execution};
+pub use runner::{AgentLaunch, Execution, StopReason};
 pub use worktree::{Worktree, WorktreeError, WorktreeManager};
 
 #[cfg(test)]

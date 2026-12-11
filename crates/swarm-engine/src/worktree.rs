@@ -185,8 +185,21 @@ impl WorktreeManager {
             .collect())
     }
 
+    /// The full patch between two revisions in the repository they came from.
+    pub async fn diff_between(&self, from: &str, to: &str) -> Result<String, WorktreeError> {
+        git(&self.repo, &["diff", from, to]).await
+    }
+
     pub async fn reset_hard(&self, worktree: &Worktree, rev: &str) -> Result<(), WorktreeError> {
         git(&worktree.path, &["reset", "--hard", "-q", rev]).await?;
+        Ok(())
+    }
+
+    /// Returns the worktree to `rev` and deletes untracked files too. Used after a worker was
+    /// killed: whatever it wrote before dying must not outlive it.
+    pub async fn reset_clean(&self, worktree: &Worktree, rev: &str) -> Result<(), WorktreeError> {
+        git(&worktree.path, &["reset", "--hard", "-q", rev]).await?;
+        git(&worktree.path, &["clean", "-q", "-f", "-d"]).await?;
         Ok(())
     }
 
