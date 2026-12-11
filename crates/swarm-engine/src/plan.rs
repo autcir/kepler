@@ -15,6 +15,13 @@ pub struct PlannedTask {
     /// The agent that runs this task, when it differs from the engine default.
     #[serde(default)]
     pub launch: Option<crate::runner::AgentLaunch>,
+    /// A shell command that must exit 0 before the task is accepted. Falls back to
+    /// `SwarmConfig::verify_command`.
+    #[serde(default)]
+    pub verify: Option<String>,
+    /// A reviewer: it must not change a single file, and nothing is committed for it.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,6 +155,8 @@ mod tests {
             owned_paths: paths.iter().map(|p| p.to_string()).collect(),
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
             launch: None,
+            verify: None,
+            read_only: false,
         }
     }
 

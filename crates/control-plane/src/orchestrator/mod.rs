@@ -1,6 +1,7 @@
 pub mod api;
 pub mod dispatch;
 pub mod orders;
+pub mod review;
 
 use anyhow::{Context, Result};
 use serde::Serialize;

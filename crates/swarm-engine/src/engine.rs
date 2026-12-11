@@ -129,6 +129,10 @@ pub struct TaskReport {
     pub exit_code: Option<i32>,
     /// The model each attempt ran with, in order (empty when the launch names no model).
     pub models: Vec<String>,
+    /// The commit the task produced.
+    pub commit_sha: Option<String>,
+    /// The exit code of the verification command, when one was configured.
+    pub verify_exit_code: Option<i32>,
     pub worker_output: String,
     pub verify_output: Option<String>,
 }
@@ -144,6 +148,8 @@ impl TaskReport {
             changed_files: Vec::new(),
             exit_code: None,
             models: Vec::new(),
+            commit_sha: None,
+            verify_exit_code: None,
             worker_output: String::new(),
             verify_output: None,
         }
@@ -593,38 +599,49 @@ impl SwarmEngine {
         let changed = self.worktrees.worktree_changes(worktree).await?;
         report.changed_files = changed.clone();
 
-        let outside: Vec<&str> = changed
-            .iter()
-            .filter(|file| {
-                !task.owned_paths.is_empty()
-                    && !task
-                        .owned_paths
-                        .iter()
-                        .any(|owned| path_is_owned(file, owned))
-            })
-            .map(String::as_str)
-            .collect();
-        if !outside.is_empty() {
-            let message = format!("wrote outside owned paths: {}", outside.join(", "));
-            self.worktrees.reset_hard(worktree, before).await?;
-            report.changed_files.clear();
-            return Ok(Err(AttemptFailure::Rejected(message)));
+        if task.read_only {
+            if !changed.is_empty() {
+                let message = format!("a read-only task changed files: {}", changed.join(", "));
+                self.worktrees.reset_clean(worktree, before).await?;
+                report.changed_files.clear();
+                return Ok(Err(AttemptFailure::Rejected(message)));
+            }
+        } else {
+            let outside: Vec<&str> = changed
+                .iter()
+                .filter(|file| {
+                    !task.owned_paths.is_empty()
+                        && !task
+                            .owned_paths
+                            .iter()
+                            .any(|owned| path_is_owned(file, owned))
+                })
+                .map(String::as_str)
+                .collect();
+            if !outside.is_empty() {
+                let message = format!("wrote outside owned paths: {}", outside.join(", "));
+                self.worktrees.reset_hard(worktree, before).await?;
+                report.changed_files.clear();
+                return Ok(Err(AttemptFailure::Rejected(message)));
+            }
+            if changed.is_empty() {
+                return Ok(Err(AttemptFailure::Rejected(
+                    "worker produced no changes".to_string(),
+                )));
+            }
+            self.worktrees
+                .commit_files(worktree, &changed, &format!("swarm: {}", task.id))
+                .await?;
+            report.commit_sha = Some(self.worktrees.head(worktree).await?);
         }
-        if changed.is_empty() {
-            return Ok(Err(AttemptFailure::Rejected(
-                "worker produced no changes".to_string(),
-            )));
-        }
-        self.worktrees
-            .commit_files(worktree, &changed, &format!("swarm: {}", task.id))
-            .await?;
 
-        if let Some(command) = &self.config.verify_command {
+        if let Some(command) = task.verify.as_ref().or(self.config.verify_command.as_ref()) {
             let launch = self.verify_launch();
             let verification = self
                 .run_agent(&launch, command, &worktree.path, None)
                 .await?;
             report.verify_output = Some(tail(&verification.output, self.config.output_limit));
+            report.verify_exit_code = verification.exit_code;
             if !verification.succeeded() {
                 return Ok(Err(AttemptFailure::Rejected(format!(
                     "verification failed ({:?}):\n{}",
@@ -867,6 +884,8 @@ mod tests {
             owned_paths: owned.iter().map(|p| p.to_string()).collect(),
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
             launch: None,
+            verify: None,
+            read_only: false,
         }
     }
 
@@ -919,6 +938,92 @@ mod tests {
             }
         }
         assert!(finished, "Finished event must be published");
+        teardown(&repo, &root);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_read_only_task_may_read_but_must_not_write_a_single_file() {
+        let (engine, repo, root) = setup(config(None, 0));
+        let mut reader = task("review", "cat README.md", &[], &[]);
+        reader.read_only = true;
+
+        let report = engine
+            .run(SwarmPlan {
+                goal: "review".to_string(),
+                tasks: vec![reader],
+            })
+            .await
+            .expect("swarm runs");
+        let reader = &report.tasks[0];
+        assert!(reader.succeeded(), "report: {reader:?}");
+        assert!(reader.changed_files.is_empty());
+        assert!(
+            reader.commit_sha.is_none(),
+            "a reviewer must not produce a commit"
+        );
+        assert!(reader.worker_output.contains("seed"));
+        teardown(&repo, &root);
+
+        let (engine, repo, root) = setup(config(None, 0));
+        let mut writer = task("review", "echo sneaky > a.txt", &[], &[]);
+        writer.read_only = true;
+        let report = engine
+            .run(SwarmPlan {
+                goal: "review".to_string(),
+                tasks: vec![writer],
+            })
+            .await
+            .expect("swarm runs");
+        let writer = &report.tasks[0];
+        assert!(!writer.succeeded(), "a reviewer that writes must fail");
+        match &writer.outcome {
+            TaskOutcome::Failed(reason) => assert!(
+                reason.contains("read-only task changed files"),
+                "reason: {reason}"
+            ),
+            other => panic!("expected a rejection, got {other:?}"),
+        }
+        let worktree = writer.worktree_path.as_ref().expect("worktree");
+        assert!(
+            !worktree.join("a.txt").exists(),
+            "the reviewer's write must be discarded"
+        );
+        teardown(&repo, &root);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_task_runs_the_verify_command_its_order_names() {
+        let (engine, repo, root) = setup(config(None, 0));
+        let mut worker = task("a", "echo alpha > a.txt", &[], &["a.txt"]);
+        worker.verify = Some("grep -q alpha a.txt".to_string());
+        let report = engine
+            .run(SwarmPlan {
+                goal: "verify".to_string(),
+                tasks: vec![worker],
+            })
+            .await
+            .expect("swarm runs");
+        let worker = &report.tasks[0];
+        assert!(worker.succeeded(), "report: {worker:?}");
+        assert_eq!(worker.verify_exit_code, Some(0));
+        teardown(&repo, &root);
+
+        let (engine, repo, root) = setup(config(None, 0));
+        let mut worker = task("b", "echo alpha > b.txt", &[], &["b.txt"]);
+        worker.verify = Some("grep -q beta b.txt".to_string());
+        let report = engine
+            .run(SwarmPlan {
+                goal: "verify".to_string(),
+                tasks: vec![worker],
+            })
+            .await
+            .expect("swarm runs");
+        let worker = &report.tasks[0];
+        assert!(
+            !worker.succeeded(),
+            "a failing per-order verify must fail the task"
+        );
+        assert_ne!(worker.verify_exit_code, Some(0));
         teardown(&repo, &root);
     }
 

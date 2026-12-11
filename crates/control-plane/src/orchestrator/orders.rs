@@ -34,18 +34,31 @@ pub struct Order {
     pub goal: String,
     pub steps: Vec<String>,
     pub check: Vec<String>,
+    /// One shell command that must exit 0 before the task can be reviewed. Required to dispatch.
+    #[serde(default)]
+    pub verify: Option<String>,
 }
 
+/// The short rules every worker loads before its order. One file, for every runtime.
+pub const RULES: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../config/lessons/RULES.md"
+));
+
 impl Order {
-    /// The order as the worker receives it: the goal, the steps and the checks, in that order.
+    /// The order as the worker receives it: the shared rules, then the goal, the steps and the
+    /// checks, in that order.
     pub fn mandate(&self) -> String {
-        let mut out = format!("GOAL: {}\n", self.goal);
+        let mut out = format!("{RULES}\nGOAL: {}\n", self.goal);
         for (index, step) in self.steps.iter().enumerate() {
             out.push_str(&format!("{}. {}\n", index + 1, step));
         }
         out.push_str("\nCHECK:\n");
         for check in &self.check {
             out.push_str(&format!("- {check}\n"));
+        }
+        if let Some(verify) = &self.verify {
+            out.push_str(&format!("\nVERIFY: {verify}\n"));
         }
         out
     }
@@ -98,6 +111,7 @@ pub fn parse_order(text: &str) -> Result<Order, OrderViolation> {
     let mut kind = String::new();
     let mut files: Vec<String> = Vec::new();
     let mut read: Vec<String> = Vec::new();
+    let mut verify: Option<String> = None;
     let mut current_key = "";
 
     for line in &lines[start + 1..end] {
@@ -122,6 +136,7 @@ pub fn parse_order(text: &str) -> Result<Order, OrderViolation> {
         match key {
             "model" => model = value,
             "kind" => kind = value,
+            "verify" => verify = (!value.is_empty()).then_some(value),
             "files" | "read" if !value.is_empty() => {
                 let list = if key == "files" {
                     &mut files
@@ -191,6 +206,7 @@ pub fn parse_order(text: &str) -> Result<Order, OrderViolation> {
         goal,
         steps,
         check,
+        verify,
     })
 }
 
@@ -402,6 +418,10 @@ CHECK:
         assert_eq!(order.steps.len(), 2);
         assert_eq!(order.check.len(), 2);
         assert!(order.mandate().contains("CHECK:"));
+        assert!(
+            order.mandate().starts_with("# Rules every worker loads"),
+            "every mandate carries the shared rules"
+        );
     }
 
     #[test]

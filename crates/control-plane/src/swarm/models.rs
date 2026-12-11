@@ -67,6 +67,31 @@ pub struct EvidenceRecord {
     pub created_at: DateTime<Utc>,
 }
 
+/// A read-only reviewer's verdict on one task.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskReview {
+    pub id: Uuid,
+    pub task_id: Uuid,
+    pub run_id: Uuid,
+    pub reviewer: String,
+    /// `ok` or `fail`.
+    pub verdict: String,
+    pub notes: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// What the database says about a task's evidence and its latest review.
+#[derive(Debug, Clone, Copy)]
+pub struct CompletionGate {
+    pub passing_evidence: bool,
+    pub latest_review_ok: bool,
+}
+
+/// A task may be marked done only with passing evidence and an OK review from a reviewer.
+pub fn may_complete(gate: &CompletionGate) -> bool {
+    gate.passing_evidence && gate.latest_review_ok
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AgentNode {
     pub agent: String,
@@ -85,4 +110,25 @@ pub struct RunNode {
 pub struct ProjectTree {
     pub project_id: Uuid,
     pub runs: Vec<RunNode>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn done_needs_evidence_and_a_review_ok() {
+        assert!(may_complete(&CompletionGate {
+            passing_evidence: true,
+            latest_review_ok: true,
+        }));
+        assert!(!may_complete(&CompletionGate {
+            passing_evidence: true,
+            latest_review_ok: false,
+        }));
+        assert!(!may_complete(&CompletionGate {
+            passing_evidence: false,
+            latest_review_ok: true,
+        }));
+    }
 }
