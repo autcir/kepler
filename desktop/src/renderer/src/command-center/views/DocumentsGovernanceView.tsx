@@ -1466,14 +1466,14 @@ export function DocumentsGovernanceView({
             />
           ) : (
             <div className="kp-table-wrap">
-              <table className="cc-table">
+              <table className="cc-table kp-route-table">
                 <thead>
                   <tr>
-                    <th>Route</th>
-                    <th>Provider / Model</th>
-                    <th>Profile</th>
-                    <th>Status</th>
-                    <th>Actions</th>
+                    <th className="kp-route-col-route">Route</th>
+                    <th className="kp-route-col-model">Provider / Model</th>
+                    <th className="kp-route-col-profile">Profile</th>
+                    <th className="kp-route-col-status">Status</th>
+                    <th className="kp-route-col-actions">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1483,7 +1483,25 @@ export function DocumentsGovernanceView({
                         <div style={{ fontWeight: 500 }}>{rt.name}</div>
                         <div className="cc-row-meta cc-mono">Priority {rt.priority} · {rt.totalRequests} reqs</div>
                       </td>
-                      <td className="cc-mono">{rt.provider} / {rt.modelId}</td>
+                      <td className="cc-mono kp-route-model-cell">
+                        <span className="kp-route-model-text" title={`${rt.provider} / ${rt.modelId}`}>
+                          {rt.provider} / {rt.modelId}
+                        </span>
+                        <button
+                          type="button"
+                          className="cc-btn cc-btn-sm cc-btn-ghost"
+                          title="Copy model ID"
+                          aria-label={`Copy model ID ${rt.modelId}`}
+                          onClick={() => {
+                            void navigator.clipboard
+                              .writeText(`${rt.provider}/${rt.modelId}`)
+                              .then(() => onToast('Model ID copied'))
+                              .catch(() => onToast('Could not copy the Model ID'));
+                          }}
+                        >
+                          <Copy size={12} aria-hidden="true" />
+                        </button>
+                      </td>
                       <td className="cc-row-meta">
                         {rt.complexity} · cost:{rt.costTier} · {rt.latencyTier}
                       </td>
@@ -1493,7 +1511,7 @@ export function DocumentsGovernanceView({
                           detail={rt.enabled ? (rt.configured ? 'active' : 'unconfigured') : 'disabled'}
                         />
                       </td>
-                      <td>
+                      <td className="kp-route-actions">
                         <div style={{ display: 'flex', gap: 6 }}>
                           <button type="button" className="cc-btn cc-btn-sm" onClick={() => void handleToggleRoute(rt)}>
                             {rt.enabled ? 'Disable' : 'Enable'}

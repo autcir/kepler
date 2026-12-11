@@ -155,6 +155,18 @@ describe('settings hub', () => {
     expect(container.textContent).toContain('has not reported a phase');
   });
 
+  it('shows the phase, attempt and last error the stream client reports', () => {
+    const offline = {
+      ...runtime,
+      realtimeConnected: false,
+      realtime: { phase: 'backoff', attempt: 2, lastError: 'SSE HTTP 500' },
+    } as unknown as typeof runtime;
+    act(() => root.render(createElement(SettingsHubView, { ...base, runtime: offline, activeTab: 'runtime' } as never)));
+    expect(container.textContent).toContain('Phase: backoff');
+    expect(container.textContent).toContain('Attempt 2');
+    expect(container.textContent).toContain('Last error: SSE HTTP 500');
+  });
+
   it('offers Models & Keys when no route is configured', () => {
     const onTabChange = vi.fn();
     act(() => root.render(createElement(SettingsHubView, { ...base, onTabChange, activeTab: 'runtime' } as never)));

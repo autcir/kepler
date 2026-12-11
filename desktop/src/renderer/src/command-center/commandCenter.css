@@ -47,6 +47,19 @@
   --cc-sidebar-rail: 56px;
   --cc-topbar-height: 48px;
   --cc-panel-min: 320px;
+
+  /* Control scale, icon scale, elevation and focus ring: one value per level. */
+  --cc-control-sm: 28px;
+  --cc-control-md: 34px;
+  --cc-control-lg: 40px;
+  --cc-icon-sm: 12px;
+  --cc-icon-md: 14px;
+  --cc-icon-lg: 16px;
+  --cc-elevation-menu: 0 14px 36px rgba(0, 0, 0, 0.34);
+  --cc-focus-ring: 0 0 0 2px var(--cc-accent-subtle);
+  --cc-menu-min: 276px;
+  --cc-menu-max: 340px;
+  --cc-z-menu: 45;
 }
 
 :root,
@@ -1008,6 +1021,65 @@
 
 .cc-table tbody tr:hover {
   background: var(--cc-surface-hover);
+}
+
+/* Models & Keys: fixed columns, the model id truncates instead of wrapping, actions stay visible. */
+.kp-route-table {
+  table-layout: fixed;
+}
+.kp-route-col-route {
+  width: 24%;
+}
+.kp-route-col-model {
+  width: 34%;
+}
+.kp-route-col-profile {
+  width: 18%;
+}
+.kp-route-col-status {
+  width: 120px;
+}
+.kp-route-col-actions {
+  width: 132px;
+}
+.kp-route-model-cell {
+  min-width: 0;
+}
+.kp-route-model-cell .kp-route-model-text {
+  display: inline-block;
+  max-width: calc(100% - 34px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.kp-route-actions {
+  white-space: nowrap;
+}
+
+@container kp-table (max-width: 1040px) {
+  .kp-route-table,
+  .kp-route-table tbody,
+  .kp-route-table tr,
+  .kp-route-table td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .kp-route-table thead {
+    display: none;
+  }
+  .kp-route-table tr {
+    padding: var(--cc-space-2) 0;
+    border-bottom: 1px solid var(--cc-border);
+  }
+  .kp-route-table td {
+    border: 0;
+    padding: 4px 14px;
+  }
+  .kp-route-model-cell .kp-route-model-text {
+    max-width: calc(100% - 34px);
+  }
 }
 
 .cc-row-list {
@@ -3213,16 +3285,22 @@
 .ag-autocomplete,
 .ag-popover-menu {
   position: absolute;
-  bottom: calc(100% + 8px);
-  z-index: 45;
+  bottom: calc(100% + var(--cc-space-2));
+  z-index: var(--cc-z-menu);
+  min-width: var(--cc-menu-min);
+  max-width: var(--cc-menu-max);
   background: var(--cc-surface);
   border: 1px solid var(--cc-border-strong);
-  border-radius: 12px;
-  padding: 6px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34);
+  border-radius: var(--cc-radius-lg);
+  padding: var(--cc-space-1);
+  box-shadow: var(--cc-elevation-menu);
   display: flex;
   flex-direction: column;
   gap: 2px;
+  outline: none;
+}
+.ag-popover-menu:focus-visible {
+  box-shadow: var(--cc-elevation-menu), var(--cc-focus-ring);
 }
 
 .ag-autocomplete {
@@ -3230,11 +3308,6 @@
   right: 0;
   max-height: 290px;
   overflow-y: auto;
-}
-
-.ag-popover-menu {
-  min-width: 276px;
-  max-width: 340px;
 }
 
 .ag-popover-tall {
@@ -4969,8 +5042,8 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: var(--cc-space-3);
-  padding: var(--cc-space-8) var(--cc-space-5);
+  gap: var(--cc-space-2);
+  padding: var(--cc-space-4) var(--cc-space-5);
   border: 1px dashed var(--cc-border-strong);
   border-radius: var(--cc-radius-lg);
   background: var(--cc-surface);
@@ -6277,6 +6350,7 @@
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  container: kp-table / inline-size;
 }
 
 .kp-table-wrap .cc-table {
@@ -7062,6 +7136,69 @@
     flex-direction: row;
     overflow-x: auto;
     padding: 8px 12px;
+  }
+}
+
+/* Required viewports: 1440x900, 1280x800, 1024x768, 977x1030, 768x1024, 390x844, 360x800. */
+@media (max-width: 1024px) {
+  .kp-settings-shell,
+  .kp-ag-cust-page {
+    min-width: 0;
+  }
+  .cc-grid-2,
+  .cc-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kp-market-grid,
+  .ag-theme-grid {
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  }
+}
+
+@media (max-width: 977px) {
+  .kp-ag-composer-bar {
+    flex-wrap: wrap;
+    row-gap: var(--cc-space-1);
+  }
+  .kp-ag-composer-left,
+  .kp-ag-composer-right {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 768px) {
+  .kp-table-wrap {
+    overflow-x: auto;
+  }
+  .kp-settings-dialog {
+    grid-template-columns: 1fr;
+  }
+  .kp-ag-cust-header {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 440px) {
+  .kp-ag-cust-page,
+  .kp-settings-shell {
+    padding-left: var(--cc-space-3);
+    padding-right: var(--cc-space-3);
+  }
+  .cc-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  .kp-ag-composer-bar {
+    gap: var(--cc-space-1);
+  }
+}
+
+@media (max-width: 380px) {
+  .kp-ag-composer-bar .ag-picker-btn {
+    max-width: 140px;
+  }
+  .kp-market-grid,
+  .ag-theme-grid {
+    grid-template-columns: 1fr;
   }
 }
 

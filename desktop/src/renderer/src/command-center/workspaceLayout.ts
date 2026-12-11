@@ -30,6 +30,8 @@ export interface WorkspaceLayoutPrefs {
   /** The model picked in the composer, kept across launches. "auto" is the built-in brain. */
   modelId?: string;
   routeId?: string;
+  /** The CLI that runs the next mission, kept across launches. */
+  cliId?: string;
 }
 
 export const LAYOUT_STORAGE_KEY = 'kepler:workspace-layout:v3';
@@ -122,6 +124,7 @@ export function parseLayoutPrefs(raw: string | null | undefined): WorkspaceLayou
           : null,
       modelId: typeof parsed.modelId === 'string' && parsed.modelId.trim().length > 0 ? parsed.modelId : undefined,
       routeId: typeof parsed.routeId === 'string' && parsed.routeId.trim().length > 0 ? parsed.routeId : undefined,
+      cliId: typeof parsed.cliId === 'string' && parsed.cliId.trim().length > 0 ? parsed.cliId : undefined,
     };
   } catch {
     return { ...DEFAULT_LAYOUT_PREFS, collapsedGroups: { ...DEFAULT_COLLAPSED_GROUPS } };
@@ -141,6 +144,7 @@ export function serializeLayoutPrefs(prefs: WorkspaceLayoutPrefs): string {
     focusedProjectId: prefs.focusedProjectId,
     modelId: prefs.modelId,
     routeId: prefs.routeId,
+    cliId: prefs.cliId,
   });
 }
 

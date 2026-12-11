@@ -29,7 +29,7 @@ import type { McpRegistryEntry, OpenVsxExtension } from '../../../../shared/work
 import { api } from '../apiClient';
 import { AUTCIR_THEMES, type AutCirThemeId } from '../themes';
 import { ThemeStudioView } from '../views/ThemeStudioView';
-import { EmptyStateCard, ListShowMore, SideSheet } from './UiStates';
+import { EmptyStateCard, ListShowMore, SideSheet, StepStateBadge } from './UiStates';
 
 export interface SkillsMarketplaceViewProps {
   skills: AgentSkill[];
@@ -156,6 +156,8 @@ export function SkillsMarketplaceView({
   const [pluginDesc, setPluginDesc] = useState('');
   const [pluginCategory, setPluginCategory] = useState<InstalledPlugin['category']>('devops');
   const [pluginCaps, setPluginCaps] = useState('lint, format, diagnostics');
+  const [detailPlugin, setDetailPlugin] = useState<InstalledPlugin | null>(null);
+  const detailPluginCurrent = detailPlugin ? plugins.find((p) => p.id === detailPlugin.id) ?? detailPlugin : null;
 
   // Custom MCP registration state
   const [showMcpForm, setShowMcpForm] = useState(false);
@@ -1353,6 +1355,70 @@ export function SkillsMarketplaceView({
             </form>
           </SideSheet>
 
+          <SideSheet
+            open={Boolean(detailPluginCurrent)}
+            title={detailPluginCurrent?.name ?? 'Plugin'}
+            subtitle={detailPluginCurrent ? `${detailPluginCurrent.publisher} · v${detailPluginCurrent.version} · ${detailPluginCurrent.category}` : undefined}
+            onClose={() => setDetailPlugin(null)}
+          >
+            {detailPluginCurrent && (
+              <div className="cc-stack-md">
+                <div className="cc-row-item">
+                  <div>
+                    <div className="cc-row-title">State</div>
+                    <div className="cc-row-meta">{detailPluginCurrent.enabled ? 'Enabled' : 'Disabled'}</div>
+                  </div>
+                  <StepStateBadge
+                    status={detailPluginCurrent.enabled ? 'verified' : 'waiting'}
+                    detail={detailPluginCurrent.enabled ? 'active' : 'paused'}
+                  />
+                </div>
+                <div>
+                  <div className="cc-row-title">Description</div>
+                  <p className="cc-panel-sub">{detailPluginCurrent.description}</p>
+                </div>
+                <div>
+                  <div className="cc-row-title">Capabilities</div>
+                  <p className="cc-panel-sub cc-mono">
+                    {detailPluginCurrent.capabilities.length > 0 ? detailPluginCurrent.capabilities.join(', ') : 'None declared'}
+                  </p>
+                </div>
+                <div>
+                  <div className="cc-row-title">Permissions</div>
+                  <p className="cc-panel-sub">
+                    Runs with the workspace permissions of the CLI that loads it. No plugin gets a secret
+                    unless the CLI already has it.
+                  </p>
+                </div>
+                {canGovern && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={detailPluginCurrent.enabled ? 'cc-btn' : 'cc-btn cc-btn-primary'}
+                      disabled={busy}
+                      onClick={() => void handleTogglePlugin(detailPluginCurrent)}
+                    >
+                      <Power size={12} />
+                      {detailPluginCurrent.enabled ? 'Disable' : 'Enable'}
+                    </button>
+                    <button
+                      type="button"
+                      className="cc-btn cc-btn-ghost"
+                      disabled={busy}
+                      onClick={() => {
+                        setDetailPlugin(null);
+                        void handleUninstallPlugin(detailPluginCurrent);
+                      }}
+                    >
+                      <Trash2 size={12} />
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </SideSheet>
+
           {viewScope !== 'marketplace' && (
           <div>
             <div className="kp-market-section-title">
@@ -1374,28 +1440,37 @@ export function SkillsMarketplaceView({
                     <span className="cc-row-meta cc-mono" style={{ marginTop: 0 }}>
                       {plg.capabilities.slice(0, 3).join(', ')}
                     </span>
-                    {canGovern && (
-                      <div style={{ display: 'flex', gap: 5 }}>
-                        <button
-                          type="button"
-                          className={plg.enabled ? 'cc-btn cc-btn-sm' : 'cc-btn cc-btn-primary cc-btn-sm'}
-                          disabled={busy}
-                          onClick={() => void handleTogglePlugin(plg)}
-                        >
-                          <Power size={11} />
-                          {plg.enabled ? 'Disable' : 'Enable'}
-                        </button>
-                        <button
-                          type="button"
-                          className="cc-btn cc-btn-sm"
-                          disabled={busy}
-                          aria-label={`Uninstall ${plg.name}`}
-                          onClick={() => void handleUninstallPlugin(plg)}
-                        >
-                          <Trash2 size={11} />
-                        </button>
-                      </div>
-                    )}
+                    <div style={{ display: 'flex', gap: 5 }}>
+                      <button
+                        type="button"
+                        className="cc-btn cc-btn-sm"
+                        onClick={() => setDetailPlugin(plg)}
+                      >
+                        Details
+                      </button>
+                      {canGovern && (
+                        <>
+                          <button
+                            type="button"
+                            className={plg.enabled ? 'cc-btn cc-btn-sm' : 'cc-btn cc-btn-primary cc-btn-sm'}
+                            disabled={busy}
+                            onClick={() => void handleTogglePlugin(plg)}
+                          >
+                            <Power size={11} />
+                            {plg.enabled ? 'Disable' : 'Enable'}
+                          </button>
+                          <button
+                            type="button"
+                            className="cc-btn cc-btn-sm"
+                            disabled={busy}
+                            aria-label={`Uninstall ${plg.name}`}
+                            onClick={() => void handleUninstallPlugin(plg)}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}

@@ -82,6 +82,7 @@ import {
   toneForStatus,
   type ArtifactComment,
 } from '../agentManagerHelpers';
+import { INITIAL_REALTIME_STATUS, realtimeDetail, type RealtimeStatus } from '../realtimeStatus';
 import { getThemeById, type AutCirThemeId } from '../themes';
 import {
   LAYOUT_STORAGE_KEY,
@@ -348,7 +349,8 @@ export function MissionControlView({
   const [liveSwarmMessages, setLiveSwarmMessages] = useState<SwarmBoardMessage[]>([]);
   const [sideQuestionTrigger, setSideQuestionTrigger] = useState<{ text: string; rev: number } | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
-  const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>(INITIAL_REALTIME_STATUS);
+  const realtimeConnected = realtimeStatus.connected;
   const [storageStats, setStorageStats] = useState<{
     storage: { engine: 'sqlite-wal' | 'json-fallback'; dbPath: string; auditRows: number; streamTurns: number };
     realtime: { connectedClients: number };
@@ -581,7 +583,11 @@ export function MissionControlView({
     );
   }, [focusedProjectId, repositories]);
 
-  const [dockCliId, setDockCliId] = useState<string>('claude-code');
+  const [dockCliId, setDockCliId] = useState<string>(() => layoutPrefs.cliId ?? 'claude-code');
+  const changeDockCliId = (cliId: string) => {
+    setDockCliId(cliId);
+    setLayoutPrefs((prev) => (prev.cliId === cliId ? prev : { ...prev, cliId }));
+  };
   const [dockPrompt, setDockPrompt] = useState<string>('');
   const [terminalInput, setTerminalInput] = useState<string>('');
   const [browserDraftSessionId, setBrowserDraftSessionId] = useState<string | null>(null);
@@ -699,10 +705,7 @@ export function MissionControlView({
   useEffect(() => {
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const disconnect = connectRealtimeStream((evt) => {
-      if (evt.type === 'connected') {
-        setRealtimeConnected(true);
-        return;
-      }
+      if (evt.type === 'connected') return;
       if (streamingRef.current) return;
       if (
         evt.type === 'workspace:updated' ||
@@ -729,7 +732,7 @@ export function MissionControlView({
           ]);
         }, evt.type === 'herdr:pty' ? 250 : 450);
       }
-    });
+    }, setRealtimeStatus);
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       disconnect();
@@ -2271,7 +2274,7 @@ export function MissionControlView({
       }}
       modelRoutes={modelRoutes}
       dockCliId={dockCliId}
-      onChangeCliId={setDockCliId}
+      onChangeCliId={changeDockCliId}
       selectedVerticalId={selectedVerticalId}
       onChangeVerticalId={setSelectedVerticalId}
       selectedAgentId={selectedAgentId}
@@ -2340,6 +2343,7 @@ export function MissionControlView({
       storePlugins,
       repoStudyReports,
       realtimeConnected,
+      realtime: realtimeDetail(realtimeStatus),
       storageStats,
       daemonState,
       mandates,
@@ -2416,6 +2420,7 @@ export function MissionControlView({
       storePlugins,
       repoStudyReports,
       realtimeConnected,
+      realtimeStatus,
       storageStats,
       daemonState,
       mandates,
