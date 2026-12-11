@@ -434,6 +434,7 @@ pub async fn execute_automation(state: &AppState, auto: &AutomationRecord) {
                 sanitize_secrets: true,
                 timeout_secs: Some(60),
                 terminal_mode: TerminalMode::Pipe,
+                close_stdin: true,
             },
         })
         .await;
