@@ -790,14 +790,10 @@ export function GovernorView({
                       ? 'Propose a governed decision or run an SBOM audit to evaluate an engineering order through the Policy Engine.'
                       : 'Reset your search or status filter to inspect all decisions.'
                   }
-                  actionLabel={decisions.length === 0 ? 'Propose Governed Decision' : 'Clear filters'}
+                  actionLabel={decisions.length === 0 ? undefined : 'Clear filters'}
                   onAction={() => {
-                    if (decisions.length === 0) {
-                      setShowDecisionForm(true);
-                    } else {
-                      setDecQuery('');
-                      setDecFilter('all');
-                    }
+                    setDecQuery('');
+                    setDecFilter('all');
                   }}
                 />
               ) : (

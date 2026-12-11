@@ -1,3 +1,4 @@
+import { INITIAL_REALTIME_STATUS, reduceRealtime, type RealtimeStatus } from './realtimeStatus';
 import type { N8nDraft, WorkflowSummary, WorkflowGraph, WorkflowNodeSpec, WorkflowRun } from "../../../shared/workflows";
 import type { DockerContainer, GitHubWorkspace, McpRegistryEntry, OpenVsxExtension, WorkspaceUpdateInfo } from '../../../shared/workspaceTools';
 import type { SwarmBoardSummary, SwarmBoardView } from '../../../shared/swarmBoard';
@@ -1646,12 +1647,18 @@ export async function streamBrainTurn(
 
 export function connectRealtimeStream(
   onEvent: (event: { id: string; type: string; timestamp: string; scope?: string }) => void,
+  onStatus?: (status: RealtimeStatus) => void,
 ): () => void {
   let disposed = false;
   let controller: AbortController | null = null;
   let desktopId: string | null = null;
   let retryDelay = 1500;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let status = INITIAL_REALTIME_STATUS;
+  const emit = (event: Parameters<typeof reduceRealtime>[1]): void => {
+    status = reduceRealtime(status, event);
+    onStatus?.(status);
+  };
 
   const handle = (_event: string, data: string): void => {
     try {
@@ -1664,6 +1671,7 @@ export function connectRealtimeStream(
 
   const connect = async () => {
     if (disposed) return;
+    emit({ type: 'connect' });
     controller = new AbortController();
     const headers: Record<string, string> = { 'X-Kepler-Client': '1' };
     if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
@@ -1672,6 +1680,7 @@ export function connectRealtimeStream(
       if (desktopStream) {
         // Same reason as the brain stream: a relative fetch in the app asks app://yoji, not the workspace.
         desktopId = `events-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        emit({ type: 'open' });
         const feed = makeSseParser(handle);
         await desktopStream(
           { id: desktopId, path: '/events/stream', method: 'GET', authorization: headers.Authorization ?? null },
@@ -1689,11 +1698,13 @@ export function connectRealtimeStream(
       });
       if (!res.ok) throw new Error(`SSE HTTP ${res.status}`);
       retryDelay = 1500;
+      emit({ type: 'open' });
       await readSseStream(res, handle);
-    } catch {
-      // Auto-reconnect with backoff unless disposed
+    } catch (err) {
+      emit({ type: 'error', message: err instanceof Error ? err.message : undefined });
     }
     if (!disposed) {
+      emit({ type: 'retry' });
       timer = setTimeout(() => void connect(), retryDelay);
       retryDelay = Math.min(15_000, Math.round(retryDelay * 1.6));
     }
@@ -1702,6 +1713,7 @@ export function connectRealtimeStream(
   void connect();
   return () => {
     disposed = true;
+    emit({ type: 'close' });
     if (timer) clearTimeout(timer);
     controller?.abort();
     if (desktopId) window.yoji?.cancelCommandCenterStream?.(desktopId);

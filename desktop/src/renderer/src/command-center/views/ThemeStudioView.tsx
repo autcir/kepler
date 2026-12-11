@@ -9,6 +9,7 @@ import {
   type ThemeCollectionFilter,
 } from '../themes';
 import { EmptyStateCard, FilterChipBar } from '../components/UiStates';
+import { contrastRatioHex } from '../uiPrimitives';
 
 export interface ThemeStudioViewProps {
   activeThemeId: AutCirThemeId;
@@ -83,7 +84,8 @@ export function ThemeStudioView({ activeThemeId, onSelectTheme, embedded = false
               <span>Workspace Themes</span>
             </h2>
             <p className="kp-view-subtitle">
-              All 12 themes meet WCAG 2.2 AAA body contrast and expose live CSS tokens below.
+              Body contrast measured on the active theme: {contrastRatioHex(activeTheme.palette.text, activeTheme.palette.bg).toFixed(1)}:1.
+              Borders, icons and interaction states are shown, not claimed.
             </p>
           </div>
         </div>
@@ -234,6 +236,9 @@ function ThemeCard({
           )}
         </div>
         <p className="ag-theme-card-tagline">{theme.tagline}</p>
+        <div className="ag-theme-card-contrast cc-mono">
+          Body {contrastRatioHex(theme.palette.text, theme.palette.bg).toFixed(1)}:1
+        </div>
       </div>
     </button>
   );

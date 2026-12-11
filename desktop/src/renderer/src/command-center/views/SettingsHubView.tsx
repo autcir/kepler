@@ -99,7 +99,7 @@ export function SettingsHubView({
   // The server can answer without mandates (an older build, a failed load): the dialog must still open.
   const activeMandatesCount = (runtime.mandates ?? []).filter((m) => m.status === 'active').length;
   const daemon = describeDaemon(runtime.daemonState);
-  const realtime = describeRealtime(runtime.realtimeConnected);
+  const realtime = describeRealtime(runtime.realtimeConnected, runtime.realtime);
   const routes = describeRoutes(runtime.storageStats?.llm.configuredModelRoutes ?? 0);
 
   const contentBody = (

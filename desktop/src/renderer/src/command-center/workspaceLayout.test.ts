@@ -49,6 +49,7 @@ test('parseLayoutPrefs and serializeLayoutPrefs round-trip and sanitize invalid 
       terminalOpen: true,
       terminalHeight: 280,
       focusedProjectId: 'proj-kepler',
+      cliId: 'opencode',
     },
     'backoffice',
   );
@@ -62,6 +63,7 @@ test('parseLayoutPrefs and serializeLayoutPrefs round-trip and sanitize invalid 
   assert.equal(restored.terminalOpen, true);
   assert.equal(restored.terminalHeight, 280);
   assert.equal(restored.focusedProjectId, 'proj-kepler');
+  assert.equal(restored.cliId, 'opencode');
   assert.equal(restored.collapsedGroups.backoffice, false);
 
   const clamped = parseLayoutPrefs(JSON.stringify({ leftWidth: 10, rightWidth: 9999, rightTab: 'bogus' }));

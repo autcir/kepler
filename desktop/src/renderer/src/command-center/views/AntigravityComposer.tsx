@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -109,6 +110,11 @@ const PERMISSION_OPTIONS: Array<{
     icon: 'unlock',
   },
 ];
+
+// One icon scale for the whole composer: small inside chips, medium in controls, large for the send action.
+const ICON_SM = 12;
+const ICON_MD = 14;
+const ICON_LG = 16;
 
 interface Props {
   compact: boolean;
@@ -237,6 +243,14 @@ export function AntigravityComposer({
   const [listening, setListening] = useState(false);
   const cardRef = useRef<HTMLFormElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // The composer grows with what is typed, up to a cap, instead of scrolling inside a fixed three-row box.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [dockPrompt, compact]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const promptRef = useRef(dockPrompt);
@@ -685,7 +699,7 @@ export function AntigravityComposer({
               }}
             >
               <span className="ag-popover-item-left">
-                <Paperclip size={14} />
+                <Paperclip size={ICON_MD} />
                 <span>
                   <strong>Attach Files or Screenshots</strong>
                   <span className="ag-popover-sub">Add code, logs, specs, or images</span>
@@ -695,7 +709,7 @@ export function AntigravityComposer({
           )}
           <button type="button" className="ag-popover-item" onClick={() => insertTriggerChar('@')}>
             <span className="ag-popover-item-left">
-              <Sparkles size={14} />
+              <Sparkles size={ICON_MD} />
               <span>
                 <strong>Mention @Agent, @Repo or @Skill</strong>
                 <span className="ag-popover-sub">Bind dynamic context directly inside your prompt</span>
@@ -704,7 +718,7 @@ export function AntigravityComposer({
           </button>
           <button type="button" className="ag-popover-item" onClick={() => insertTriggerChar('/')}>
             <span className="ag-popover-item-left">
-              <Slash size={14} />
+              <Slash size={ICON_MD} />
               <span>
                 <strong>Browse / Slash Workflows</strong>
                 <span className="ag-popover-sub">/plan · /browser · /security-audit · /ci-triage</span>
@@ -722,7 +736,7 @@ export function AntigravityComposer({
             }}
           >
             <span className="ag-popover-item-left">
-              <Network size={14} style={{ color: 'var(--cc-accent)' }} />
+              <Network size={ICON_MD} style={{ color: 'var(--cc-accent)' }} />
               <span>
                 <strong>Launch /swarm Parallel Agents</strong>
                 <span className="ag-popover-sub">Coordinated multi-specialist team + Shared Message Board</span>
@@ -739,7 +753,7 @@ export function AntigravityComposer({
               }}
             >
               <span className="ag-popover-item-left">
-                <Globe size={14} style={{ color: 'var(--cc-accent)' }} />
+                <Globe size={ICON_MD} style={{ color: 'var(--cc-accent)' }} />
                 <span>
                   <strong>Open /browser Preview</strong>
                   <span className="ag-popover-sub">Inspect live app URL, Chrome MCP, DOM Snapshot &amp; Click-to-Fix</span>
@@ -757,7 +771,7 @@ export function AntigravityComposer({
               }}
             >
               <span className="ag-popover-item-left">
-                <BookOpen size={14} style={{ color: 'var(--cc-accent)' }} />
+                <BookOpen size={ICON_MD} style={{ color: 'var(--cc-accent)' }} />
                 <span>
                   <strong>Study Repository &amp; Extract Rules</strong>
                   <span className="ag-popover-sub">Analyze any GitHub or local repo into Brain</span>
@@ -775,7 +789,7 @@ export function AntigravityComposer({
               }}
             >
               <span className="ag-popover-item-left">
-                <Bot size={14} style={{ color: 'var(--cc-accent)' }} />
+                <Bot size={ICON_MD} style={{ color: 'var(--cc-accent)' }} />
                 <span>
                   <strong>Create Custom Agent</strong>
                   <span className="ag-popover-sub">Configure system prompt, skills, MCP, and CLI runtime</span>
@@ -793,7 +807,7 @@ export function AntigravityComposer({
             }}
           >
             <span className="ag-popover-item-left">
-              <LayoutGrid size={14} />
+              <LayoutGrid size={ICON_MD} />
               <span>
                 <strong>Spawn 3-Agent Squad</strong>
                 <span className="ag-popover-sub">Backend · Frontend · Security in parallel</span>
@@ -810,7 +824,7 @@ export function AntigravityComposer({
             }}
           >
             <span className="ag-popover-item-left">
-              <Activity size={14} />
+              <Activity size={ICON_MD} />
               <span>
                 <strong>Run Capability Probe</strong>
                 <span className="ag-popover-sub">Check Herdr, MCP, EROS, OTLP &amp; GitHub status</span>
@@ -826,7 +840,7 @@ export function AntigravityComposer({
             }}
           >
             <span className="ag-popover-item-left">
-              <GitBranch size={14} />
+              <GitBranch size={ICON_MD} />
               <span>
                 <strong>Assign Continuous Mandate</strong>
                 <span className="ag-popover-sub">Autonomous monitoring &amp; maintenance loop</span>
@@ -849,13 +863,13 @@ export function AntigravityComposer({
             }}
           >
             <span className="ag-popover-item-left">
-              <Sparkles size={14} />
+              <Sparkles size={ICON_MD} />
               <span>
                 <strong>Plan</strong>
                 <span className="ag-popover-sub">Multi-step orchestration with inspectable plan &amp; diff review</span>
               </span>
             </span>
-            {composerMode === 'planning' && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+            {composerMode === 'planning' && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
           </button>
           <button
             type="button"
@@ -866,13 +880,13 @@ export function AntigravityComposer({
             }}
           >
             <span className="ag-popover-item-left">
-              <Zap size={14} />
+              <Zap size={ICON_MD} />
               <span>
                 <strong>Fast</strong>
                 <span className="ag-popover-sub">Dispatch directly on the selected CLI runner &amp; follow live output</span>
               </span>
             </span>
-            {composerMode === 'fast' && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+            {composerMode === 'fast' && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
           </button>
           {onToggleSwarmReview && (
             <>
@@ -883,13 +897,13 @@ export function AntigravityComposer({
                 onClick={() => onToggleSwarmReview()}
               >
                 <span className="ag-popover-item-left">
-                  <ShieldCheck size={14} />
+                  <ShieldCheck size={ICON_MD} />
                   <span>
                     <strong>Swarm Critic Pass</strong>
                     <span className="ag-popover-sub">Independent second-model verification before sign-off</span>
                   </span>
                 </span>
-                {swarmReview && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                {swarmReview && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
               </button>
             </>
           )}
@@ -917,7 +931,7 @@ export function AntigravityComposer({
                 }}
               >
                 <span className="ag-popover-item-left">
-                  <Cpu size={13} style={{ color: 'var(--cc-accent)' }} />
+                  <Cpu size={ICON_MD} style={{ color: 'var(--cc-accent)' }} />
                   <span>
                     <strong>{m.label}</strong>
                     <span className="ag-popover-sub">
@@ -930,7 +944,7 @@ export function AntigravityComposer({
                     </span>
                   </span>
                 </span>
-                {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                {active && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
               </button>
             );
           })}
@@ -944,7 +958,7 @@ export function AntigravityComposer({
               }}
             >
               <span className="ag-popover-item-left">
-                <Cpu size={13} />
+                <Cpu size={ICON_MD} />
                 <span>
                   <strong>Configure a route in Models &amp; Keys</strong>
                   <span className="ag-popover-sub">This CLI has no model configured yet</span>
@@ -963,7 +977,7 @@ export function AntigravityComposer({
                 onClick={() => switchPopover('cli')}
               >
                 <span className="ag-popover-item-left">
-                  <Terminal size={13} />
+                  <Terminal size={ICON_MD} />
                   <span>
                     <strong>{boundProfile?.name || dockCliId}</strong>
                     <span className="ag-popover-sub">Click to switch between {herdrCatalog.length} Herdr CLI engines</span>
@@ -998,16 +1012,16 @@ export function AntigravityComposer({
                 }}
               >
                 <span className="ag-popover-item-left">
-                  {opt.icon === 'lock' && <Lock size={13} />}
-                  {opt.icon === 'shield' && <ShieldCheck size={13} style={{ color: 'var(--cc-accent)' }} />}
-                  {opt.icon === 'zap' && <Zap size={13} style={{ color: 'var(--cc-warn)' }} />}
-                  {opt.icon === 'unlock' && <Unlock size={13} style={{ color: 'var(--cc-warn)' }} />}
+                  {opt.icon === 'lock' && <Lock size={ICON_MD} />}
+                  {opt.icon === 'shield' && <ShieldCheck size={ICON_MD} style={{ color: 'var(--cc-accent)' }} />}
+                  {opt.icon === 'zap' && <Zap size={ICON_MD} style={{ color: 'var(--cc-warn)' }} />}
+                  {opt.icon === 'unlock' && <Unlock size={ICON_MD} style={{ color: 'var(--cc-warn)' }} />}
                   <span>
                     <strong>{opt.label}</strong>
                     <span className="ag-popover-sub">{opt.description}</span>
                   </span>
                 </span>
-                {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                {active && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
               </button>
             );
           })}
@@ -1025,7 +1039,7 @@ export function AntigravityComposer({
               gap: 6,
             }}
           >
-            <ShieldAlert size={13} style={{ color: 'var(--cc-ok)', flexShrink: 0 }} />
+            <ShieldAlert size={ICON_MD} style={{ color: 'var(--cc-ok)', flexShrink: 0 }} />
             <span>Kepler Command Guard remains permanently active across all levels.</span>
           </div>
         </AnchoredMenu>
@@ -1045,13 +1059,13 @@ export function AntigravityComposer({
             onClick={() => onToggleBestPractices?.()}
           >
             <span className="ag-popover-item-left">
-              <Brain size={13} style={{ color: 'var(--cc-accent)' }} />
+              <Brain size={ICON_MD} style={{ color: 'var(--cc-accent)' }} />
               <span>
                 <strong>Brain Lessons &amp; Repo Rules ({bestPracticesCount})</strong>
                 <span className="ag-popover-sub">Inject studied patterns &amp; best practices</span>
               </span>
             </span>
-            {includeBestPractices && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+            {includeBestPractices && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
           </button>
 
           {enabledPlugins.length > 0 && (
@@ -1069,13 +1083,13 @@ export function AntigravityComposer({
                     onClick={() => onTogglePluginId?.(plg.id)}
                   >
                     <span className="ag-popover-item-left">
-                      <Puzzle size={12} />
+                      <Puzzle size={ICON_SM} />
                       <span>
                         <strong>{plg.name}</strong>
                         <span className="ag-popover-sub">{plg.capabilities.slice(0, 3).join(', ')}</span>
                       </span>
                     </span>
-                    {isOn && <Check size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                    {isOn && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
                   </button>
                 );
               })}
@@ -1097,13 +1111,13 @@ export function AntigravityComposer({
                     onClick={() => onToggleMcpId?.(mcp.id)}
                   >
                     <span className="ag-popover-item-left">
-                      <Plug size={12} />
+                      <Plug size={ICON_SM} />
                       <span>
                         <strong>{mcp.name}</strong>
                         <span className="ag-popover-sub">{mcp.transport} · {mcp.tools.length} tools</span>
                       </span>
                     </span>
-                    {isOn && <Check size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                    {isOn && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
                   </button>
                 );
               })}
@@ -1125,13 +1139,13 @@ export function AntigravityComposer({
                     onClick={() => onToggleSkillSlug?.(sk.slug)}
                   >
                     <span className="ag-popover-item-left">
-                      <Sparkles size={12} />
+                      <Sparkles size={ICON_SM} />
                       <span>
                         <strong>{sk.name}</strong>
                         <span className="ag-popover-sub cc-mono">{sk.slug}</span>
                       </span>
                     </span>
-                    {isOn && <Check size={13} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                    {isOn && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
                   </button>
                 );
               })}
@@ -1151,7 +1165,7 @@ export function AntigravityComposer({
               }}
             >
               <span className="ag-popover-item-left">
-                <Store size={12} />
+                <Store size={ICON_SM} />
                 <span><strong>Manage Plugins, MCP &amp; Skills</strong></span>
               </span>
             </button>
@@ -1166,7 +1180,7 @@ export function AntigravityComposer({
               }}
             >
               <span className="ag-popover-item-left">
-                <BookOpen size={12} />
+                <BookOpen size={ICON_SM} />
                 <span><strong>Study Repo &amp; Edit Brain Rules</strong></span>
               </span>
             </button>
@@ -1194,7 +1208,7 @@ export function AntigravityComposer({
                 }}
               >
                 <span className="ag-popover-item-left">
-                  <Terminal size={13} />
+                  <Terminal size={ICON_MD} />
                   <span>
                     <strong className="cc-mono" style={{ fontSize: 12 }}>{cli.name}</strong>
                     <span className="ag-popover-sub">
@@ -1202,7 +1216,7 @@ export function AntigravityComposer({
                     </span>
                   </span>
                 </span>
-                {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                {active && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
               </button>
             );
           })}
@@ -1238,13 +1252,13 @@ export function AntigravityComposer({
                 }}
               >
                 <span className="ag-popover-item-left">
-                  <Sparkles size={13} />
+                  <Sparkles size={ICON_MD} />
                   <span>
                     <strong>Auto Specialist Routing</strong>
                     <span className="ag-popover-sub">Route automatically by vertical &amp; Brain rules</span>
                   </span>
                 </span>
-                {!selectedAgentId && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                {!selectedAgentId && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
               </button>
               {agents.map((agent) => {
                 const active = agent.id === selectedAgentId;
@@ -1260,7 +1274,7 @@ export function AntigravityComposer({
                     }}
                   >
                     <span className="ag-popover-item-left">
-                      <Bot size={13} style={{ color: 'var(--cc-accent)' }} />
+                      <Bot size={ICON_MD} style={{ color: 'var(--cc-accent)' }} />
                       <span>
                         <strong>{agent.name}</strong>
                         <span className="ag-popover-sub">
@@ -1268,7 +1282,7 @@ export function AntigravityComposer({
                         </span>
                       </span>
                     </span>
-                    {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                    {active && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
                   </button>
                 );
               })}
@@ -1293,7 +1307,7 @@ export function AntigravityComposer({
                 }}
               >
                 <span className="ag-popover-item-left">
-                  <Layers size={13} />
+                  <Layers size={ICON_MD} />
                   <span>
                     <strong>
                       <span className="cc-mono" style={{ color: 'var(--cc-accent)', marginRight: 6 }}>
@@ -1304,7 +1318,7 @@ export function AntigravityComposer({
                     <span className="ag-popover-sub">CLI: {boundCli}</span>
                   </span>
                 </span>
-                {active && <Check size={14} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
+                {active && <Check size={ICON_MD} style={{ color: 'var(--cc-accent)', flexShrink: 0 }} />}
               </button>
             );
           })}
@@ -1315,7 +1329,7 @@ export function AntigravityComposer({
         <div className="kp-ag-attach-row" style={{ padding: '0 4px 6px' }}>
           {attachments.map((att, idx) => (
             <span key={`${att.name}-${idx}`} className="kp-ag-attach-chip">
-              <Paperclip size={11} />
+              <Paperclip size={ICON_SM} />
               <span className="kp-ag-truncate" style={{ maxWidth: 150 }}>{att.name}</span>
               <button
                 type="button"
@@ -1323,7 +1337,7 @@ export function AntigravityComposer({
                 aria-label={`Remove ${att.name}`}
                 onClick={() => onChangeAttachments?.(attachments.filter((_, i) => i !== idx))}
               >
-                <X size={10} />
+                <X size={ICON_SM} />
               </button>
             </span>
           ))}
@@ -1346,11 +1360,11 @@ export function AntigravityComposer({
         <div className={`kp-ag-composer-mode-banner is-${activeSlashMode.kind}`} role="status">
           <span className="kp-ag-composer-mode-ico">
             {activeSlashMode.kind === 'swarm' ? (
-              <Network size={12} aria-hidden="true" />
+              <Network size={ICON_SM} aria-hidden="true" />
             ) : activeSlashMode.kind === 'browser' ? (
-              <Globe size={12} aria-hidden="true" />
+              <Globe size={ICON_SM} aria-hidden="true" />
             ) : (
-              <MessageSquare size={12} aria-hidden="true" />
+              <MessageSquare size={ICON_SM} aria-hidden="true" />
             )}
           </span>
           <strong>{activeSlashMode.title}</strong>
@@ -1388,7 +1402,7 @@ export function AntigravityComposer({
             title="Attach files, mention context, study repo, or create agent"
             onClick={(event) => togglePopover('quick', event.currentTarget)}
           >
-            <Plus size={15} aria-hidden="true" />
+            <Plus size={ICON_MD} aria-hidden="true" />
           </button>
 
           <button
@@ -1399,7 +1413,7 @@ export function AntigravityComposer({
             onClick={(event) => togglePopover('mode', event.currentTarget)}
           >
             <span>{composerMode === 'planning' ? 'Plan' : 'Fast'}</span>
-            <ChevronDown size={12} aria-hidden="true" />
+            <ChevronDown size={ICON_SM} aria-hidden="true" />
           </button>
 
           <button
@@ -1414,12 +1428,12 @@ export function AntigravityComposer({
             }
             onClick={(event) => togglePopover('model', event.currentTarget)}
           >
-            <Cpu size={13} aria-hidden="true" />
+            <Cpu size={ICON_MD} aria-hidden="true" />
             <span className="ag-picker-truncate">
               {activeModel?.label || 'Auto (Bench)'}
               {modelFallsBack ? ' · no key' : ''}
             </span>
-            <ChevronDown size={12} aria-hidden="true" />
+            <ChevronDown size={ICON_SM} aria-hidden="true" />
           </button>
 
           <button
@@ -1430,9 +1444,9 @@ export function AntigravityComposer({
             title={`Permissions: ${activePermission.label}`}
             onClick={(event) => togglePopover('permissions', event.currentTarget)}
           >
-            <ShieldCheck size={13} aria-hidden="true" />
+            <ShieldCheck size={ICON_MD} aria-hidden="true" />
             <span className="ag-picker-truncate">{activePermission.shortLabel}</span>
-            <ChevronDown size={12} aria-hidden="true" />
+            <ChevronDown size={ICON_SM} aria-hidden="true" />
           </button>
 
           <button
@@ -1442,11 +1456,11 @@ export function AntigravityComposer({
             aria-expanded={popoverKind === 'vertical' || popoverKind === 'agent'}
             onClick={(event) => togglePopover('vertical', event.currentTarget)}
           >
-            <Bot size={13} aria-hidden="true" />
+            <Bot size={ICON_MD} aria-hidden="true" />
             <span className="ag-picker-truncate">
               {selectedAgent ? selectedAgent.name : activeVertical?.name || 'Auto Specialist'}
             </span>
-            <ChevronDown size={12} aria-hidden="true" />
+            <ChevronDown size={ICON_SM} aria-hidden="true" />
           </button>
 
           <button
@@ -1457,7 +1471,7 @@ export function AntigravityComposer({
             title="Toggle active Plugins, MCP Servers, Skills & Brain Rules"
             onClick={(event) => togglePopover('stack', event.currentTarget)}
           >
-            <Plug size={13} aria-hidden="true" />
+            <Plug size={ICON_MD} aria-hidden="true" />
             <span className="ag-picker-truncate">Stack ({totalDynamicStackCount})</span>
           </button>
         </div>
@@ -1473,9 +1487,9 @@ export function AntigravityComposer({
               onClick={toggleVoiceDictation}
             >
               {listening ? (
-                <MicOff size={14} style={{ color: 'var(--cc-danger)' }} aria-hidden="true" />
+                <MicOff size={ICON_MD} style={{ color: 'var(--cc-danger)' }} aria-hidden="true" />
               ) : (
-                <Mic size={14} aria-hidden="true" />
+                <Mic size={ICON_MD} aria-hidden="true" />
               )}
             </button>
           )}
@@ -1488,7 +1502,7 @@ export function AntigravityComposer({
               title="Stop response"
               onClick={onStopStream}
             >
-              <Square size={13} aria-hidden="true" />
+              <Square size={ICON_MD} aria-hidden="true" />
             </button>
           ) : (
             <button
@@ -1498,7 +1512,7 @@ export function AntigravityComposer({
               aria-label="Send message"
               title="Send message (Ctrl+Enter)"
             >
-              <ArrowUp size={16} aria-hidden="true" />
+              <ArrowUp size={ICON_LG} aria-hidden="true" />
             </button>
           )}
         </div>
