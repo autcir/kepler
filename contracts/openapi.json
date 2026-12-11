@@ -5842,6 +5842,13 @@
           "workflow_type"
         ],
         "properties": {
+          "approval_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why this workflow waits for the owner. Required with `approval_required`."
+          },
           "approval_required": {
             "type": "boolean"
           },
@@ -8088,6 +8095,13 @@
           "updated_at"
         ],
         "properties": {
+          "approval_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the owner's approval is needed. Required when `approval_required` is true."
+          },
           "approval_required": {
             "type": "boolean"
           },

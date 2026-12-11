@@ -66,6 +66,7 @@ pub async fn orchestrate_run(
                 3,
                 900,
                 false,
+                None,
                 Some(format!("{run_id}-task-{}", reassignment.id)),
             )
             .await?;
@@ -113,6 +114,7 @@ pub async fn orchestrate_run(
                 3,
                 900,
                 false,
+                None,
                 Some(format!("{run_id}-task-{}", revision.id)),
             )
             .await?;
@@ -148,6 +150,7 @@ pub async fn orchestrate_run(
                 3,
                 900,
                 false,
+                None,
                 Some(format!("{run_id}-completed")),
             )
             .await?;
@@ -187,6 +190,7 @@ pub async fn orchestrate_run(
                     3,
                     900,
                     false,
+                    None,
                     Some(format!("{run_id}-task-{}", task.id)),
                 )
                 .await?;
@@ -247,6 +251,7 @@ pub async fn orchestrate_run(
             3,
             900,
             false,
+            None,
             Some(format!("{run_id}-task-{}", planning.id)),
         )
         .await?;
@@ -355,6 +360,7 @@ mod tests {
             timeout_seconds: 900,
             next_run_at: Some(now),
             approval_required: false,
+            approval_reason: None,
             approved_by: None,
             last_error: None,
             idempotency_key: None,

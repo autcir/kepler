@@ -6,6 +6,7 @@ import { AgentsPage } from './pages/AgentsPage';
 import { AuthPage } from './pages/AuthPage';
 import { BrainPage } from './pages/BrainPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { OrchestratorPage } from './pages/OrchestratorPage';
 import { ProjectPage } from './pages/ProjectPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { RunPage } from './pages/RunPage';
@@ -20,6 +21,8 @@ function Router() {
       return <ProjectPage key={route.projectId} projectId={route.projectId} />;
     case 'run':
       return <RunPage key={route.runId} runId={route.runId} />;
+    case 'orchestrator':
+      return <OrchestratorPage key={route.runId} runId={route.runId} />;
     case 'agents':
       return <AgentsPage />;
     case 'brain':

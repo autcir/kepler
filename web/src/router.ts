@@ -4,6 +4,7 @@ export type Route =
   | { view: 'projects' }
   | { view: 'project'; projectId: string }
   | { view: 'run'; runId: string }
+  | { view: 'orchestrator'; runId: string }
   | { view: 'agents' }
   | { view: 'brain' }
   | { view: 'notFound' };
@@ -26,6 +27,7 @@ function parse(hash: string): Route {
     return { view: 'projects' };
   }
   if (parts[0] === 'runs' && parts[1]) {
+    if (parts[2] === 'orchestrator') return { view: 'orchestrator', runId: parts[1] };
     return { view: 'run', runId: parts[1] };
   }
   if (parts[0] === 'agents') {
@@ -53,4 +55,8 @@ export function projectPath(projectId: string): string {
 
 export function runPath(runId: string): string {
   return `/runs/${runId}`;
+}
+
+export function orchestratorPath(runId: string): string {
+  return `/runs/${runId}/orchestrator`;
 }

@@ -6,11 +6,15 @@ import type {
   CreateTaskPayload,
   CurrentUserResponse,
   DiscoveryReport,
+  DispatchResponse,
+  EvidenceRecord,
   Project,
   ProjectListResponse,
   ProjectTree,
   Run,
   Task,
+  TaskReview,
+  ValidateOrdersResponse,
 } from './types';
 
 const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') ?? '';
@@ -174,5 +178,21 @@ export const api = {
     return request<{ terminated_session_ids: string[] }>('/api/v1/agents/sessions/kill-switch', {
       method: 'POST',
     });
+  },
+
+  validateOrders(runId: string, orders: string[]): Promise<ValidateOrdersResponse> {
+    return request<ValidateOrdersResponse>(`/api/v1/runs/${runId}/orders/validate`, json({ orders }));
+  },
+
+  dispatchOrders(runId: string, orders: string[]): Promise<DispatchResponse> {
+    return request<DispatchResponse>(`/api/v1/runs/${runId}/dispatch`, json({ orders }));
+  },
+
+  listReviews(taskId: string): Promise<TaskReview[]> {
+    return request<TaskReview[]>(`/api/v1/tasks/${taskId}/reviews`);
+  },
+
+  listEvidence(taskId: string): Promise<EvidenceRecord[]> {
+    return request<EvidenceRecord[]>(`/api/v1/tasks/${taskId}/evidence`);
   },
 };
