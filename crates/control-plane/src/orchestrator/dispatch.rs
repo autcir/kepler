@@ -22,8 +22,10 @@ use crate::error::ApiError;
 use crate::state::AppState;
 use crate::swarm::models::{may_complete, CompletionGate};
 
-/// The CLI that runs a `model:` line: the segment before the slash names the runtime, the rest is
-/// the model id the CLI receives.
+/// The CLI that runs a `model:` line: the segment before the first slash names the runtime, the
+/// rest is the model id the CLI receives. Some CLIs want a provider inside the id too, so their
+/// order reads `opencode/opencode/<model>`: the first segment is the runtime, the rest is passed
+/// to `opencode run -m` unchanged.
 pub fn launch_for_model(raw: &str) -> Result<AgentLaunch, String> {
     let raw = raw.trim();
     let (alias, model) = raw.split_once('/').unwrap_or((raw, ""));
@@ -109,6 +111,13 @@ pub fn plan_for_orders(goal: &str, orders: &[Order]) -> Result<SwarmPlan, String
     };
     plan.waves().map_err(|error| error.to_string())?;
     Ok(plan)
+}
+
+/// Branch prefixes are scoped to the run. A flat `work/<name>` collides with the branch a previous
+/// run left behind, and the second run then fails before its worker starts.
+fn run_branch_prefix(kind: &str, run_id: Uuid) -> String {
+    let short: String = run_id.simple().to_string().chars().take(8).collect();
+    format!("{kind}/{short}")
 }
 
 /// Where the worktrees live: outside the repository, one directory per run.
@@ -251,7 +260,7 @@ async fn run_workers(
         .unwrap_or(4);
     let engine = SwarmEngine::new(
         state.runtime.clone(),
-        WorktreeManager::new(&root, &worktrees).with_flat_prefix("work"),
+        WorktreeManager::new(&root, &worktrees).with_flat_prefix(run_branch_prefix("work", run_id)),
         SwarmConfig {
             max_parallel: parallel,
             base_ref: "HEAD".to_string(),
@@ -388,7 +397,7 @@ async fn finalize_task(
         tracing::warn!(%error, task = %dispatched.task_id, "failed to record the evidence");
     }
 
-    let review = run_review(state, order, result, repo, worktrees, review_model).await;
+    let review = run_review(state, run_id, order, result, repo, worktrees, review_model).await;
     let verdict_text = if review.verdict.ok { "ok" } else { "fail" };
     if let Err(error) = state
         .swarm
@@ -441,6 +450,7 @@ struct ReviewOutcome {
 /// Runs the cold review on the worker's branch. Any failure to review is a `FAIL`, never a pass.
 async fn run_review(
     state: &AppState,
+    run_id: Uuid,
     order: &Order,
     result: &TaskReport,
     repo: &str,
@@ -479,7 +489,7 @@ async fn run_review(
     };
     let engine = SwarmEngine::new(
         state.runtime.clone(),
-        WorktreeManager::new(repo, worktrees).with_flat_prefix("review"),
+        WorktreeManager::new(repo, worktrees).with_flat_prefix(run_branch_prefix("review", run_id)),
         SwarmConfig {
             max_parallel: 1,
             base_ref: branch.to_string(),
@@ -674,11 +684,29 @@ mod tests {
     }
 
     #[test]
+    fn branch_prefixes_are_scoped_to_the_run() {
+        let first = Uuid::from_u128(0x1111_2222_3333_4444_5555_6666_7777_8888);
+        let second = Uuid::from_u128(0x9999_aaaa_bbbb_cccc_dddd_eeee_ffff_0000);
+
+        assert_eq!(run_branch_prefix("work", first), "work/11112222");
+        assert_ne!(
+            run_branch_prefix("work", first),
+            run_branch_prefix("work", second)
+        );
+        assert_eq!(run_branch_prefix("review", first), "review/11112222");
+    }
+
+    #[test]
     fn maps_a_model_line_to_the_cli_that_runs_it() {
-        let launch = launch_for_order(&order("opencode/nemotron-3-nano", &["src/a.rs"])).unwrap();
+        let launch =
+            launch_for_order(&order("opencode/opencode/nemotron-3-nano", &["src/a.rs"])).unwrap();
         assert_eq!(launch.runtime, "opencode");
         assert_eq!(launch.command, "opencode");
-        assert_eq!(launch.model.as_deref(), Some("nemotron-3-nano"));
+        assert_eq!(
+            launch.model.as_deref(),
+            Some("opencode/nemotron-3-nano"),
+            "the runtime is the first segment; OpenCode receives the provider-qualified id"
+        );
 
         let claude = launch_for_order(&order("claude/sonnet", &["src/a.rs"])).unwrap();
         assert_eq!(claude.runtime, "claude_code");

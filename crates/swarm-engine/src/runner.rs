@@ -78,6 +78,7 @@ pub(crate) async fn spawn_agent(
             policy: ExecutionPolicy {
                 working_directory: Some(directory.to_path_buf()),
                 timeout_secs: launch.timeout_secs,
+                close_stdin: true,
                 ..ExecutionPolicy::default()
             },
         })

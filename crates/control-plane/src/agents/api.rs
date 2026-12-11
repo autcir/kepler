@@ -529,6 +529,7 @@ pub async fn spawn_agent_session(
                 } else {
                     TerminalMode::Pipe
                 },
+                close_stdin: false,
             },
         })
         .await

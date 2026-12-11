@@ -52,6 +52,9 @@ pub struct ExecutionPolicy {
     pub sanitize_secrets: bool,
     pub timeout_secs: Option<u64>,
     pub terminal_mode: TerminalMode,
+    /// Close stdin after spawn. One-shot agents (swarm workers, reviews) must not wait for input.
+    #[serde(default)]
+    pub close_stdin: bool,
 }
 
 impl Default for ExecutionPolicy {
@@ -62,6 +65,7 @@ impl Default for ExecutionPolicy {
             sanitize_secrets: true,
             timeout_secs: Some(600),
             terminal_mode: TerminalMode::Pipe,
+            close_stdin: false,
         }
     }
 }
@@ -173,6 +177,7 @@ impl AgentRuntimeManager {
                 env: effective_env,
                 inherit_env: effective_inherit,
                 mode: policy.terminal_mode,
+                close_stdin: policy.close_stdin,
             })
             .await?;
 
@@ -468,6 +473,46 @@ mod tests {
             sleep(Duration::from_millis(25)).await;
         }
         panic!("agent session did not complete in time");
+    }
+
+    #[tokio::test]
+    async fn closed_stdin_lets_a_one_shot_agent_finish() {
+        // `cat` reads stdin until EOF. With the pipe left open the session never ends, which is the
+        // "worker was silent" failure a real CLI produced. The policy must close stdin.
+        let runtime = AgentRuntimeManager::new();
+        let snap = runtime
+            .spawn(SpawnAgentRequest {
+                runtime: GENERIC_CLI_RUNTIME.into(),
+                invocation: InvocationRequest {
+                    command: "sh".into(),
+                    base_args: vec!["-c".into()],
+                    env: BTreeMap::new(),
+                    allowed_tools: vec![],
+                    disallowed_tools: vec![],
+                    model: None,
+                    prompt: "cat; echo one-shot-done".into(),
+                    working_directory: None,
+                },
+                policy: ExecutionPolicy {
+                    close_stdin: true,
+                    ..ExecutionPolicy::default()
+                },
+            })
+            .await
+            .expect("spawn one-shot agent");
+
+        for _ in 0..80 {
+            let observed = runtime.observe(snap.id).await.expect("observe");
+            if observed.status != AgentSessionStatus::Running {
+                assert_eq!(observed.status, AgentSessionStatus::Completed);
+                assert_eq!(observed.exit_code, Some(0));
+                let history = runtime.read_history(snap.id).await.expect("history");
+                assert!(history.contains("one-shot-done"));
+                return;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        panic!("a one-shot agent must not wait for stdin forever");
     }
 
     #[tokio::test]

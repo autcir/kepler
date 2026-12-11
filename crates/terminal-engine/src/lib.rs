@@ -72,6 +72,9 @@ pub struct TerminalSpawnConfig {
     pub env: BTreeMap<String, String>,
     pub inherit_env: bool,
     pub mode: TerminalMode,
+    /// Leave stdin closed after spawn. Non-interactive CLIs read stdin until EOF before they start.
+    #[serde(default)]
+    pub close_stdin: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -480,7 +483,11 @@ fn spawn_pty_session(
 async fn spawn_pipe_session(config: TerminalSpawnConfig) -> Result<TerminalSession, TerminalError> {
     let mut cmd = Command::new(&config.program);
     cmd.args(&config.args)
-        .stdin(Stdio::piped())
+        .stdin(if config.close_stdin {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -581,6 +588,36 @@ mod tests {
     use tokio::time::{sleep, Duration};
 
     #[tokio::test]
+    async fn pipe_session_with_closed_stdin_finishes_without_waiting_for_input() {
+        // A one-shot CLI reads stdin until EOF before it starts. A worker has no keyboard, so the
+        // spawn must close stdin instead of keeping the pipe open forever.
+        let manager = TerminalManager::new();
+        let session = manager
+            .spawn(TerminalSpawnConfig {
+                program: "sh".into(),
+                args: vec!["-c".into(), "read line; echo got:$line; exit 0".into()],
+                working_directory: None,
+                env: BTreeMap::new(),
+                inherit_env: true,
+                mode: TerminalMode::Pipe,
+                close_stdin: true,
+            })
+            .await
+            .expect("spawn with closed stdin");
+
+        for _ in 0..40 {
+            let snap = session.snapshot().await;
+            if snap.state != SessionState::Running {
+                assert_eq!(snap.exit_code, Some(0));
+                assert!(session.read_history().contains("got:"));
+                return;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        panic!("closed stdin must let a one-shot process finish");
+    }
+
+    #[tokio::test]
     async fn pipe_session_captures_output_and_exit_code() {
         let manager = TerminalManager::new();
         let session = manager
@@ -591,6 +628,7 @@ mod tests {
                 env: BTreeMap::new(),
                 inherit_env: true,
                 mode: TerminalMode::Pipe,
+                close_stdin: false,
             })
             .await
             .expect("spawn pipe session");
@@ -618,6 +656,7 @@ mod tests {
                 env: BTreeMap::new(),
                 inherit_env: true,
                 mode: TerminalMode::Pty { rows: 24, cols: 80 },
+                close_stdin: false,
             })
             .await
             .expect("spawn pty session");
@@ -647,6 +686,7 @@ mod tests {
                 env: BTreeMap::new(),
                 inherit_env: true,
                 mode: TerminalMode::Pipe,
+                close_stdin: false,
             })
             .await
             .expect("spawn long running session");
