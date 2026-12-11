@@ -14,7 +14,7 @@ import {
   Search,
   Terminal,
 } from 'lucide-react';
-import keplerSymbol from '../../assets/kepler/symbol-small.svg';
+import { KeplerMarkSmall } from '../KeplerBrand';
 
 export interface KeplerTopBarProps {
   leftOpen: boolean;
@@ -81,7 +81,7 @@ export function KeplerTopBar({
       <div className="kp-topbar-left">
         {!leftOpen && (
           <div className="kp-ag-topbar-nav">
-            <img src={keplerSymbol} className="kp-ag-topbar-brand" alt="" />
+            <KeplerMarkSmall size={17} className="kp-ag-topbar-brand" />
             <button
               type="button"
               className="ag-icon-btn kp-topbar-btn"

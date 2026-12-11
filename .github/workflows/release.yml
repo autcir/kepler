@@ -85,7 +85,7 @@ jobs:
           test -s "$appimage" && test -s "$deb"
           test ! -e dist/preview-linux.yml
           node scripts/fuses.mjs dist/linux-unpacked/kepler
-          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt VDO_TERMINAL_LICENSES.txt LGPL-3.0.txt GPL-3.0.txt Inter-OFL.txt GeistMono-OFL.txt; do
+          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt VDO_TERMINAL_LICENSES.txt LGPL-3.0.txt GPL-3.0.txt Inter-OFL.txt GeistMono-OFL.txt PlusJakartaSans-OFL.txt JetBrainsMono-OFL.txt; do
             test -s "dist/linux-unpacked/resources/licenses/$f" || { echo "::error::the package is missing licenses/$f."; exit 1; }
           done
 

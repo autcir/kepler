@@ -23,7 +23,7 @@ export function Shell({ children }: { children: ReactNode }) {
     localStorage.setItem('kepler.theme', theme);
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', theme === 'kepler-dark' ? '#232530' : '#f7f7f9');
+      ?.setAttribute('content', theme === 'kepler-dark' ? '#1e1e2e' : '#eff1f5');
   }, [theme]);
 
   useEffect(() => {

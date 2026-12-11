@@ -103,15 +103,8 @@ ul {
   gap: 10px;
 }
 
-.k-brand__mark {
-  display: block;
-  border-radius: 50%;
-}
-
-.k-brand__name {
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
+.k-brand svg {
+  color: var(--cc-text);
 }
 
 .k-nav {

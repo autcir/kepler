@@ -1,15 +1,15 @@
 @font-face {
-  font-family: 'Inter Variable';
-  src: url('../assets/fonts/InterVariable.woff2') format('woff2');
-  font-weight: 100 900;
+  font-family: 'Plus Jakarta Sans';
+  src: url('../assets/fonts/PlusJakartaSans.woff2') format('woff2');
+  font-weight: 200 800;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: 'Geist Mono Variable';
-  src: url('../assets/fonts/GeistMonoVariable.woff2') format('woff2');
-  font-weight: 100 900;
+  font-family: 'JetBrains Mono';
+  src: url('../assets/fonts/JetBrainsMono.woff2') format('woff2');
+  font-weight: 100 800;
   font-style: normal;
   font-display: swap;
 }
@@ -50,65 +50,65 @@
   --cc-touch-min: 44px;
   --cc-sidebar-width: 248px;
   --cc-topbar-height: 52px;
-  --cc-font-sans: 'Inter Variable', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --cc-font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --cc-font-sans: 'Plus Jakarta Sans', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --cc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 :root,
 [data-theme='kepler-dark'] {
   color-scheme: dark;
-  --cc-bg: #0a0f19;
-  --cc-surface: #111927;
-  --cc-surface-2: #182335;
-  --cc-surface-hover: #1d2b40;
-  --cc-border: #26354a;
-  --cc-border-strong: #3e526d;
-  --cc-text: #e6edf7;
-  --cc-text-2: #aebcd0;
-  --cc-text-3: #899bb4;
-  --cc-accent: #f0b85a;
-  --cc-accent-solid: #f0b85a;
-  --cc-accent-hover: #febe68;
-  --cc-accent-subtle: rgba(240, 184, 90, 0.16);
-  --cc-primary-fg: #181004;
-  --cc-ok: #76c7a1;
-  --cc-ok-subtle: rgba(118, 199, 161, 0.14);
-  --cc-warn: #f1bf80;
-  --cc-warn-subtle: rgba(241, 191, 128, 0.14);
-  --cc-danger: #f3a5ab;
-  --cc-danger-subtle: rgba(243, 165, 171, 0.14);
-  --cc-info: #8ab4f8;
-  --cc-info-subtle: rgba(138, 180, 248, 0.14);
-  --cc-term-bg: #0b111c;
-  --cc-glow-gold: rgba(240, 184, 90, 0.08);
-  --cc-glow-blue: rgba(79, 163, 255, 0.07);
+  --cc-bg: #1e1e2e;
+  --cc-surface: #181825;
+  --cc-surface-2: #313244;
+  --cc-surface-hover: #3b3d52;
+  --cc-border: rgba(205, 214, 244, 0.1);
+  --cc-border-strong: rgba(205, 214, 244, 0.19);
+  --cc-text: #cdd6f4;
+  --cc-text-2: #bac2de;
+  --cc-text-3: #9da4be;
+  --cc-accent: #cba6f7;
+  --cc-accent-solid: #b48ef0;
+  --cc-accent-hover: #a277e8;
+  --cc-accent-subtle: rgba(203, 166, 247, 0.14);
+  --cc-primary-fg: #11111b;
+  --cc-ok: #a6e3a1;
+  --cc-ok-subtle: rgba(166, 227, 161, 0.13);
+  --cc-warn: #f9e2af;
+  --cc-warn-subtle: rgba(249, 226, 175, 0.13);
+  --cc-danger: #f38ba8;
+  --cc-danger-subtle: rgba(243, 139, 168, 0.14);
+  --cc-info: #89b4fa;
+  --cc-info-subtle: rgba(137, 180, 250, 0.14);
+  --cc-term-bg: #11111b;
+  --cc-glow-gold: rgba(203, 166, 247, 0.08);
+  --cc-glow-blue: rgba(137, 180, 250, 0.07);
 }
 
 [data-theme='kepler-light'] {
   color-scheme: light;
-  --cc-bg: #ffffff;
-  --cc-surface: #f7f8fa;
-  --cc-surface-2: #f1f3f6;
-  --cc-surface-hover: #e8ebf0;
-  --cc-border: #e1e5ed;
-  --cc-border-strong: #c5ccd9;
-  --cc-text: #1b1d21;
-  --cc-text-2: #505763;
-  --cc-text-3: #626a78;
-  --cc-accent: #1456b3;
-  --cc-accent-solid: #1456b3;
-  --cc-accent-hover: #0e4391;
-  --cc-accent-subtle: rgba(26, 115, 232, 0.1);
+  --cc-bg: #eff1f5;
+  --cc-surface: #e6e9ef;
+  --cc-surface-2: #dce0e8;
+  --cc-surface-hover: #ccd0da;
+  --cc-border: #bcc0cc;
+  --cc-border-strong: #acb0be;
+  --cc-text: #4c4f69;
+  --cc-text-2: #5c5f77;
+  --cc-text-3: #6c6f85;
+  --cc-accent: #8839ef;
+  --cc-accent-solid: #8839ef;
+  --cc-accent-hover: #7527d8;
+  --cc-accent-subtle: rgba(136, 57, 239, 0.1);
   --cc-primary-fg: #ffffff;
-  --cc-ok: #137333;
-  --cc-ok-subtle: rgba(19, 115, 51, 0.1);
-  --cc-warn: #9c5300;
-  --cc-warn-subtle: rgba(156, 83, 0, 0.1);
-  --cc-danger: #c5221f;
-  --cc-danger-subtle: rgba(197, 34, 31, 0.1);
-  --cc-info: #1456b3;
-  --cc-info-subtle: rgba(20, 86, 179, 0.1);
-  --cc-term-bg: #111318;
-  --cc-glow-gold: rgba(240, 184, 90, 0.1);
-  --cc-glow-blue: rgba(20, 86, 179, 0.05);
+  --cc-ok: #40a02b;
+  --cc-ok-subtle: rgba(64, 160, 43, 0.1);
+  --cc-warn: #df8e1d;
+  --cc-warn-subtle: rgba(223, 142, 29, 0.12);
+  --cc-danger: #d20f39;
+  --cc-danger-subtle: rgba(210, 15, 57, 0.1);
+  --cc-info: #1e66f5;
+  --cc-info-subtle: rgba(30, 102, 245, 0.1);
+  --cc-term-bg: #303446;
+  --cc-glow-gold: rgba(136, 57, 239, 0.08);
+  --cc-glow-blue: rgba(30, 102, 245, 0.05);
 }

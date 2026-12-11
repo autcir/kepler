@@ -36,7 +36,7 @@ import type {
 import './commandCenter.css';
 import './keplerIde.css';
 import { ApiError, api, setSessionToken } from './apiClient';
-import keplerSymbol from '../assets/kepler/symbol-small.svg';
+import { KeplerMark } from './KeplerBrand';
 import { AuthGate } from './AuthGate';
 import { CommandPalette, type PaletteQuickAction } from './components/CommandPalette';
 import type { AgentsHubTab } from './views/AgentsHubView';
@@ -549,7 +549,7 @@ export function CommandCenterApp(): ReactElement {
     return (
       <div className="cc-auth-page" data-cc-theme={themeId} data-cc-mode={activeTheme.mode}>
         <div className="cc-auth-card" role="status">
-          <img width="42" height="42" src={keplerSymbol} alt="" />
+          <KeplerMark size={42} />
           <h1 className="cc-auth-title">Kepler</h1>
           <p className="cc-auth-sub">Connecting to your workspace…</p>
         </div>

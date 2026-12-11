@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactElement } from 'react';
 import { Globe2, KeyRound, Lock, Palette, ShieldCheck } from 'lucide-react';
 import type { AuthStatus, UserPublic } from '../../../shared/commandCenter';
-import keplerLogo from '../assets/kepler/primary.svg';
+import { KeplerLockup } from './KeplerBrand';
 import { api, setSessionToken } from './apiClient';
 import { AUTCIR_THEMES, getThemeById, type AutCirThemeId } from './themes';
 
@@ -66,7 +66,7 @@ export function AuthGate({ status, theme, onSelectTheme, onAuthenticated }: Auth
       <div className="cc-auth-card">
         <div className="cc-auth-brand">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-            <img width="136" height="36" src={keplerLogo} alt="Kepler" />
+            <KeplerLockup width={156} />
           </div>
           <label className="cc-auth-theme-wrap" title="Select workspace theme">
             <Palette size={14} aria-hidden="true" />
