@@ -64,7 +64,7 @@ import { SkillsMarketplaceView } from '../components/SkillsMarketplaceView';
 import { SideSheet } from '../components/UiStates';
 import { AgentsHubView, type AgentsHubTab } from './AgentsHubView';
 
-export type CustomizationsSubView = 'main' | 'skills_rules' | 'custom_agents' | 'mcp_servers';
+export type CustomizationsSubView = 'main' | 'skills_rules' | 'custom_agents' | 'mcp_servers' | 'orchestrator';
 type MainScope = 'marketplace' | 'installed';
 type SkillsRulesTab = 'skills' | 'rules' | 'policies' | 'hooks';
 
@@ -927,6 +927,32 @@ export function CustomizationsView({
             )}
           </section>
         )}
+      </div>
+    );
+  }
+
+  // PRIMARY: the one orchestrator. It owns agents, verticals, runs and CLIs.
+  if (subView === 'orchestrator') {
+    return (
+      <div className="kp-ag-cust-page">
+        <AgentsHubView
+          heading="Orchestrator"
+          subtitle="One central dispatcher: plans the goal, assigns verticalized agents, supervises runs and reviews the result."
+          activeTab={agentsTab}
+          onTabChange={onChangeAgentsTab}
+          agents={agents}
+          runs={runs}
+          verticals={verticals}
+          plans={plans}
+          memoryEntries={memoryEntries}
+          projects={projects}
+          repositories={repositories}
+          tasks={tasks}
+          modelRoutes={modelRoutes}
+          runtime={runtime}
+          onRefresh={onRefresh}
+          onToast={onToast}
+        />
       </div>
     );
   }

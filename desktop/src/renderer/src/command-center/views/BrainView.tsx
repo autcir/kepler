@@ -37,6 +37,7 @@ import type {
   UserPublic,
 } from '../../../../shared/commandCenter';
 import { api } from '../apiClient';
+import { MarkdownView } from '../MarkdownView';
 import { EmptyStateCard, SideSheet, StepStateBadge, ViewSkeleton } from '../components/UiStates';
 
 interface BrainViewProps {
@@ -92,6 +93,11 @@ function modeLabel(mode?: OrchestrationMode): string {
   if (mode === 'system2_coordinated') return 'System 2 · Coordinated';
   if (mode === 'system3_supervised') return 'System 3 · Supervised';
   return 'Auto-Classified';
+}
+
+// Older brain turns stored markdown with backslash escapes. Decode them before rendering.
+function brainMarkdown(content: string): string {
+  return content.replace(/\\([*_`#>-])/g, '$1');
 }
 
 function statusTone(status: string): string {
@@ -804,7 +810,13 @@ export function BrainView({
                       <span>{msg.involvedVerticalIds.map(verticalLabel).join(' · ')}</span>
                     </div>
                   )}
-                  <div className="cc-brain-msg-body">{msg.content}</div>
+                  <div className="cc-brain-msg-body">
+                    {msg.role !== 'user' ? (
+                      <MarkdownView markdown={brainMarkdown(msg.content)} />
+                    ) : (
+                      msg.content
+                    )}
+                  </div>
                   {msg.events && msg.events.length > 0 && (
                     <details className="cc-brain-events-disclosure">
                       <summary>Structured 12-Step Orchestration Workflow ({msg.events.length} stages)</summary>
