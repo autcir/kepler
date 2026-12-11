@@ -15,6 +15,7 @@ import type {
 } from '../../../../shared/commandCenter';
 import { StepStateBadge } from '../components/UiStates';
 import type { MissionRuntimeBridge } from '../missionRuntimeTypes';
+import { describeDaemon, describeRealtime, describeRoutes, type Diagnosis } from '../runtimeDiagnostics';
 import type { AutCirThemeId } from '../themes';
 import { BenchView } from './BenchView';
 import { DocumentsGovernanceView } from './DocumentsGovernanceView';
@@ -59,6 +60,15 @@ const TAB_TITLES: Record<SettingsHubTab, string> = {
   runtime: 'Runtime',
 };
 
+/** A badge whose text and tone come from a diagnosis; the reason is its tooltip and is also shown in the view. */
+function DiagnosticBadge({ diagnosis }: { diagnosis: Diagnosis }): ReactElement {
+  return (
+    <span className={`kp-step-badge kp-step-badge--${diagnosis.tone}`} title={diagnosis.reason}>
+      <span>{diagnosis.label}</span>
+    </span>
+  );
+}
+
 export function SettingsHubView({
   activeTab,
   onTabChange,
@@ -88,6 +98,9 @@ export function SettingsHubView({
 }: SettingsHubViewProps): ReactElement {
   // The server can answer without mandates (an older build, a failed load): the dialog must still open.
   const activeMandatesCount = (runtime.mandates ?? []).filter((m) => m.status === 'active').length;
+  const daemon = describeDaemon(runtime.daemonState);
+  const realtime = describeRealtime(runtime.realtimeConnected);
+  const routes = describeRoutes(runtime.storageStats?.llm.configuredModelRoutes ?? 0);
 
   const contentBody = (
     <>
@@ -194,12 +207,10 @@ export function SettingsHubView({
                   Background mandate scheduler, signal detector, and workspace recovery supervisor
                 </span>
               </div>
-              <StepStateBadge
-                status={runtime.daemonState?.enabled ? 'verified' : 'blocked'}
-                detail={runtime.daemonState?.enabled ? 'Enabled' : 'Paused'}
-              />
+              <DiagnosticBadge diagnosis={daemon} />
             </div>
             <div className="cc-panel-body cc-stack-md">
+              <p className="cc-panel-sub">{daemon.reason}</p>
               <div className="cc-kpi-grid">
                 <div className="cc-kpi">
                   <div className="cc-kpi-label">Active Mandates</div>
@@ -215,9 +226,8 @@ export function SettingsHubView({
                 </div>
                 <div className="cc-kpi">
                   <div className="cc-kpi-label">Realtime SSE</div>
-                  <div className="cc-kpi-value">
-                    {runtime.realtimeConnected ? 'Connected' : 'Reconnecting'}
-                  </div>
+                  <div className="cc-kpi-value">{realtime.label}</div>
+                  <div className="cc-kpi-sub">{realtime.reason}</div>
                   <div className="cc-kpi-sub cc-num">
                     {runtime.storageStats?.realtime.connectedClients ?? 0} active stream client(s)
                   </div>
@@ -289,7 +299,7 @@ export function SettingsHubView({
                 <div>
                   <h2 className="cc-panel-title">Server Runtime &amp; Vault Security</h2>
                   <span className="cc-panel-sub">
-                    Persistence path, LLM configuration, vault encryption mode, and stdio MCP pool
+                    LLM configuration, vault encryption mode, and stdio MCP pool
                   </span>
                 </div>
               </div>
@@ -297,22 +307,21 @@ export function SettingsHubView({
                 <div className="cc-row-list">
                   <div className="cc-row-item">
                     <div>
-                      <div className="cc-row-title">Database Path</div>
-                      <div className="cc-row-meta cc-mono">{runtime.storageStats.storage.dbPath}</div>
-                    </div>
-                    <StepStateBadge status="verified" detail={runtime.storageStats.storage.engine} />
-                  </div>
-                  <div className="cc-row-item">
-                    <div>
                       <div className="cc-row-title">LLM Gateway</div>
-                      <div className="cc-row-meta cc-num">
-                        {runtime.storageStats.llm.configuredModelRoutes} configured route(s)
-                      </div>
+                      <div className="cc-row-meta cc-num">{routes.reason}</div>
                     </div>
-                    <StepStateBadge
-                      status={runtime.storageStats.llm.geminiConfigured ? 'verified' : 'waiting_machine'}
-                      detail={runtime.storageStats.llm.geminiConfigured ? 'Gemini Configured' : 'API Key Missing'}
-                    />
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <DiagnosticBadge diagnosis={routes} />
+                      {routes.opensModels && (
+                        <button type="button" className="cc-btn cc-btn-sm" onClick={() => onTabChange('models')}>
+                          Open Models &amp; Keys
+                        </button>
+                      )}
+                      <StepStateBadge
+                        status={runtime.storageStats.llm.geminiConfigured ? 'verified' : 'waiting_machine'}
+                        detail={runtime.storageStats.llm.geminiConfigured ? 'Gemini Configured' : 'API Key Missing'}
+                      />
+                    </div>
                   </div>
                   <div className="cc-row-item">
                     <div>
@@ -340,6 +349,15 @@ export function SettingsHubView({
                     </div>
                   )}
                 </div>
+                <details className="cc-advanced">
+                  <summary>Advanced diagnostics</summary>
+                  <div className="cc-row-item">
+                    <div>
+                      <div className="cc-row-title">Database Path</div>
+                      <div className="cc-row-meta cc-mono">{runtime.storageStats.storage.dbPath}</div>
+                    </div>
+                  </div>
+                </details>
               </div>
             </section>
           )}

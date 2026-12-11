@@ -132,4 +132,37 @@ describe('settings hub', () => {
       act(() => root.render(createElement(SettingsHubView, { ...base, runtime: bare, activeTab: 'runtime' } as never)));
     }).not.toThrow();
   });
+
+  it('mounts the Runtime tab before the daemon state is loaded', () => {
+    const loading = { ...runtime, daemonState: null } as unknown as typeof runtime;
+    act(() => root.render(createElement(SettingsHubView, { ...base, runtime: loading, activeTab: 'runtime' } as never)));
+    expect(container.textContent).toContain('Unknown');
+    expect(container.textContent).toContain('not been loaded');
+  });
+
+  it('keeps the absolute database path out of the normal Runtime view', () => {
+    act(() => root.render(createElement(SettingsHubView, { ...base, activeTab: 'runtime' } as never)));
+    const visible = container.cloneNode(true) as HTMLElement;
+    visible.querySelectorAll('details').forEach((node) => node.remove());
+    expect(visible.textContent).not.toContain('/tmp/db');
+    expect(container.querySelector('details')?.textContent).toContain('/tmp/db');
+  });
+
+  it('gives a reason for a stream that is reconnecting', () => {
+    const offline = { ...runtime, realtimeConnected: false } as unknown as typeof runtime;
+    act(() => root.render(createElement(SettingsHubView, { ...base, runtime: offline, activeTab: 'runtime' } as never)));
+    expect(container.textContent).toContain('Reconnecting');
+    expect(container.textContent).toContain('has not reported a phase');
+  });
+
+  it('offers Models & Keys when no route is configured', () => {
+    const onTabChange = vi.fn();
+    act(() => root.render(createElement(SettingsHubView, { ...base, onTabChange, activeTab: 'runtime' } as never)));
+    const button = Array.from(container.querySelectorAll('button')).find((node) =>
+      node.textContent?.includes('Open Models & Keys'),
+    );
+    expect(button).toBeTruthy();
+    act(() => button?.click());
+    expect(onTabChange).toHaveBeenCalledWith('models');
+  });
 });
