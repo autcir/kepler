@@ -13,7 +13,8 @@ import {
   formatRelative,
 } from '../components/ui';
 
-const TEMPLATE = `model: opencode/nemotron-3-nano
+const TEMPLATE = `---
+model: opencode/nemotron-3-nano
 kind: file
 files:
   - src/greet.rs
