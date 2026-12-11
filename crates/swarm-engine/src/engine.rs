@@ -108,6 +108,8 @@ pub struct TaskReport {
     pub branch: Option<String>,
     pub worktree_path: Option<PathBuf>,
     pub changed_files: Vec<String>,
+    /// The worker process exit code, when the runtime reported one.
+    pub exit_code: Option<i32>,
     pub worker_output: String,
     pub verify_output: Option<String>,
 }
@@ -121,6 +123,7 @@ impl TaskReport {
             branch: None,
             worktree_path: None,
             changed_files: Vec::new(),
+            exit_code: None,
             worker_output: String::new(),
             verify_output: None,
         }
@@ -484,15 +487,17 @@ impl SwarmEngine {
         report: &mut TaskReport,
     ) -> Result<Result<(), String>, SwarmError> {
         let prompt = self.build_prompt(task, feedback);
+        let launch = task.launch.as_ref().unwrap_or(&self.config.worker);
         let execution = self
             .run_agent(
-                &self.config.worker,
+                launch,
                 &prompt,
                 &worktree.path,
                 Some(&member_name(&task.id)),
             )
             .await?;
         report.worker_output = tail(&execution.output, self.config.output_limit);
+        report.exit_code = execution.exit_code;
         if !execution.succeeded() {
             return Ok(Err(format!(
                 "worker ended with status {:?} and exit code {:?}",
@@ -500,10 +505,7 @@ impl SwarmEngine {
             )));
         }
 
-        self.worktrees
-            .commit_all(worktree, &format!("swarm: {}", task.id))
-            .await?;
-        let changed = self.worktrees.changed_since(worktree, before).await?;
+        let changed = self.worktrees.worktree_changes(worktree).await?;
         report.changed_files = changed.clone();
 
         let outside: Vec<&str> = changed
@@ -526,6 +528,9 @@ impl SwarmEngine {
         if changed.is_empty() {
             return Ok(Err("worker produced no changes".to_string()));
         }
+        self.worktrees
+            .commit_files(worktree, &changed, &format!("swarm: {}", task.id))
+            .await?;
 
         if let Some(command) = &self.config.verify_command {
             let launch = self.verify_launch();
@@ -771,6 +776,7 @@ mod tests {
             prompt: script.to_string(),
             owned_paths: owned.iter().map(|p| p.to_string()).collect(),
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
+            launch: None,
         }
     }
 

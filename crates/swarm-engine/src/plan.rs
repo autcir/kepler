@@ -12,6 +12,9 @@ pub struct PlannedTask {
     pub owned_paths: Vec<String>,
     #[serde(default)]
     pub depends_on: Vec<String>,
+    /// The agent that runs this task, when it differs from the engine default.
+    #[serde(default)]
+    pub launch: Option<crate::runner::AgentLaunch>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -144,6 +147,7 @@ mod tests {
             prompt: format!("do {id}"),
             owned_paths: paths.iter().map(|p| p.to_string()).collect(),
             depends_on: deps.iter().map(|d| d.to_string()).collect(),
+            launch: None,
         }
     }
 
