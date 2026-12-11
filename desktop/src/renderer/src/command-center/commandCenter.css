@@ -1057,13 +1057,14 @@
   white-space: nowrap;
 }
 
-@media (max-width: 819px) {
+@container kp-table (max-width: 1040px) {
   .kp-route-table,
   .kp-route-table tbody,
   .kp-route-table tr,
   .kp-route-table td {
     display: block;
     width: 100%;
+    min-width: 0;
   }
   .kp-route-table thead {
     display: none;
@@ -6349,6 +6350,7 @@
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  container: kp-table / inline-size;
 }
 
 .kp-table-wrap .cc-table {
