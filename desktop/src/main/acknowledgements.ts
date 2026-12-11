@@ -17,6 +17,8 @@ export const LICENSE_FILES = [
   { title: 'GNU GPL 3.0', from: 'licenses/GPL-3.0.txt' },
   { title: 'Inter (SIL Open Font License 1.1)', from: 'src/renderer/src/assets/fonts/Inter-OFL.txt' },
   { title: 'Geist Mono (SIL Open Font License 1.1)', from: 'src/renderer/src/assets/fonts/GeistMono-OFL.txt' },
+  { title: 'Plus Jakarta Sans (SIL Open Font License 1.1)', from: 'src/renderer/src/assets/fonts/PlusJakartaSans-OFL.txt' },
+  { title: 'JetBrains Mono (SIL Open Font License 1.1)', from: 'src/renderer/src/assets/fonts/JetBrainsMono-OFL.txt' },
 ];
 
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

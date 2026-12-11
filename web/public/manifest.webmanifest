@@ -4,8 +4,8 @@
   "description": "Rust-first control plane, universal multi-CLI agent runtime, AST knowledge graph, skills registry, and reproducible experiment lab.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0E121D",
-  "theme_color": "#0E121D",
+  "background_color": "#1e1e2e",
+  "theme_color": "#1e1e2e",
   "icons": [
     {
       "src": "/icons/icon-72x72.png",

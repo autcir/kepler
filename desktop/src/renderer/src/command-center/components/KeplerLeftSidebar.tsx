@@ -39,7 +39,7 @@ import type {
   Task,
   UserPublic,
 } from '../../../../shared/commandCenter';
-import keplerSymbol from '../../assets/kepler/symbol-small.svg';
+import { KeplerMarkSmall } from '../KeplerBrand';
 import {
   formatRelativeTime,
   type WorkspaceGroup,
@@ -513,7 +513,7 @@ export function KeplerLeftSidebar({
             title={`Kepler · ${organizationName} · Central Brain`}
             aria-label="Kepler Central Brain"
           >
-            <img width="18" height="18" src={keplerSymbol} alt="" />
+            <KeplerMarkSmall size={18} />
           </button>
 
           <button

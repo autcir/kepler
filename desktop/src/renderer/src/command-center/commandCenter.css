@@ -64,6 +64,38 @@
 
 :root,
 [data-cc-theme='dark'],
+[data-cc-theme='catppuccin-mocha'] {
+  color-scheme: dark;
+  --cc-bg: #1e1e2e;
+  --cc-surface: #181825;
+  --cc-surface-2: #313244;
+  --cc-surface-hover: #3b3d52;
+  --cc-border: rgba(205, 214, 244, 0.1);
+  --cc-border-strong: rgba(205, 214, 244, 0.19);
+  --cc-text: #cdd6f4;
+  --cc-text-2: #bac2de;
+  --cc-text-3: #9da4be;
+  --cc-accent: #cba6f7;
+  --cc-accent-solid: #b48ef0;
+  --cc-accent-hover: #a277e8;
+  --cc-accent-subtle: rgba(203, 166, 247, 0.14);
+  --cc-primary-fg: #11111b;
+  --cc-ok: #a6e3a1;
+  --cc-ok-subtle: rgba(166, 227, 161, 0.13);
+  --cc-warn: #f9e2af;
+  --cc-warn-subtle: rgba(249, 226, 175, 0.13);
+  --cc-danger: #f38ba8;
+  --cc-danger-subtle: rgba(243, 139, 168, 0.14);
+  --cc-term-bg: #11111b;
+  --cc-term-bar: #181825;
+  --cc-term-surface: #313244;
+  --cc-term-text: #cdd6f4;
+  --cc-term-muted: #9da4be;
+  --cc-font-sans: 'Plus Jakarta Sans', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --cc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Antigravity Carbon stays selectable; the root defaults to Catppuccin Mocha. */
 [data-cc-theme='antigravity-dark'] {
   color-scheme: dark;
   --cc-bg: #232530;
@@ -255,37 +287,6 @@
   --cc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-/* Catppuccin Mocha */
-[data-cc-theme='catppuccin-mocha'] {
-  color-scheme: dark;
-  --cc-bg: #1e1e2e;
-  --cc-surface: #181825;
-  --cc-surface-2: #313244;
-  --cc-surface-hover: #3b3d52;
-  --cc-border: rgba(205, 214, 244, 0.1);
-  --cc-border-strong: rgba(205, 214, 244, 0.19);
-  --cc-text: #cdd6f4;
-  --cc-text-2: #bac2de;
-  --cc-text-3: #9da4be;
-  --cc-accent: #cba6f7;
-  --cc-accent-solid: #b48ef0;
-  --cc-accent-hover: #a277e8;
-  --cc-accent-subtle: rgba(203, 166, 247, 0.14);
-  --cc-primary-fg: #11111b;
-  --cc-ok: #a6e3a1;
-  --cc-ok-subtle: rgba(166, 227, 161, 0.13);
-  --cc-warn: #f9e2af;
-  --cc-warn-subtle: rgba(249, 226, 175, 0.13);
-  --cc-danger: #f38ba8;
-  --cc-danger-subtle: rgba(243, 139, 168, 0.14);
-  --cc-term-bg: #11111b;
-  --cc-term-bar: #181825;
-  --cc-term-surface: #313244;
-  --cc-term-text: #cdd6f4;
-  --cc-term-muted: #9da4be;
-  --cc-font-sans: 'Plus Jakarta Sans', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --cc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
 
 /* Catppuccin Latte */
 [data-cc-theme='catppuccin-latte'] {

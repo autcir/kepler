@@ -75,6 +75,8 @@ module.exports = {
     'licenses/GPL-3.0.txt',
     'src/renderer/src/assets/fonts/Inter-OFL.txt',
     'src/renderer/src/assets/fonts/GeistMono-OFL.txt',
+    'src/renderer/src/assets/fonts/PlusJakartaSans-OFL.txt',
+    'src/renderer/src/assets/fonts/JetBrainsMono-OFL.txt',
   ].map((from) => ({ from, to: `licenses/${from.split('/').pop()}` }))
     // This build's id, outside app.asar so a running yoji can see that another build replaced it (src/main/bundle.ts).
     .concat({ from: 'out/main/build-id', to: 'build-id' }, { from: 'out/vdo-tools', to: 'vdo-tools' })

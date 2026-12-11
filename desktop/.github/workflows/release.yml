@@ -61,7 +61,7 @@ jobs:
           app=dist/mac-arm64/Kepler.app
           release_id=$(node -p "require('./scripts/buildConfig.cjs').RELEASE_APP_ID")
           test -f "$app/Contents/Resources/app-update.yml"
-          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt VDO_TERMINAL_LICENSES.txt LGPL-3.0.txt GPL-3.0.txt Inter-OFL.txt GeistMono-OFL.txt; do
+          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt VDO_TERMINAL_LICENSES.txt LGPL-3.0.txt GPL-3.0.txt Inter-OFL.txt GeistMono-OFL.txt PlusJakartaSans-OFL.txt JetBrainsMono-OFL.txt; do
             test -s "$app/Contents/Resources/licenses/$f" || { echo "::error::$app is missing licenses/$f (yoji › Acknowledgements)."; exit 1; }
           done
           test -s "$app/Contents/Resources/backend/node_modules/@esbuild/darwin-arm64/bin/esbuild" || { echo "::error::$app is missing the setup backend (scripts/backendKit.mjs)."; exit 1; }
@@ -124,7 +124,7 @@ jobs:
       - name: Verify
         run: |
           res=dist/win-unpacked/resources
-          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt VDO_TERMINAL_LICENSES.txt LGPL-3.0.txt GPL-3.0.txt Inter-OFL.txt GeistMono-OFL.txt; do
+          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt VDO_TERMINAL_LICENSES.txt LGPL-3.0.txt GPL-3.0.txt Inter-OFL.txt GeistMono-OFL.txt PlusJakartaSans-OFL.txt JetBrainsMono-OFL.txt; do
             test -s "$res/licenses/$f" || { echo "::error::$res is missing licenses/$f (yoji › Acknowledgements)."; exit 1; }
           done
           test ! -e "$res/app-update.yml" || { echo "::error::The unsigned Windows preview must not update itself."; exit 1; }
@@ -183,7 +183,7 @@ jobs:
       - name: Verify
         run: |
           res=dist/linux-unpacked/resources
-          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt VDO_TERMINAL_LICENSES.txt LGPL-3.0.txt GPL-3.0.txt Inter-OFL.txt GeistMono-OFL.txt; do
+          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt VDO_TERMINAL_LICENSES.txt LGPL-3.0.txt GPL-3.0.txt Inter-OFL.txt GeistMono-OFL.txt PlusJakartaSans-OFL.txt JetBrainsMono-OFL.txt; do
             test -s "$res/licenses/$f" || { echo "::error::$res is missing licenses/$f (yoji › Acknowledgements)."; exit 1; }
           done
           node scripts/fuses.mjs dist/linux-unpacked/kepler

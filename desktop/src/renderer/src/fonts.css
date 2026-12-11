@@ -1,6 +1,7 @@
 /* Bundled locally (SIL Open Font License, see the *-OFL.txt files). Nothing loads from the network.
-   Inter skips the arrows and keyboard symbols (⌘ ⇧ ⌃ → ↵ ⌫), so they come from the system font,
-   exactly as they do in the signed-off mockup, whose web-font subset doesn't include them. */
+   Plus Jakarta Sans is the interface face, JetBrains Mono the code face. Inter and Geist Mono stay
+   as fallbacks for the older surfaces that still name them. Inter skips the arrows and keyboard
+   symbols (⌘ ⇧ ⌃ → ↵ ⌫), so they come from the system font. */
 @font-face {
   font-family: 'Inter';
   src: url('./assets/fonts/InterVariable.woff2') format('woff2');
@@ -15,4 +16,18 @@
   font-weight: 100 900;
   font-style: normal;
   font-display: block;
+}
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  src: url('./assets/fonts/PlusJakartaSans.woff2') format('woff2');
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('./assets/fonts/JetBrainsMono.woff2') format('woff2');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
 }
