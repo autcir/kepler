@@ -1,6 +1,6 @@
 # 0012: The Brain is the home, the Orchestrator is the only registry
 
-- **Status:** Accepted
+- **Status:** Superseded by 0013 for the home and the navigation order
 - **Date:** 2026-12-11
 
 ## Context
