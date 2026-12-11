@@ -155,6 +155,8 @@ async fn run_agent(args: &[String]) -> Result<()> {
                 } else {
                     TerminalMode::Pipe
                 },
+                // `kepler agents run --prompt` is a one-shot command: it must not wait for stdin.
+                close_stdin: true,
             },
         })
         .await?;
