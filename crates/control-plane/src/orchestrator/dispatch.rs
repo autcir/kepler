@@ -18,9 +18,16 @@ use uuid::Uuid;
 
 use super::orders::Order;
 use super::review::{parse_verdict, review_prompt, reviewer_launch, reviewer_name, ReviewVerdict};
+use crate::agents::AgentRegistration;
 use crate::error::ApiError;
 use crate::state::AppState;
+use crate::swarm::attempts;
 use crate::swarm::models::{may_complete, CompletionGate};
+use crate::teams::{member_for_order, reviewer_member, OrderRef, TeamMember};
+
+/// How long a task attempt holds its lease. A renewal loop is the next step: until it exists, the
+/// lease is one hour, longer than the task timeout, so a live worker never loses its own task.
+const ATTEMPT_LEASE_SECS: i64 = 3600;
 
 /// The CLI that runs a `model:` line: the segment before the first slash names the runtime, the
 /// rest is the model id the CLI receives. Some CLIs want a provider inside the id too, so their
@@ -65,6 +72,28 @@ pub fn launch_for_order(order: &Order) -> Result<AgentLaunch, String> {
     launch_for_model(&order.model)
 }
 
+/// The launch of a registered agent: runtime, command, args, env and model come from the pool row,
+/// not from the order's `model:` string. That is what makes the registry drive the work.
+pub fn launch_for_registration(registration: &AgentRegistration) -> AgentLaunch {
+    AgentLaunch {
+        runtime: registration.runtime.clone(),
+        command: registration.command.clone(),
+        base_args: registration.args.clone(),
+        model: registration.model.clone(),
+        fallbacks: Vec::new(),
+        timeout_secs: Some(900),
+        env: registration.env.clone(),
+    }
+}
+
+/// The readable name of a launch, recorded on the attempt and on the review row.
+pub fn launch_label(launch: &AgentLaunch) -> String {
+    match launch.model.as_deref().map(str::trim) {
+        Some(model) if !model.is_empty() => format!("{}/{model}", launch.runtime),
+        _ => format!("{}/default", launch.runtime),
+    }
+}
+
 /// The readable part of a task: the stem of its first file, so `src/greet.rs` becomes `greet`.
 fn task_name(order: &Order) -> String {
     order
@@ -81,8 +110,18 @@ fn task_name(order: &Order) -> String {
 /// Builds the plan and refuses it before any work starts: duplicate task names, overlapping
 /// perimeters in the same wave, unknown runtimes and orders without a check are rejected here.
 pub fn plan_for_orders(goal: &str, orders: &[Order]) -> Result<SwarmPlan, String> {
+    plan_for_orders_with_launches(goal, orders, &[])
+}
+
+/// The same plan, with a launch already resolved from the pinned roster. A `Some` hint wins over
+/// the order's `runtime/model` string; `None` keeps the string as the fallback.
+pub fn plan_for_orders_with_launches(
+    goal: &str,
+    orders: &[Order],
+    hints: &[Option<AgentLaunch>],
+) -> Result<SwarmPlan, String> {
     let mut tasks = Vec::with_capacity(orders.len());
-    for order in orders {
+    for (index, order) in orders.iter().enumerate() {
         if order.kind.trim() == "review" {
             return Err(
                 "A review order is not needed: every order is reviewed after its worker."
@@ -95,12 +134,16 @@ pub fn plan_for_orders(goal: &str, orders: &[Order]) -> Result<SwarmPlan, String
                 order.goal
             ));
         }
+        let launch = match hints.get(index).and_then(Option::as_ref) {
+            Some(launch) => launch.clone(),
+            None => launch_for_order(order)?,
+        };
         tasks.push(PlannedTask {
             id: task_name(order),
             prompt: order.mandate(),
             owned_paths: order.files.clone(),
             depends_on: Vec::new(),
-            launch: Some(launch_for_order(order)?),
+            launch: Some(launch),
             verify: order.verify.clone(),
             read_only: false,
         });
@@ -167,6 +210,48 @@ pub struct DispatchedTask {
     pub agent: String,
 }
 
+/// Everything the background half needs for one task: the row it writes, the plan id the engine
+/// reports under, the order for the review, the launch that ran it and the attempt it opened.
+struct Assignment {
+    dispatched: DispatchedTask,
+    plan_id: String,
+    order: Order,
+    worker: AgentLaunch,
+    attempt_id: Option<Uuid>,
+}
+
+/// The worker of an order, resolved from the run's pinned roster. `None` means the roster, the
+/// member or the registration is missing, and the order's `runtime/model` string is the fallback.
+async fn resolve_worker(
+    state: &AppState,
+    members: &[TeamMember],
+    order: &Order,
+) -> Option<(Uuid, AgentLaunch)> {
+    let order_ref = OrderRef {
+        agent_id: order.agent_id,
+        role: order.role.as_deref(),
+    };
+    let member = member_for_order(members, &order_ref)?;
+    let registration = state.agents.get(member.agent_id).await.ok().flatten()?;
+    if !registration.enabled {
+        tracing::warn!(agent = %registration.id, "the roster names a disabled agent");
+        return None;
+    }
+    Some((member.id, launch_for_registration(&registration)))
+}
+
+/// The reviewer of the pinned version. `None` keeps today's behaviour: `KEPLER_REVIEW_MODEL`, or
+/// the worker itself when that variable is unset.
+async fn resolve_reviewer(state: &AppState, members: &[TeamMember]) -> Option<(Uuid, AgentLaunch)> {
+    let member = reviewer_member(members)?;
+    let registration = state.agents.get(member.agent_id).await.ok().flatten()?;
+    if !registration.enabled {
+        tracing::warn!(agent = %registration.id, "the roster names a disabled reviewer");
+        return None;
+    }
+    Some((member.id, launch_for_registration(&registration)))
+}
+
 /// Creates one task per order, starts the workers in the background and returns immediately.
 /// The outcome lands on each task, on the evidence and review tables and on the run event stream.
 pub async fn dispatch_run(
@@ -182,7 +267,28 @@ pub async fn dispatch_run(
         .ok_or_else(|| ApiError::validation("Run not found"))?;
     let organization = organization_id(state, run_id).await?;
     let root = repository_root(state, run.project_id).await?;
-    let plan = plan_for_orders(&run.goal, &orders).map_err(ApiError::validation)?;
+
+    // The roster of the version this run pinned at creation. A later version never reaches it.
+    let members = match run.team_version_id {
+        Some(version_id) => state
+            .teams
+            .members(version_id)
+            .await
+            .map_err(ApiError::internal)?,
+        None => Vec::new(),
+    };
+
+    let mut hints: Vec<Option<AgentLaunch>> = Vec::with_capacity(orders.len());
+    for order in &orders {
+        hints.push(
+            resolve_worker(state, &members, order)
+                .await
+                .map(|(_, launch)| launch),
+        );
+    }
+
+    let plan =
+        plan_for_orders_with_launches(&run.goal, &orders, &hints).map_err(ApiError::validation)?;
 
     let plan_ids: Vec<String> = plan.tasks.iter().map(|task| task.id.clone()).collect();
     let mut spawned = Vec::with_capacity(orders.len());
@@ -199,6 +305,32 @@ pub async fn dispatch_run(
             )
             .await
             .map_err(ApiError::internal)?;
+        let worker = plan.tasks[index]
+            .launch
+            .clone()
+            .ok_or_else(|| ApiError::internal("the plan lost the launch of a task"))?;
+
+        // The attempt opens before the worker starts. TODO: renew the lease on an interval while
+        // the worker runs; until then the lease is longer than the task timeout.
+        let attempt_id = match attempts::start_attempt(
+            &state.db,
+            task.id,
+            Some(&launch_label(&worker)),
+            ATTEMPT_LEASE_SECS,
+        )
+        .await
+        {
+            Ok(Some(attempt)) => Some(attempt.id),
+            Ok(None) => {
+                tracing::warn!(task = %task.id, "another attempt already holds this task's lease");
+                None
+            }
+            Err(error) => {
+                tracing::warn!(%error, task = %task.id, "failed to open the task attempt");
+                None
+            }
+        };
+
         let record = DispatchedTask {
             task_id: task.id,
             order_index: index,
@@ -206,7 +338,13 @@ pub async fn dispatch_run(
             agent: task.agent,
         };
         spawned.push(record.clone());
-        assignments.push((record, plan_ids[index].clone(), order.clone()));
+        assignments.push(Assignment {
+            dispatched: record,
+            plan_id: plan_ids[index].clone(),
+            order: order.clone(),
+            worker,
+            attempt_id,
+        });
     }
 
     state
@@ -216,12 +354,8 @@ pub async fn dispatch_run(
         .map_err(ApiError::internal)?;
 
     let worktrees = worktree_root(run_id)?;
-    let worker = plan
-        .tasks
-        .first()
-        .and_then(|task| task.launch.clone())
-        .ok_or_else(|| ApiError::validation("No order to dispatch."))?;
     let review_model = std::env::var("KEPLER_REVIEW_MODEL").ok();
+    let reviewer = resolve_reviewer(state, &members).await;
     let state = state.clone();
     tokio::spawn(async move {
         run_workers(
@@ -232,7 +366,7 @@ pub async fn dispatch_run(
             assignments,
             root,
             worktrees,
-            worker,
+            reviewer,
             review_model,
         )
         .await;
@@ -247,12 +381,17 @@ async fn run_workers(
     run_id: Uuid,
     organization: Uuid,
     plan: SwarmPlan,
-    tasks: Vec<(DispatchedTask, String, Order)>,
+    tasks: Vec<Assignment>,
     root: String,
     worktrees: PathBuf,
-    worker: AgentLaunch,
+    reviewer: Option<(Uuid, AgentLaunch)>,
     review_model: Option<String>,
 ) {
+    let Some(worker) = plan.tasks.first().and_then(|task| task.launch.clone()) else {
+        tracing::warn!(%run_id, "dispatch received a plan with no task");
+        finish_run(&state, run_id, true, &[], None).await;
+        return;
+    };
     let parallel = std::env::var("KEPLER_DISPATCH_PARALLEL")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
@@ -316,10 +455,10 @@ async fn run_workers(
                 .map(|task| (task.task_id.clone(), task))
                 .collect();
             let mut failed = !report.conflicts.is_empty();
-            for (dispatched, plan_id, order) in &tasks {
-                let Some(result) = by_name.get(plan_id) else {
+            for assignment in &tasks {
+                let Some(result) = by_name.get(&assignment.plan_id) else {
                     let message = "the engine returned no report for this task".to_string();
-                    record_failure(&state, run_id, dispatched, &message).await;
+                    record_failure(&state, run_id, assignment, &message).await;
                     failed = true;
                     continue;
                 };
@@ -327,11 +466,11 @@ async fn run_workers(
                     &state,
                     run_id,
                     organization,
-                    dispatched,
-                    order,
+                    assignment,
                     result,
                     &root,
                     &worktrees,
+                    reviewer.as_ref(),
                     review_model.as_deref(),
                 )
                 .await;
@@ -344,8 +483,8 @@ async fn run_workers(
         }
         Err(error) => {
             let message = error.to_string();
-            for (dispatched, _, _) in &tasks {
-                record_failure(&state, run_id, dispatched, &message).await;
+            for assignment in &tasks {
+                record_failure(&state, run_id, assignment, &message).await;
             }
             true
         }
@@ -359,19 +498,21 @@ async fn finalize_task(
     state: &AppState,
     run_id: Uuid,
     organization: Uuid,
-    dispatched: &DispatchedTask,
-    order: &Order,
+    assignment: &Assignment,
     result: &TaskReport,
     repo: &str,
     worktrees: &Path,
+    reviewer: Option<&(Uuid, AgentLaunch)>,
     review_model: Option<&str>,
 ) -> (bool, Option<f64>) {
+    let dispatched = &assignment.dispatched;
     if !result.succeeded() {
         let message = summary_for(result);
-        record_failure(state, run_id, dispatched, &message).await;
+        record_failure(state, run_id, assignment, &message).await;
         return (false, result.cost_usd);
     }
 
+    let order = &assignment.order;
     let verify_command = order.verify.clone().unwrap_or_default();
     let exit_code = result.verify_exit_code;
     let evidence_passed = exit_code == Some(0) && result.commit_sha.is_some();
@@ -397,8 +538,20 @@ async fn finalize_task(
         tracing::warn!(%error, task = %dispatched.task_id, "failed to record the evidence");
     }
 
-    let review = run_review(state, run_id, order, result, repo, worktrees, review_model).await;
+    let review = run_review(
+        state,
+        run_id,
+        order,
+        result,
+        repo,
+        worktrees,
+        &assignment.worker,
+        reviewer,
+        review_model,
+    )
+    .await;
     let verdict_text = if review.verdict.ok { "ok" } else { "fail" };
+    let reviewer_member_id = reviewer.map(|(member_id, _)| *member_id);
     if let Err(error) = state
         .swarm
         .create_review(
@@ -406,6 +559,7 @@ async fn finalize_task(
             dispatched.task_id,
             run_id,
             review.reviewer.clone(),
+            reviewer_member_id,
             verdict_text.to_string(),
             review.verdict.notes.join("\n"),
         )
@@ -436,7 +590,7 @@ async fn finalize_task(
         ));
     }
     let status = if done { "done" } else { "failed" };
-    record_status(state, run_id, dispatched, status, &summary, result).await;
+    record_status(state, run_id, assignment, status, &summary, result).await;
     (done, cost)
 }
 
@@ -448,6 +602,7 @@ struct ReviewOutcome {
 }
 
 /// Runs the cold review on the worker's branch. Any failure to review is a `FAIL`, never a pass.
+#[allow(clippy::too_many_arguments)]
 async fn run_review(
     state: &AppState,
     run_id: Uuid,
@@ -455,17 +610,19 @@ async fn run_review(
     result: &TaskReport,
     repo: &str,
     worktrees: &Path,
+    worker: &AgentLaunch,
+    reviewer: Option<&(Uuid, AgentLaunch)>,
     review_model: Option<&str>,
 ) -> ReviewOutcome {
-    let worker = match launch_for_order(order) {
-        Ok(launch) => launch,
-        Err(reason) => return failed_review("worker-runtime", reason),
+    let reviewer_process = match reviewer {
+        Some((_, launch)) => launch.clone(),
+        // No reviewer role in the pinned version: keep the old behaviour exactly.
+        None => match reviewer_launch(worker, review_model) {
+            Ok(launch) => launch,
+            Err(reason) => return failed_review("reviewer-runtime", reason),
+        },
     };
-    let reviewer = match reviewer_launch(&worker, review_model) {
-        Ok(launch) => launch,
-        Err(reason) => return failed_review("reviewer-runtime", reason),
-    };
-    let name = reviewer_name(&reviewer);
+    let name = reviewer_name(&reviewer_process);
 
     let Some(branch) = result.branch.as_deref() else {
         return failed_review(&name, "the worker produced no branch to review");
@@ -483,7 +640,7 @@ async fn run_review(
         prompt: review_prompt(order, &result.changed_files, &diff),
         owned_paths: Vec::new(),
         depends_on: Vec::new(),
-        launch: Some(reviewer.clone()),
+        launch: Some(reviewer_process.clone()),
         verify: None,
         read_only: true,
     };
@@ -493,7 +650,7 @@ async fn run_review(
         SwarmConfig {
             max_parallel: 1,
             base_ref: branch.to_string(),
-            worker: reviewer,
+            worker: reviewer_process,
             verify_command: None,
             max_retries: 0,
             silence_secs: Some(120),
@@ -570,16 +727,11 @@ fn summary_for(result: &TaskReport) -> String {
     }
 }
 
-async fn record_failure(
-    state: &AppState,
-    run_id: Uuid,
-    dispatched: &DispatchedTask,
-    summary: &str,
-) {
+async fn record_failure(state: &AppState, run_id: Uuid, assignment: &Assignment, summary: &str) {
     record_status(
         state,
         run_id,
-        dispatched,
+        assignment,
         "failed",
         summary,
         &TaskReport {
@@ -606,11 +758,12 @@ async fn record_failure(
 async fn record_status(
     state: &AppState,
     run_id: Uuid,
-    dispatched: &DispatchedTask,
+    assignment: &Assignment,
     status: &str,
     summary: &str,
     result: &TaskReport,
 ) {
+    let dispatched = &assignment.dispatched;
     if let Err(error) = state
         .swarm
         .update_task(
@@ -622,6 +775,17 @@ async fn record_status(
     {
         tracing::warn!(%error, task = %dispatched.task_id, status, "failed to record the task outcome");
     }
+
+    // The attempt records what the worker did: done when it succeeded, regardless of the review
+    // that follows, so the exit code on the attempt is the worker's.
+    if let Some(attempt_id) = assignment.attempt_id {
+        let outcome = if result.succeeded() { "done" } else { "failed" };
+        if let Err(error) = attempts::finish(&state.db, attempt_id, outcome, result.exit_code).await
+        {
+            tracing::warn!(%error, %attempt_id, "failed to close the task attempt");
+        }
+    }
+
     let _ = state
         .swarm
         .append_event(
@@ -680,6 +844,8 @@ mod tests {
                 .collect(),
             check: vec!["It exists.".to_string()],
             verify: Some("true".to_string()),
+            agent_id: None,
+            role: None,
         }
     }
 

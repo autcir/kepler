@@ -9,6 +9,12 @@ pub struct Project {
     pub organization_id: Uuid,
     pub name: String,
     pub created_at: DateTime<Utc>,
+    /// The owning team, present for every project created since migration 0017.
+    #[serde(default)]
+    pub team_id: Option<Uuid>,
+    /// The team's current version, present for every project created since migration 0017.
+    #[serde(default)]
+    pub team_version: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

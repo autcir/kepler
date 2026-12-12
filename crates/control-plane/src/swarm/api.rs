@@ -122,9 +122,21 @@ pub async fn create_run(
         return Err(ApiError::validation("Run goal cannot be empty"));
     }
 
+    // The run pins the team version it starts with; a later roster change never reaches it.
+    let version = state
+        .teams
+        .current_version(payload.project_id)
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(|| {
+            ApiError::validation(
+                "This project has no team version to pin: add its team before creating a run.",
+            )
+        })?;
+
     let run = state
         .swarm
-        .create_run(payload.project_id, payload.goal)
+        .create_run(payload.project_id, payload.goal, Some(version.id))
         .await
         .map_err(ApiError::internal)?;
 
@@ -134,7 +146,7 @@ pub async fn create_run(
             run.id,
             "system".to_string(),
             "run_created".to_string(),
-            json!({ "goal": run.goal }),
+            json!({ "goal": run.goal, "team_version_id": version.id, "team_version": version.version }),
         )
         .await
         .map_err(ApiError::internal)?;

@@ -11,7 +11,7 @@ use super::models::{
 };
 use super::scheduler;
 
-const RUN_COLUMNS: &str = "id, project_id, goal, status, current_round, created_at, updated_at";
+const RUN_COLUMNS: &str = "id, project_id, goal, status, current_round, team_version_id, budget_reserved_cents, created_at, updated_at";
 const TASK_COLUMNS: &str = "id, run_id, agent, title, status, depends_on, acceptance_criteria, result_summary, created_at, updated_at, priority";
 
 #[derive(Clone)]
@@ -30,7 +30,14 @@ impl SwarmStore {
         self.event_tx.subscribe()
     }
 
-    pub async fn create_run(&self, project_id: Uuid, goal: String) -> anyhow::Result<Run> {
+    /// Creates a run with the team version it pins. The caller resolves the project's current
+    /// version first; `None` is only possible for a project created before teams existed.
+    pub async fn create_run(
+        &self,
+        project_id: Uuid,
+        goal: String,
+        team_version_id: Option<Uuid>,
+    ) -> anyhow::Result<Run> {
         let now = Utc::now();
         let run = Run {
             id: Uuid::new_v4(),
@@ -38,18 +45,22 @@ impl SwarmStore {
             goal,
             status: "queued".into(),
             current_round: 1,
+            team_version_id,
+            budget_reserved_cents: 0,
             created_at: now,
             updated_at: now,
         };
 
         sqlx::query(
-            "INSERT INTO runs (id, project_id, goal, status, current_round, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO runs (id, project_id, goal, status, current_round, team_version_id, budget_reserved_cents, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(run.id)
         .bind(run.project_id)
         .bind(&run.goal)
         .bind(&run.status)
         .bind(run.current_round as i32)
+        .bind(run.team_version_id)
+        .bind(run.budget_reserved_cents)
         .bind(run.created_at)
         .bind(run.updated_at)
         .execute(&self.pool)
@@ -368,6 +379,7 @@ impl SwarmStore {
         task_id: Uuid,
         run_id: Uuid,
         reviewer: String,
+        reviewer_member_id: Option<Uuid>,
         verdict: String,
         notes: String,
     ) -> anyhow::Result<TaskReview> {
@@ -376,19 +388,21 @@ impl SwarmStore {
             task_id,
             run_id,
             reviewer,
+            reviewer_member_id,
             verdict,
             notes,
             created_at: Utc::now(),
         };
         sqlx::query(
-            "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, verdict, notes, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, reviewer_member_id, verdict, notes, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(review.id)
         .bind(organization_id)
         .bind(review.task_id)
         .bind(review.run_id)
         .bind(&review.reviewer)
+        .bind(review.reviewer_member_id)
         .bind(&review.verdict)
         .bind(&review.notes)
         .bind(review.created_at)
@@ -399,7 +413,7 @@ impl SwarmStore {
 
     pub async fn list_reviews(&self, task_id: Uuid) -> anyhow::Result<Vec<TaskReview>> {
         let rows = sqlx::query(
-            "SELECT id, task_id, run_id, reviewer, verdict, notes, created_at FROM task_reviews WHERE task_id = $1 ORDER BY created_at DESC",
+            "SELECT id, task_id, run_id, reviewer, reviewer_member_id, verdict, notes, created_at FROM task_reviews WHERE task_id = $1 ORDER BY created_at DESC",
         )
         .bind(task_id)
         .fetch_all(&self.pool)
@@ -411,9 +425,10 @@ impl SwarmStore {
                     task_id: row.try_get(1)?,
                     run_id: row.try_get(2)?,
                     reviewer: row.try_get(3)?,
-                    verdict: row.try_get(4)?,
-                    notes: row.try_get(5)?,
-                    created_at: row.try_get(6)?,
+                    reviewer_member_id: row.try_get(4)?,
+                    verdict: row.try_get(5)?,
+                    notes: row.try_get(6)?,
+                    created_at: row.try_get(7)?,
                 })
             })
             .collect()
@@ -532,8 +547,10 @@ fn map_run(row: sqlx::postgres::PgRow) -> anyhow::Result<Run> {
         goal: row.try_get(2)?,
         status: row.try_get(3)?,
         current_round: row.try_get::<i32, _>(4)? as u32,
-        created_at: row.try_get(5)?,
-        updated_at: row.try_get(6)?,
+        team_version_id: row.try_get(5)?,
+        budget_reserved_cents: row.try_get(6)?,
+        created_at: row.try_get(7)?,
+        updated_at: row.try_get(8)?,
     })
 }
 

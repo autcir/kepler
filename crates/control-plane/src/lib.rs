@@ -19,4 +19,5 @@ pub mod research;
 pub mod skills;
 pub mod state;
 pub mod swarm;
+pub mod teams;
 pub mod workflow;
