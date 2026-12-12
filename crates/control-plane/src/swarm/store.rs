@@ -459,6 +459,7 @@ impl SwarmStore {
         reviewer_member_id: Option<Uuid>,
         verdict: String,
         notes: String,
+        files: Vec<String>,
     ) -> anyhow::Result<TaskReview> {
         let review = TaskReview {
             id: Uuid::new_v4(),
@@ -468,11 +469,13 @@ impl SwarmStore {
             reviewer_member_id,
             verdict,
             notes,
+            files,
             created_at: Utc::now(),
         };
+        let files = serde_json::to_value(&review.files)?;
         sqlx::query(
-            "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, reviewer_member_id, verdict, notes, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, reviewer_member_id, verdict, notes, files, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(review.id)
         .bind(organization_id)
@@ -482,6 +485,7 @@ impl SwarmStore {
         .bind(review.reviewer_member_id)
         .bind(&review.verdict)
         .bind(&review.notes)
+        .bind(&files)
         .bind(review.created_at)
         .execute(&self.pool)
         .await?;
@@ -490,13 +494,14 @@ impl SwarmStore {
 
     pub async fn list_reviews(&self, task_id: Uuid) -> anyhow::Result<Vec<TaskReview>> {
         let rows = sqlx::query(
-            "SELECT id, task_id, run_id, reviewer, reviewer_member_id, verdict, notes, created_at FROM task_reviews WHERE task_id = $1 ORDER BY created_at DESC",
+            "SELECT id, task_id, run_id, reviewer, reviewer_member_id, verdict, notes, files, created_at FROM task_reviews WHERE task_id = $1 ORDER BY created_at DESC",
         )
         .bind(task_id)
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter()
             .map(|row| {
+                let files: serde_json::Value = row.try_get(7)?;
                 Ok(TaskReview {
                     id: row.try_get(0)?,
                     task_id: row.try_get(1)?,
@@ -505,7 +510,8 @@ impl SwarmStore {
                     reviewer_member_id: row.try_get(4)?,
                     verdict: row.try_get(5)?,
                     notes: row.try_get(6)?,
-                    created_at: row.try_get(7)?,
+                    files: serde_json::from_value(files)?,
+                    created_at: row.try_get(8)?,
                 })
             })
             .collect()

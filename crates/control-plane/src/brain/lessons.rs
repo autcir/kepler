@@ -295,12 +295,57 @@ mod tests {
             .await
             .expect("task");
 
+        let review_one = Uuid::new_v4();
+        let review_two = Uuid::new_v4();
+        let review_other = Uuid::new_v4();
+        let base = chrono::Utc::now();
+        let insert_review =
+            |id: Uuid, files: &[&str], created_at: chrono::DateTime<chrono::Utc>| {
+                let files = serde_json::json!(files);
+                sqlx::query(
+                "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, verdict, notes, files, created_at) VALUES ($1, $2, $3, $4, 'reviewer', 'fail', $5, $6, $7)",
+            )
+            .bind(id)
+            .bind(organization)
+            .bind(task_id)
+            .bind(run_id)
+            .bind(&note)
+            .bind(files)
+            .bind(created_at)
+            };
+        insert_review(
+            review_one,
+            &["src/agent.rs"],
+            base + chrono::Duration::milliseconds(1),
+        )
+        .execute(&pool)
+        .await
+        .expect("review one");
+        insert_review(
+            review_two,
+            &["src/agent.rs"],
+            base + chrono::Duration::milliseconds(2),
+        )
+        .execute(&pool)
+        .await
+        .expect("review two");
+        // A review of another file: it must count in the project denominator, not the file one.
+        insert_review(
+            review_other,
+            &["src/other.rs"],
+            base + chrono::Duration::milliseconds(3),
+        )
+        .execute(&pool)
+        .await
+        .expect("other review");
+
         let first = store
             .record_review_lessons(
                 project,
                 "claude_code/sonnet",
                 run_id,
                 task_id,
+                review_one,
                 std::slice::from_ref(&note),
             )
             .await
@@ -312,44 +357,49 @@ mod tests {
         assert_eq!(first[0].file_path, "src/agent.rs");
         assert_eq!(first[0].rule, "unwrap() on a missing lease");
 
+        // The same review processed again is one occurrence, not two.
+        let replay = store
+            .record_review_lessons(
+                project,
+                "claude_code/sonnet",
+                run_id,
+                task_id,
+                review_one,
+                std::slice::from_ref(&note),
+            )
+            .await
+            .expect("replayed lesson");
+        assert_eq!(replay.len(), 1);
+        assert_eq!(
+            replay[0].id, first[0].id,
+            "the same rule and file are one row"
+        );
+        assert_eq!(
+            replay[0].occurrences, 1,
+            "re-processing one review must not count it twice"
+        );
+        assert_eq!(replay[0].status, "draft", "a repeat never approves itself");
+
+        // A different review of the same failure is a new occurrence.
         let second = store
             .record_review_lessons(
                 project,
                 "claude_code/sonnet",
                 run_id,
                 task_id,
+                review_two,
                 std::slice::from_ref(&note),
             )
             .await
-            .expect("repeat lesson");
-        assert_eq!(second.len(), 1);
-        assert_eq!(
-            second[0].id, first[0].id,
-            "the same rule and file are one row"
-        );
+            .expect("second review");
+        assert_eq!(second[0].id, first[0].id);
         assert_eq!(second[0].occurrences, 2);
-        assert_eq!(second[0].status, "draft", "a repeat never approves itself");
 
         let drafts = store
             .list_lessons(project, Some("draft".to_string()))
             .await
             .expect("draft list");
         assert_eq!(drafts.len(), 1);
-
-        // One review inside the window before approval, and one after.
-        let review_before = Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, verdict, notes, created_at) VALUES ($1, $2, $3, $4, 'reviewer', 'fail', $5, $6)",
-        )
-        .bind(review_before)
-        .bind(organization)
-        .bind(task_id)
-        .bind(run_id)
-        .bind(&note)
-        .bind(first[0].created_at + chrono::Duration::milliseconds(1))
-        .execute(&pool)
-        .await
-        .expect("review before approval");
 
         sqlx::query("UPDATE lessons SET regression_test = 'cargo test -p kepler-control-plane' WHERE id = $1")
             .bind(first[0].id)
@@ -367,16 +417,16 @@ mod tests {
             .expect("lesson");
         assert_eq!(approved.status, "verified");
         assert!(approved.approved_at.is_some());
-        assert_eq!(approved.occurrences_at_approval, 2);
 
         let review_after = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, verdict, notes, created_at) VALUES ($1, $2, $3, $4, 'reviewer', 'ok', '', $5)",
+            "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, verdict, notes, files, created_at) VALUES ($1, $2, $3, $4, 'reviewer', 'ok', '', $5, $6)",
         )
         .bind(review_after)
         .bind(organization)
         .bind(task_id)
         .bind(run_id)
+        .bind(serde_json::json!(["src/agent.rs"]))
         .bind(approved.approved_at.expect("approved at") + chrono::Duration::milliseconds(1))
         .execute(&pool)
         .await
@@ -388,11 +438,26 @@ mod tests {
                 "claude_code/sonnet",
                 run_id,
                 task_id,
+                review_after,
                 std::slice::from_ref(&note),
             )
             .await
-            .expect("repeat after approval");
+            .expect("review after approval");
         assert_eq!(third[0].occurrences, 3, "a verified lesson keeps counting");
+
+        // Replaying a review that predates approval after approval must not move it to "after".
+        let replayed_after = store
+            .record_review_lessons(
+                project,
+                "claude_code/sonnet",
+                run_id,
+                task_id,
+                review_one,
+                std::slice::from_ref(&note),
+            )
+            .await
+            .expect("replay after approval");
+        assert_eq!(replayed_after[0].occurrences, 3);
 
         let effect = store
             .lesson_effect(first[0].id)
@@ -401,10 +466,42 @@ mod tests {
             .expect("lesson");
         assert_eq!(effect.occurrences_before_approval, 2);
         assert_eq!(effect.occurrences_after_approval, 1);
-        assert_eq!(effect.reviews_before_approval, 1);
+        assert_eq!(effect.reviews_before_approval, 3, "three project reviews");
         assert_eq!(effect.reviews_after_approval, 1);
-        assert_eq!(effect.failures_per_review_before, Some(2.0));
+        assert_eq!(effect.file_reviews_before_approval, 2);
+        assert_eq!(effect.file_reviews_after_approval, 1);
+        assert_eq!(effect.failures_per_review_before, Some(2.0 / 3.0));
         assert_eq!(effect.failures_per_review_after, Some(1.0));
+        assert_eq!(effect.failures_per_file_review_before, Some(1.0));
+        assert_eq!(effect.failures_per_file_review_after, Some(1.0));
+
+        // A review that failed before any code could be read is its own category.
+        let infra_review = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, verdict, notes, created_at) VALUES ($1, $2, $3, $4, 'reviewer', 'fail', 'the reviewer did not answer OK or FAIL', $5)",
+        )
+        .bind(infra_review)
+        .bind(organization)
+        .bind(task_id)
+        .bind(run_id)
+        .bind(base + chrono::Duration::milliseconds(4))
+        .execute(&pool)
+        .await
+        .expect("infra review");
+        let infra = store
+            .record_review_lessons(
+                project,
+                "claude_code/sonnet",
+                run_id,
+                task_id,
+                infra_review,
+                &["the reviewer did not answer OK or FAIL".to_string()],
+            )
+            .await
+            .expect("infra lesson");
+        assert_eq!(infra.len(), 1);
+        assert_eq!(infra[0].source, "review_infra");
+        assert_eq!(infra[0].file_path, "");
 
         sqlx::query("DELETE FROM task_reviews WHERE run_id = $1")
             .bind(run_id)

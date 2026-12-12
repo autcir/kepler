@@ -39,16 +39,19 @@ pub struct Lesson {
     pub rule: String,
     /// The file the rule is about; empty for a manual lesson or a review-level failure.
     pub file_path: String,
-    /// How many times the same `(file_path, rule)` has failed since the lesson was opened.
+    /// How many reviews have produced this same `(file_path, rule)` since the lesson was opened.
+    /// Derived from `lesson_occurrences`, so re-processing a review never counts it twice.
     pub occurrences: i32,
     pub last_seen_at: Option<DateTime<Utc>>,
     /// When a person verified the lesson. The effect metric splits on this instant.
     pub approved_at: Option<DateTime<Utc>>,
-    /// The counter frozen at approval, so the split survives later recurrences.
-    pub occurrences_at_approval: i32,
 }
 
 /// Whether a lesson holds: the same rule, per review, before and after a person approved it.
+///
+/// This is a frequency, not proof. A verified lesson does not change a worker's behaviour yet, so a
+/// fall after approval can be regression to the mean or a hand-written fix. The next step is to put
+/// the verified lessons in the mandate and compare against a control window.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct LessonEffect {
     pub lesson_id: Uuid,
@@ -60,11 +63,18 @@ pub struct LessonEffect {
     pub occurrences: i32,
     pub occurrences_before_approval: i32,
     pub occurrences_after_approval: i32,
+    /// Every review of the project in the window, whether it touched the file or not.
     pub reviews_before_approval: i64,
     pub reviews_after_approval: i64,
+    /// The reviews that actually touched the lesson's file. Empty file: zero, not scoped.
+    pub file_reviews_before_approval: i64,
+    pub file_reviews_after_approval: i64,
     /// `None` when no review has been recorded in the window, which is not the same as zero.
     pub failures_per_review_before: Option<f64>,
     pub failures_per_review_after: Option<f64>,
+    /// The same rate over the file-scoped denominator; `None` when the file is empty or unseen.
+    pub failures_per_file_review_before: Option<f64>,
+    pub failures_per_file_review_after: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]

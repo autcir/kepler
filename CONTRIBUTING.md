@@ -84,8 +84,12 @@ these conditions:
 - the full gate above is green in CI;
 - the diff was read line by line, and the pull request body carries a self-review note: what was
   checked, what was not, and what could still break;
-- auth, payments, migrations, deploy and dependency changes wait for a second person: put the diff
-  in an issue and do not merge until someone answers.
+- auth, payments, deploy and dependency changes wait for a second person: put the diff in an issue
+  and do not merge until someone answers.
+- a migration merges on the mechanical gate: the PostgreSQL 16 CI job applies every migration on an
+  empty database, and the pull request carries a migration note. A destructive migration (a drop, a
+  rewrite, a lossy type change) needs the owner's explicit yes. See
+  `docs/decisions/0019-migrations-gate.md`.
 
 When a second maintainer account exists, that account approves and merges. Nobody approves their own
 pull request. See `docs/decisions/0014-one-maintainer-merge-rule.md`.

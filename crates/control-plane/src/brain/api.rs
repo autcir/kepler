@@ -281,7 +281,12 @@ pub async fn update_lesson(
     Path(lesson_id): Path<Uuid>,
     Json(payload): Json<UpdateLessonPayload>,
 ) -> Result<Json<Lesson>, ApiError> {
-    guards::ensure_lesson_access(&state, &headers, lesson_id).await?;
+    let context = guards::ensure_lesson_access(&state, &headers, lesson_id).await?;
+    if !can_manage(context.role) {
+        return Err(ApiError::forbidden(
+            "Only an owner or an admin can verify or reject a lesson",
+        ));
+    }
 
     state
         .brain
@@ -298,7 +303,7 @@ pub async fn update_lesson(
     tag = "brain",
     params(("lesson_id" = Uuid, Path, description = "Lesson identifier")),
     responses(
-        (status = 200, description = "Whether the rule is failing less often, per review, before and after approval", body = LessonEffect),
+        (status = 200, description = "How often the rule recurs per review, before and after approval. A frequency, not proof: no verified lesson changes an agent yet", body = LessonEffect),
         (status = 401, description = "Unauthorized", body = ApiError),
         (status = 403, description = "Forbidden", body = ApiError),
         (status = 422, description = "Lesson not found", body = ApiError)

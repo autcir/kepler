@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -16,8 +16,8 @@ const ORGANIZATION_ENTRY_STATUSES: [&str; 4] = ["draft", "active", "superseded",
 
 const DECISION_COLUMNS: &str = "id, project_id, title, status, context, decision, consequences, alternatives, created_by, version, created_at, updated_at";
 const DECISION_COLUMNS_ALIASED: &str = "d.id, d.project_id, d.title, d.status, d.context, d.decision, d.consequences, d.alternatives, d.created_by, d.version, d.created_at, d.updated_at";
-const LESSON_COLUMNS: &str = "id, project_id, statement, evidence, root_cause, remediation, regression_test, status, version, reviewer, created_at, updated_at, source, rule, file_path, occurrences, last_seen_at, approved_at, occurrences_at_approval";
-const LESSON_COLUMNS_ALIASED: &str = "l.id, l.project_id, l.statement, l.evidence, l.root_cause, l.remediation, l.regression_test, l.status, l.version, l.reviewer, l.created_at, l.updated_at, l.source, l.rule, l.file_path, l.occurrences, l.last_seen_at, l.approved_at, l.occurrences_at_approval";
+const LESSON_COLUMNS: &str = "id, project_id, statement, evidence, root_cause, remediation, regression_test, status, version, reviewer, created_at, updated_at, source, rule, file_path, (SELECT count(*) FROM lesson_occurrences lo WHERE lo.lesson_id = lessons.id)::int AS occurrences, last_seen_at, approved_at";
+const LESSON_COLUMNS_ALIASED: &str = "l.id, l.project_id, l.statement, l.evidence, l.root_cause, l.remediation, l.regression_test, l.status, l.version, l.reviewer, l.created_at, l.updated_at, l.source, l.rule, l.file_path, (SELECT count(*) FROM lesson_occurrences lo WHERE lo.lesson_id = l.id)::int AS occurrences, l.last_seen_at, l.approved_at";
 const ORGANIZATION_ENTRY_COLUMNS: &str = "id, organization_id, project_id, kind, title, content, tags, status, version, supersedes_id, created_by, created_at, updated_at";
 
 fn has_text(value: Option<&str>) -> bool {
@@ -164,11 +164,10 @@ impl BrainStore {
             occurrences: 0,
             last_seen_at: None,
             approved_at: None,
-            occurrences_at_approval: 0,
         };
 
         sqlx::query(
-            "INSERT INTO lessons (id, project_id, statement, evidence, root_cause, remediation, regression_test, status, version, reviewer, source, rule, file_path, occurrences, last_seen_at, approved_at, occurrences_at_approval, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'manual', '', '', 0, NULL, NULL, 0, $11, $12)",
+            "INSERT INTO lessons (id, project_id, statement, evidence, root_cause, remediation, regression_test, status, version, reviewer, source, rule, file_path, last_seen_at, approved_at, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'manual', '', '', NULL, NULL, $11, $12)",
         )
         .bind(lesson.id)
         .bind(lesson.project_id)
@@ -188,94 +187,134 @@ impl BrainStore {
         Ok(lesson)
     }
 
-    /// Writes one `draft` lesson per distinct failure in a failed cold review, or bumps the
-    /// counter of the draft a previous review already opened for the same `(file, rule)`.
+    /// Writes one `draft` lesson per distinct failure in a failed cold review, and records the
+    /// review that produced each draft.
+    ///
+    /// The occurrence table is keyed by `(lesson, review)`, so re-processing the same review is a
+    /// no-op. A review that failed before any code could be read is `review_infra`: same pipeline,
+    /// distinct category, no file to blame.
     ///
     /// The notes are untrusted: `lessons::drafts_from_review` cleans and caps them, and nothing
     /// here promotes a lesson. Only a person can verify it, and only a verified lesson is
     /// returned by the Brain search.
+    #[allow(clippy::too_many_arguments)] // The store boundary mirrors the review it records.
     pub async fn record_review_lessons(
         &self,
         project_id: Uuid,
         reviewer: &str,
         run_id: Uuid,
         task_id: Uuid,
+        review_id: Uuid,
         notes: &[String],
     ) -> anyhow::Result<Vec<Lesson>> {
         let drafts = super::lessons::drafts_from_review(notes, reviewer, run_id, task_id);
-        let sql = format!(
-            "INSERT INTO lessons (id, project_id, statement, evidence, root_cause, remediation, regression_test, status, version, reviewer, source, rule, file_path, occurrences, last_seen_at, approved_at, occurrences_at_approval, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, NULL, 'draft', 1, NULL, 'review', $7, $8, 1, now(), NULL, 0, now(), now()) \
-             ON CONFLICT (project_id, file_path, rule) WHERE source = 'review' \
-             DO UPDATE SET occurrences = lessons.occurrences + 1, last_seen_at = now(), evidence = EXCLUDED.evidence, updated_at = now() \
-             RETURNING {LESSON_COLUMNS}"
-        );
-        let mut saved = Vec::with_capacity(drafts.len());
+        let mut tx = self.pool.begin().await?;
+        let mut ids = Vec::with_capacity(drafts.len());
         for draft in drafts {
-            let row = sqlx::query(&sql)
-                .bind(Uuid::new_v4())
-                .bind(project_id)
-                .bind(&draft.statement)
-                .bind(&draft.evidence)
-                .bind(&draft.root_cause)
-                .bind(&draft.remediation)
-                .bind(&draft.rule)
-                .bind(&draft.file_path)
-                .fetch_one(&self.pool)
-                .await?;
-            saved.push(map_lesson(row)?);
+            let source = if draft.file_path.is_empty() {
+                "review_infra"
+            } else {
+                "review"
+            };
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO lessons (id, project_id, statement, evidence, root_cause, remediation, regression_test, status, version, reviewer, source, rule, file_path, last_seen_at, approved_at, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, NULL, 'draft', 1, NULL, $7, $8, $9, now(), NULL, now(), now()) \
+                 ON CONFLICT (project_id, file_path, rule) WHERE source IN ('review', 'review_infra') \
+                 DO UPDATE SET last_seen_at = now(), evidence = EXCLUDED.evidence, updated_at = now() \
+                 RETURNING id",
+            )
+            .bind(Uuid::new_v4())
+            .bind(project_id)
+            .bind(&draft.statement)
+            .bind(&draft.evidence)
+            .bind(&draft.root_cause)
+            .bind(&draft.remediation)
+            .bind(source)
+            .bind(&draft.rule)
+            .bind(&draft.file_path)
+            .fetch_one(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO lesson_occurrences (lesson_id, task_review_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            )
+            .bind(id)
+            .bind(review_id)
+            .execute(&mut *tx)
+            .await?;
+            ids.push(id);
+        }
+        tx.commit().await?;
+
+        let mut saved = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(lesson) = self.get_lesson(id).await? {
+                saved.push(lesson);
+            }
         }
         Ok(saved)
     }
 
-    /// Whether the lesson holds: the same `(file, rule)` count per review, before and after a
-    /// person approved it. The review count is the denominator, so a quiet week does not look
-    /// like learning.
+    /// Whether the lesson holds, read from the review instants: occurrences before and after
+    /// approval, and the same count per review. Two denominators are reported because "all project
+    /// reviews" is diluted by work on other files, and "reviews that touched the file" is the
+    /// sharper question.
+    ///
+    /// This is a frequency, not proof. Until the verified lessons reach a worker's mandate, a drop
+    /// can be regression to the mean or a fix written by hand.
     pub async fn lesson_effect(&self, lesson_id: Uuid) -> anyhow::Result<Option<LessonEffect>> {
         let Some(lesson) = self.get_lesson(lesson_id).await? else {
             return Ok(None);
         };
 
-        let (reviews_before, reviews_after) = match lesson.approved_at {
-            Some(approved_at) => {
-                let before: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM task_reviews tr JOIN runs r ON r.id = tr.run_id WHERE r.project_id = $1 AND tr.created_at >= $2 AND tr.created_at < $3",
-                )
-                .bind(lesson.project_id)
-                .bind(lesson.created_at)
-                .bind(approved_at)
-                .fetch_one(&self.pool)
-                .await?;
-                let after: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM task_reviews tr JOIN runs r ON r.id = tr.run_id WHERE r.project_id = $1 AND tr.created_at >= $2",
-                )
-                .bind(lesson.project_id)
-                .bind(approved_at)
-                .fetch_one(&self.pool)
-                .await?;
-                (before, after)
-            }
-            None => {
-                let before: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM task_reviews tr JOIN runs r ON r.id = tr.run_id WHERE r.project_id = $1 AND tr.created_at >= $2",
-                )
-                .bind(lesson.project_id)
-                .bind(lesson.created_at)
-                .fetch_one(&self.pool)
-                .await?;
-                (before, 0)
-            }
-        };
+        // The window starts at the review that first produced the lesson, not at the row's
+        // `created_at`: the producing review must sit in the denominator too, otherwise the first
+        // occurrence is counted without a review to divide it by.
+        let first_seen: Option<DateTime<Utc>> = sqlx::query_scalar(
+            "SELECT min(tr.created_at) FROM lesson_occurrences lo JOIN task_reviews tr ON tr.id = lo.task_review_id WHERE lo.lesson_id = $1",
+        )
+        .bind(lesson.id)
+        .fetch_one(&self.pool)
+        .await?;
+        let window_start = first_seen.unwrap_or(lesson.created_at);
+        let split = lesson.approved_at.unwrap_or_else(Utc::now);
 
-        let (occurrences_before, occurrences_after) = if lesson.approved_at.is_some() {
-            (
-                lesson.occurrences_at_approval,
-                lesson.occurrences - lesson.occurrences_at_approval,
-            )
+        let (occurrences_before, occurrences_after): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE tr.created_at < $2)::bigint, count(*) FILTER (WHERE tr.created_at >= $2)::bigint \
+             FROM lesson_occurrences lo JOIN task_reviews tr ON tr.id = lo.task_review_id WHERE lo.lesson_id = $1",
+        )
+        .bind(lesson.id)
+        .bind(split)
+        .fetch_one(&self.pool)
+        .await?;
+
+        let (reviews_before, reviews_after): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE tr.created_at < $3)::bigint, count(*) FILTER (WHERE tr.created_at >= $3)::bigint \
+             FROM task_reviews tr JOIN runs r ON r.id = tr.run_id WHERE r.project_id = $1 AND tr.created_at >= $2",
+        )
+        .bind(lesson.project_id)
+        .bind(window_start)
+        .bind(split)
+        .fetch_one(&self.pool)
+        .await?;
+
+        let (file_reviews_before, file_reviews_after): (i64, i64) = if lesson.file_path.is_empty() {
+            (0, 0)
         } else {
-            (lesson.occurrences, 0)
+            sqlx::query_as(
+                "SELECT count(*) FILTER (WHERE tr.created_at < $4)::bigint, count(*) FILTER (WHERE tr.created_at >= $4)::bigint \
+                 FROM task_reviews tr JOIN runs r ON r.id = tr.run_id \
+                 WHERE r.project_id = $1 AND tr.created_at >= $2 AND tr.files ? $3",
+            )
+            .bind(lesson.project_id)
+            .bind(window_start)
+            .bind(&lesson.file_path)
+            .bind(split)
+            .fetch_one(&self.pool)
+            .await?
         };
 
+        let before = i32::try_from(occurrences_before).unwrap_or(i32::MAX);
+        let after = i32::try_from(occurrences_after).unwrap_or(i32::MAX);
         Ok(Some(LessonEffect {
             lesson_id: lesson.id,
             project_id: lesson.project_id,
@@ -284,13 +323,27 @@ impl BrainStore {
             status: lesson.status.clone(),
             approved_at: lesson.approved_at,
             occurrences: lesson.occurrences,
-            occurrences_before_approval: occurrences_before.max(0),
-            occurrences_after_approval: occurrences_after.max(0),
+            occurrences_before_approval: before,
+            occurrences_after_approval: after,
             reviews_before_approval: reviews_before,
             reviews_after_approval: reviews_after,
-            failures_per_review_before: rate(occurrences_before.max(0), reviews_before),
+            file_reviews_before_approval: file_reviews_before,
+            file_reviews_after_approval: file_reviews_after,
+            failures_per_review_before: rate(before, reviews_before),
             failures_per_review_after: if lesson.approved_at.is_some() {
-                rate(occurrences_after.max(0), reviews_after)
+                rate(after, reviews_after)
+            } else {
+                None
+            },
+            failures_per_file_review_before: if lesson.file_path.is_empty() {
+                None
+            } else {
+                rate(before, file_reviews_before)
+            },
+            failures_per_file_review_after: if lesson.approved_at.is_some()
+                && !lesson.file_path.is_empty()
+            {
+                rate(after, file_reviews_after)
             } else {
                 None
             },
@@ -357,11 +410,10 @@ impl BrainStore {
         }
 
         let now = Utc::now();
-        // Approval freezes the counter: the effect metric must survive later recurrences.
+        // Approval records the instant the metric splits on; the occurrence rows are never altered.
         sqlx::query(
             "UPDATE lessons SET status = $1, reviewer = COALESCE($2, reviewer), \
              approved_at = CASE WHEN $1 = 'verified' THEN COALESCE(approved_at, $3) ELSE approved_at END, \
-             occurrences_at_approval = CASE WHEN $1 = 'verified' AND approved_at IS NULL THEN occurrences ELSE occurrences_at_approval END, \
              updated_at = $3 WHERE id = $4",
         )
         .bind(&status)
@@ -723,7 +775,6 @@ fn map_lesson(row: sqlx::postgres::PgRow) -> anyhow::Result<Lesson> {
         occurrences: row.try_get(15)?,
         last_seen_at: row.try_get(16)?,
         approved_at: row.try_get(17)?,
-        occurrences_at_approval: row.try_get(18)?,
     })
 }
 

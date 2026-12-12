@@ -1862,7 +1862,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Whether the rule is failing less often, per review, before and after approval",
+            "description": "How often the rule recurs per review, before and after approval. A frequency, not proof: no verified lesson changes an agent yet",
             "content": {
               "application/json": {
                 "schema": {
@@ -7180,8 +7180,7 @@
           "source",
           "rule",
           "file_path",
-          "occurrences",
-          "occurrences_at_approval"
+          "occurrences"
         ],
         "properties": {
           "approved_at": {
@@ -7217,12 +7216,7 @@
           "occurrences": {
             "type": "integer",
             "format": "int32",
-            "description": "How many times the same `(file_path, rule)` has failed since the lesson was opened."
-          },
-          "occurrences_at_approval": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The counter frozen at approval, so the split survives later recurrences."
+            "description": "How many reviews have produced this same `(file_path, rule)` since the lesson was opened.\nDerived from `lesson_occurrences`, so re-processing a review never counts it twice."
           },
           "project_id": {
             "type": "string",
@@ -7273,7 +7267,7 @@
       },
       "LessonEffect": {
         "type": "object",
-        "description": "Whether a lesson holds: the same rule, per review, before and after a person approved it.",
+        "description": "Whether a lesson holds: the same rule, per review, before and after a person approved it.\n\nThis is a frequency, not proof. A verified lesson does not change a worker's behaviour yet, so a\nfall after approval can be regression to the mean or a hand-written fix. The next step is to put\nthe verified lessons in the mandate and compare against a control window.",
         "required": [
           "lesson_id",
           "project_id",
@@ -7284,7 +7278,9 @@
           "occurrences_before_approval",
           "occurrences_after_approval",
           "reviews_before_approval",
-          "reviews_after_approval"
+          "reviews_after_approval",
+          "file_reviews_before_approval",
+          "file_reviews_after_approval"
         ],
         "properties": {
           "approved_at": {
@@ -7293,6 +7289,21 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "failures_per_file_review_after": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "failures_per_file_review_before": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The same rate over the file-scoped denominator; `None` when the file is empty or unseen."
           },
           "failures_per_review_after": {
             "type": [
@@ -7311,6 +7322,15 @@
           },
           "file_path": {
             "type": "string"
+          },
+          "file_reviews_after_approval": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "file_reviews_before_approval": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The reviews that actually touched the lesson's file. Empty file: zero, not scoped."
           },
           "lesson_id": {
             "type": "string",
@@ -7338,7 +7358,8 @@
           },
           "reviews_before_approval": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Every review of the project in the window, whether it touched the file or not."
           },
           "rule": {
             "type": "string"
@@ -8378,12 +8399,20 @@
           "reviewer",
           "verdict",
           "notes",
+          "files",
           "created_at"
         ],
         "properties": {
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The files the worker changed, as the reviewer saw them. The lesson effect uses this to count\nreviews that actually touched a lesson's file."
           },
           "id": {
             "type": "string",
