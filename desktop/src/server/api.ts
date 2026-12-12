@@ -57,6 +57,7 @@ import { AutonomousGovernorDaemon } from './autonomous/daemon';
 import { createHerdrFabricRouter } from './autonomous/herdrRouter';
 import { ingestWebhookPortfolioSignal } from './autonomous/portfolioMonitor';
 import { createBrainRouter } from './brain/router';
+import { controlPlaneConfig, searchProjectBrain } from './controlPlane';
 import { createWorkflowRouter } from './workflows/router';
 import { createGovernorRouter } from './governor/router';
 import { createPhase9Router } from './intelligence/router';
@@ -2858,6 +2859,30 @@ export function createApiRouter(
 
   router.get('/audit-logs/verify', requirePerm('audit:read', 'audit'), (_req, res) => {
     res.json(store.verifyAuditChain());
+  });
+
+  // Phase 8 — Project brain, read from the Rust control plane (the local JSON brain is not this path).
+  // Without KEPLER_CONTROL_PLANE_URL and KEPLER_DESKTOP_CREDENTIAL the route answers 501: the desktop
+  // keeps its local routes unchanged, but this one has no local fallback.
+  router.get('/brain/project/:projectId', requirePerm('read', 'brain'), async (req: AuthedRequest, res) => {
+    if (!controlPlaneConfig()) {
+      res.status(501).json({ error: 'control plane not configured' });
+      return;
+    }
+    const projectId = paramStr(req.params.projectId);
+    if (!projectId) {
+      res.status(400).json({ error: 'projectId is required' });
+      return;
+    }
+    try {
+      const result = await searchProjectBrain(projectId, str(req.query.q));
+      res.json(result);
+    } catch (error) {
+      // searchProjectBrain never puts the credential or the token in a message.
+      res.status(502).json({
+        error: error instanceof Error ? error.message : 'control plane request failed',
+      });
+    }
   });
 
   // Phase 8 — Central Brain, 12 Engineering Verticals, Structured Memory & Model Router

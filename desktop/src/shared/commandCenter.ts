@@ -2025,3 +2025,43 @@ export interface HerdrRoutingRecommendation {
   rationale?: string;
   reason?: string;
 }
+
+/**
+ * The project brain as the Rust control plane returns it
+ * (`GET /api/v1/projects/{project_id}/brain/search`, `crates/control-plane/src/brain/models.rs`).
+ * snake_case on purpose: the desktop renders what Rust serialized, it does not rename the fields.
+ */
+export interface ProjectBrainDecision {
+  id: string;
+  project_id: string;
+  title: string;
+  status: string;
+  context: string;
+  decision: string;
+  consequences: string;
+  alternatives: string;
+  created_by: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectBrainLesson {
+  id: string;
+  project_id: string;
+  statement: string;
+  evidence: string;
+  root_cause: string;
+  remediation: string;
+  regression_test: string | null;
+  status: string;
+  version: number;
+  reviewer: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectBrainSearchResult {
+  decisions: ProjectBrainDecision[];
+  lessons: ProjectBrainLesson[];
+}

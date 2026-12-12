@@ -77,6 +77,7 @@ import type {
   PortfolioReadinessReport,
   PortfolioSignal,
   Project,
+  ProjectBrainSearchResult,
   ProjectContextBundle,
   ProjectIntelligenceIndex,
   Repository,
@@ -405,6 +406,11 @@ export const api = {
   getBrainContext: (projectId?: string) =>
     request<{ context: ProjectContextBundle }>(
       projectId ? `/brain/context?projectId=${encodeURIComponent(projectId)}` : '/brain/context',
+    ),
+  /** The project brain from the Rust control plane, not the local JSON store. */
+  getProjectBrain: (projectId: string, query = '') =>
+    request<ProjectBrainSearchResult>(
+      `/brain/project/${encodeURIComponent(projectId)}${query ? `?q=${encodeURIComponent(query)}` : ''}`,
     ),
   getBrainSessions: () => request<{ sessions: BrainSession[] }>('/brain/sessions'),
   createBrainSession: (body: { title?: string; projectId?: string }) =>
