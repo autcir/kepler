@@ -33,6 +33,38 @@ pub struct Lesson {
     pub reviewer: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// `manual` for a person, `review` for the recorder of a failed cold review.
+    pub source: String,
+    /// The normalized rule a reviewer failure states; empty for a manual lesson.
+    pub rule: String,
+    /// The file the rule is about; empty for a manual lesson or a review-level failure.
+    pub file_path: String,
+    /// How many times the same `(file_path, rule)` has failed since the lesson was opened.
+    pub occurrences: i32,
+    pub last_seen_at: Option<DateTime<Utc>>,
+    /// When a person verified the lesson. The effect metric splits on this instant.
+    pub approved_at: Option<DateTime<Utc>>,
+    /// The counter frozen at approval, so the split survives later recurrences.
+    pub occurrences_at_approval: i32,
+}
+
+/// Whether a lesson holds: the same rule, per review, before and after a person approved it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct LessonEffect {
+    pub lesson_id: Uuid,
+    pub project_id: Uuid,
+    pub rule: String,
+    pub file_path: String,
+    pub status: String,
+    pub approved_at: Option<DateTime<Utc>>,
+    pub occurrences: i32,
+    pub occurrences_before_approval: i32,
+    pub occurrences_after_approval: i32,
+    pub reviews_before_approval: i64,
+    pub reviews_after_approval: i64,
+    /// `None` when no review has been recorded in the window, which is not the same as zero.
+    pub failures_per_review_before: Option<f64>,
+    pub failures_per_review_after: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]

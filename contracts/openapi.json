@@ -1842,6 +1842,68 @@
         }
       }
     },
+    "/api/v1/lessons/{lesson_id}/effect": {
+      "get": {
+        "tags": [
+          "brain"
+        ],
+        "operationId": "lesson_effect",
+        "parameters": [
+          {
+            "name": "lesson_id",
+            "in": "path",
+            "description": "Lesson identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether the rule is failing less often, per review, before and after approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonEffect"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Lesson not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/organization-brain/{entry_id}": {
       "get": {
         "tags": [
@@ -7114,9 +7176,22 @@
           "status",
           "version",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "source",
+          "rule",
+          "file_path",
+          "occurrences",
+          "occurrences_at_approval"
         ],
         "properties": {
+          "approved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a person verified the lesson. The effect metric splits on this instant."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -7124,9 +7199,30 @@
           "evidence": {
             "type": "string"
           },
+          "file_path": {
+            "type": "string",
+            "description": "The file the rule is about; empty for a manual lesson or a review-level failure."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "occurrences": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many times the same `(file_path, rule)` has failed since the lesson was opened."
+          },
+          "occurrences_at_approval": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The counter frozen at approval, so the split survives later recurrences."
           },
           "project_id": {
             "type": "string",
@@ -7150,6 +7246,14 @@
           "root_cause": {
             "type": "string"
           },
+          "rule": {
+            "type": "string",
+            "description": "The normalized rule a reviewer failure states; empty for a manual lesson."
+          },
+          "source": {
+            "type": "string",
+            "description": "`manual` for a person, `review` for the recorder of a failed cold review."
+          },
           "statement": {
             "type": "string"
           },
@@ -7164,6 +7268,83 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "LessonEffect": {
+        "type": "object",
+        "description": "Whether a lesson holds: the same rule, per review, before and after a person approved it.",
+        "required": [
+          "lesson_id",
+          "project_id",
+          "rule",
+          "file_path",
+          "status",
+          "occurrences",
+          "occurrences_before_approval",
+          "occurrences_after_approval",
+          "reviews_before_approval",
+          "reviews_after_approval"
+        ],
+        "properties": {
+          "approved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failures_per_review_after": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "failures_per_review_before": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "`None` when no review has been recorded in the window, which is not the same as zero."
+          },
+          "file_path": {
+            "type": "string"
+          },
+          "lesson_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "occurrences": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "occurrences_after_approval": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "occurrences_before_approval": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reviews_after_approval": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reviews_before_approval": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
           }
         }
       },

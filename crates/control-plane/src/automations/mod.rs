@@ -93,7 +93,7 @@ impl AutomationStore {
 
         let id = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO automations (id, organization_id, name, kind, cron_expression, skill_slug, target_runtime, prompt, enabled) VALUES ($1, $2, 'daily-self-evolve', 'daily_self_evolve', '0 3 * * *', 'daily-self-evolve', 'generic_cli', 'Inspect recent runs, knowledge graph regressions, and test results; propose verified improvements.', TRUE) ON CONFLICT (organization_id, name) DO NOTHING",
+            "INSERT INTO automations (id, organization_id, name, kind, cron_expression, skill_slug, target_runtime, prompt, enabled) VALUES ($1, $2, 'daily-self-evolve', 'daily_self_evolve', '0 3 * * *', 'daily-self-evolve', 'generic_cli', 'Inspect recent runs, knowledge graph regressions, and test results; propose verified improvements.', FALSE) ON CONFLICT (organization_id, name) DO NOTHING",
         )
         .bind(id)
         .bind(organization_id)
