@@ -219,21 +219,21 @@ three of them change the schema.
 
 | # | Finding | Severity | Fix | Esito |
 |---|---|---|---|---|
-| T1 | The ERD creates `ORGANIZATION_BRAIN` and `PROJECT_BRAIN` as new tables | error | Use the existing three stores: `organization_brain_entries`, `decisions`/`lessons`, `memories`. Add `status`, `version`, `reviewer` to `memories` | resolved on `lavoro/team-brain`: migration `0019`, approved-only search, no new brain table |
-| T2 | `budget_limit` and `budget_reserved` are floats | error | Integer cents or `NUMERIC`. The existing `cost_usd: Option<f64>` is an estimate, not a gate | resolved on `lavoro/team-core`: `budget_limit_cents` in the roster, `budget_reserved_cents` on the run |
-| T3 | The target has no path from the Electron chat to Rust | gap | Add `POST /api/v1/desktop/session` and the loopback credential; today the app is Express and never calls Rust | resolved on `lavoro/team-edges`: session plus `GET /api/v1/projects/{id}/brain/search`, `501` when unconfigured |
-| T4 | The ERD let a project exist without a team (`PROJECT_TEAM` optional) | error | Required at creation; dispatch has no roster without it | resolved on `lavoro/team-core`: migration `0017`, team created with the project |
-| T5 | The durable queue is drawn as greenfield | nuance | `workflow_executions` already has `attempt`, `max_attempts`, `idempotency_key`, `next_run_at`, `approval_required`. The missing piece is task-level `task_attempts` with lease and heartbeat | resolved on `lavoro/team-core`: migration `0018`, `task_attempts` |
-| T6 | "LLM Providers" is drawn as a dependency of the control plane | error | The CLI runtime calls the provider; the control plane does not. Remove the node or put it behind the runtime | resolved by removing the node from the target, on this branch (`lavoro/team-diagram`); no client was written |
-| T7 | `TEAM_VERSION` pinned by the run | keep | Adopted in decision `0015`; it is the strongest part of the document | adopted, and `lavoro/team-core` implements the pin with `runs.team_version_id` |
+| T1 | The ERD creates `ORGANIZATION_BRAIN` and `PROJECT_BRAIN` as new tables | error | Use the existing three stores: `organization_brain_entries`, `decisions`/`lessons`, `memories`. Add `status`, `version`, `reviewer` to `memories` | resolved in `main` (PR #63): migration `0019`, approved-only search, no new brain table |
+| T2 | `budget_limit` and `budget_reserved` are floats | error | Integer cents or `NUMERIC`. The existing `cost_usd: Option<f64>` is an estimate, not a gate | resolved in `main` (PR #63): `budget_limit_cents` in the roster, `budget_reserved_cents` on the run |
+| T3 | The target has no path from the Electron chat to Rust | gap | Add `POST /api/v1/desktop/session` and the loopback credential; today the app is Express and never calls Rust | resolved in `main` (PR #63): session plus `GET /api/v1/projects/{id}/brain/search`, `501` when unconfigured |
+| T4 | The ERD let a project exist without a team (`PROJECT_TEAM` optional) | error | Required at creation; dispatch has no roster without it | resolved in `main` (PR #63): migration `0017`, team created with the project |
+| T5 | The durable queue is drawn as greenfield | nuance | `workflow_executions` already has `attempt`, `max_attempts`, `idempotency_key`, `next_run_at`, `approval_required`. The missing piece is task-level `task_attempts` with lease and heartbeat | resolved in `main` (PR #63): migration `0018`, `task_attempts` |
+| T6 | "LLM Providers" is drawn as a dependency of the control plane | error | The CLI runtime calls the provider; the control plane does not. Remove the node or put it behind the runtime | resolved by removing the node from the target, in `main` (PR #63); no client was written |
+| T7 | `TEAM_VERSION` pinned by the run | keep | Adopted in decision `0015`; it is the strongest part of the document | adopted, and `main` implements the pin with `runs.team_version_id` |
 
 T1 is the one that would quietly create a fourth memory system. T3 is the one that would make the
 target look reachable when it is not. T4 is the one that would let a project run without a team, which
 is exactly the state the document wants to end.
 
-On 12 December the six fixes are on branches and none is on `main`; the `Esito` column names the
-branch. T6 needed no code: the node leaves the target. The schema changes are `0017` and `0018` on
-`lavoro/team-core`, and `0019` on `lavoro/team-brain`.
+On 12 December the six fixes entered `main` with PR `#63` (merge `c146cdc`). T6 needed no code: the
+node leaves the target. The schema changes are `0017` and `0018` (teams, attempts) and `0019`
+(memory governance). The `Esito` column names the PR, not the branch, because the branches are gone.
 
 ## 9. What was not verified
 
@@ -246,11 +246,11 @@ branch. T6 needed no code: the node leaves the target. The schema changes are `0
 - The five diagrams of the target were not generated with `archify` yet; the original Mermaid blocks
   are source, not delivered diagrams.
 
-Still not executed when the corrections were written on 12 December:
+Still open after the merge:
 
 - The desktop app was not run in this round, so `Agents` in the sidebar, the `Teams` tab and the brain
-  search from Rust are reading verdicts on `lavoro/team-ui` and `lavoro/team-edges`.
-- The Postgres container was down, so migrations `0017`, `0018` and `0019` were not applied to a
-  database, neither up nor down.
+  search from Rust are supported by tests and typecheck, not by a session on screen.
+- Migrations `0017`, `0018` and `0019` were applied on a throwaway Postgres by the builders, not to the
+  kepler database, and never rolled back.
 - No row counts: teams, team versions, members, task attempts and approved memories are unmeasured.
 - No order was dispatched to a team member and no review was written by a named member.
