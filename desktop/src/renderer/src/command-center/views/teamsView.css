@@ -33,6 +33,24 @@
   min-width: 0;
 }
 
+.kp-team-item {
+  min-width: 0;
+}
+
+.kp-team-beam {
+  display: block;
+  min-width: 0;
+}
+
+.kp-team-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  color: var(--cc-text-2);
+  font-size: 11.5px;
+}
+
 /* A roster card is one step tighter than the library's default, to sit with Kepler's panels. */
 .kp-team-card .ui-crd__title {
   font-size: 13.5px;

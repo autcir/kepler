@@ -12,6 +12,8 @@ import type {
 } from '../../../../shared/commandCenter';
 import { api } from '../apiClient';
 import { sliceWithShowMore } from '../uiPrimitives';
+import { AgentFace } from '../components/AgentFace';
+import { useCommandCenterMode } from '../../affectui';
 import { EmptyStateCard, FilterChipBar, ListShowMore, SideSheet, StepStateBadge } from '../components/UiStates';
 
 interface AgentsRunsViewProps {
@@ -72,6 +74,7 @@ export function AgentsRunsView({
   const [runBranch, setRunBranch] = useState('');
   const [runSummary, setRunSummary] = useState('');
   const [busy, setBusy] = useState(false);
+  const themeMode = useCommandCenterMode();
 
   const filteredAgents = useMemo(() => {
     const q = agentQuery.trim().toLowerCase();
@@ -365,8 +368,21 @@ export function AgentsRunsView({
                           style={{ cursor: 'pointer', background: activeAgent?.id === a.id ? 'var(--cc-accent-subtle)' : undefined }}
                         >
                           <td>
-                            <div style={{ fontWeight: 500 }}>{a.name}</div>
-                            <div className="cc-row-meta">{a.type} · {a.model}</div>
+                            <div className="kp-agent-cell">
+                              <AgentFace
+                                id={a.id}
+                                name={a.name}
+                                status={a.status}
+                                size={30}
+                                shading="crisp"
+                                theme={themeMode}
+                                paused={a.status !== 'running'}
+                              />
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: 500 }}>{a.name}</div>
+                                <div className="cc-row-meta">{a.type} · {a.model}</div>
+                              </div>
+                            </div>
                           </td>
                           <td className="cc-mono">{a.provider}</td>
                           <td>
@@ -395,7 +411,12 @@ export function AgentsRunsView({
 
           <div className="cc-panel">
             <div className="cc-panel-head">
-              <h2 className="cc-panel-title">{activeAgent ? activeAgent.name : 'Agent Detail'}</h2>
+              <div className="kp-agent-cell">
+                {activeAgent ? (
+                  <AgentFace id={activeAgent.id} name={activeAgent.name} status={activeAgent.status} size={34} theme={themeMode} />
+                ) : null}
+                <h2 className="cc-panel-title">{activeAgent ? activeAgent.name : 'Agent Detail'}</h2>
+              </div>
               {activeAgent && (
                 <button
                   type="button"

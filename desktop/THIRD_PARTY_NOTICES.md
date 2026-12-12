@@ -98,7 +98,7 @@ These packages ship in the Mac app. The first table is every production dependen
 
 <!-- notices:start -->
 
-### Production dependencies (248)
+### Production dependencies (253)
 
 | Package | Version | License | Source |
 | --- | --- | --- | --- |
@@ -204,6 +204,8 @@ These packages ship in the Mac app. The first table is every production dependen
 | base64-js | 1.5.1 | MIT | <https://github.com/beatgammit/base64-js> |
 | bignumber.js | 9.3.1 | MIT | <https://github.com/MikeMcl/bignumber.js> |
 | body-parser | 2.4.0 | MIT | <https://github.com/expressjs/body-parser> |
+| border-beam | 1.4.1 | MIT | <https://github.com/Jakubantalik/Libraries.dev> |
+| bot-avatars | 0.2.2 | MIT | <https://github.com/Jakubantalik/Libraries.dev> |
 | buffer-equal-constant-time | 1.0.1 | BSD-3-Clause | <https://github.com/goinstant/buffer-equal-constant-time> |
 | builder-util-runtime | 9.7.0 | MIT | <https://github.com/electron-userland/electron-builder> |
 | bytes | 3.1.2 | MIT | <https://github.com/visionmedia/bytes.js> |
@@ -258,6 +260,7 @@ These packages ship in the Mac app. The first table is every production dependen
 | google-logging-utils | 1.1.3 | Apache-2.0 | <https://github.com/googleapis/google-cloud-node-core> |
 | gopd | 1.2.0 | MIT | <https://github.com/ljharb/gopd> |
 | graceful-fs | 4.2.11 | ISC | <https://github.com/isaacs/node-graceful-fs> |
+| has-flag | 4.0.0 | MIT | <https://github.com/sindresorhus/has-flag> |
 | has-symbols | 1.1.0 | MIT | <https://github.com/inspect-js/has-symbols> |
 | hasown | 2.0.4 | MIT | <https://github.com/inspect-js/hasOwn> |
 | heic-to | 1.6.7 | LGPL-3.0 | <https://github.com/hoppergee/heic-to> |
@@ -336,6 +339,8 @@ These packages ship in the Mac app. The first table is every production dependen
 | side-channel-weakmap | 1.0.2 | MIT | <https://github.com/ljharb/side-channel-weakmap> |
 | statuses | 2.0.2 | MIT | <https://github.com/jshttp/statuses> |
 | style-mod | 4.1.5 | MIT | <https://code.haverbeke.berlin/marijn/style-mod> |
+| supports-color | 7.2.0 | MIT | <https://github.com/chalk/supports-color> |
+| thinking-orbs | 0.3.2 | MIT | <https://github.com/Jakubantalik/Libraries.dev> |
 | tiny-typed-emitter | 2.1.0 | MIT | <https://github.com/binier/tiny-typed-emitter> |
 | toidentifier | 1.0.1 | MIT | <https://github.com/component/toidentifier> |
 | tsx | 4.23.15 | MIT | <https://github.com/privatenumber/tsx> |
