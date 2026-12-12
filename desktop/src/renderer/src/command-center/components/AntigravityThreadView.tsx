@@ -47,6 +47,8 @@ import {
   type ClientRichBrainTurn,
 } from '../apiClient';
 import { ErrorStateCard, StepStateBadge, ViewSkeleton } from './UiStates';
+import { ThinkingOrb } from 'thinking-orbs';
+import { useCommandCenterMode } from '../../affectui';
 
 export interface AntigravityThreadViewProps {
   loading?: boolean;
@@ -425,6 +427,7 @@ function ThinkingAndToolsAccordion({
   running?: boolean;
 }): ReactElement | null {
   const [expanded, setExpanded] = useState(Boolean(running));
+  const mode = useCommandCenterMode();
   if (!thinking && tools.length === 0) return null;
 
   const totalMs = tools.reduce((acc, t) => acc + (t.durationMs ?? 0), 0);
@@ -437,7 +440,7 @@ function ThinkingAndToolsAccordion({
         onClick={() => setExpanded((v) => !v)}
       >
         <div className="kp-ag-thought-left">
-          {running && <Loader2 size={12} className="kp-spin" style={{ color: 'var(--cc-accent)' }} />}
+          {running && <ThinkingOrb state="working" size={20} theme={mode} aria-hidden="true" />}
           <span>
             {running
               ? 'Working…'

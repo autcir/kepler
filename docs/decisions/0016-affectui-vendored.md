@@ -33,7 +33,8 @@ Tailwind, no animation library, no other imports. That makes option 3 cheap and 
    `.aui-scope`, and `theme.tsx` sets `data-theme` on that scope from `data-cc-mode` (the web build
    never sets it on `<html>`). A screen opts in by wrapping its content in `<AffectUiScope>`.
 5. Vendored files are not edited. Kepler's styling goes in `theme.css` or the view's stylesheet.
-6. No npm dependency and no Tailwind. The other nine libraries stay references, not installations.
+6. No npm dependency and no Tailwind for affectUI. (The owner later approved three separate
+   animation libraries as runtime dependencies; that is decision `0017`, not this one.)
 
 ## Consequences
 

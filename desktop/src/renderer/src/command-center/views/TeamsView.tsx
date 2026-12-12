@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { BorderBeam } from 'border-beam';
+import { ThinkingOrb } from 'thinking-orbs';
 import { ServerOff, ShieldQuestion, UserRound, Users, UsersRound } from 'lucide-react';
 import type { Agent, Project, TeamView } from '../../../../shared/commandCenter';
 import { ApiError, api } from '../apiClient';
 import {
   AffectUiScope,
-  Avatar,
   Badge,
   Card,
   CardContent,
@@ -15,8 +16,11 @@ import {
   SegmentedControl,
   Separator,
   Skeleton,
+  useCommandCenterMode,
 } from '../../affectui';
+import { AgentFace } from '../components/AgentFace';
 import { ErrorStateCard } from '../components/UiStates';
+import { agentFaceState } from '../agentFace';
 import {
   TEAM_ROLE_ORDER,
   countByRole,
@@ -50,6 +54,8 @@ export function TeamsView({ projects, agents }: TeamsViewProps): ReactElement {
     () => new Map(agents.map((agent) => [agent.id, agent.name] as const)),
     [agents],
   );
+  const agentsById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent] as const)), [agents]);
+  const mode = useCommandCenterMode();
 
   useEffect(() => {
     if (selectedProjectId && projects.some((project) => project.id === selectedProjectId)) return;
@@ -233,12 +239,22 @@ export function TeamsView({ projects, agents }: TeamsViewProps): ReactElement {
                 <ul className="kp-team-grid">
                   {visible.map((member) => {
                     const name = agentNames.get(member.agent_id) || 'Unassigned agent';
-                    return (
-                      <Card as="li" className="kp-team-card" key={`${member.role}:${member.agent_id}:${member.vertical}`}>
+                    const agent = agentsById.get(member.agent_id);
+                    const live = agentFaceState(agent?.status) === 'working';
+                    const card = (
+                      <Card className="kp-team-card">
                         <CardHeader
                           title={name}
                           description={member.vertical || 'No vertical assigned'}
-                          icon={<Avatar kind="agent" name={name} seed={member.agent_id} size={40} shape="square" />}
+                          icon={
+                            <AgentFace
+                              id={member.agent_id || `unassigned:${member.role}:${member.vertical}`}
+                              name={name}
+                              status={agent?.status}
+                              size={40}
+                              theme={mode}
+                            />
+                          }
                           action={<Badge tone={roleTone(member.role)}>{roleLabel(member.role)}</Badge>}
                         />
                         <CardContent>
@@ -248,11 +264,34 @@ export function TeamsView({ projects, agents }: TeamsViewProps): ReactElement {
                           </dl>
                         </CardContent>
                         <CardFooter>
+                          {live ? (
+                            <span className="kp-team-live">
+                              <ThinkingOrb state="working" size={20} theme={mode} aria-hidden="true" />
+                              <span>Working now</span>
+                            </span>
+                          ) : null}
                           <span className="kp-team-agent-id cc-mono" title={member.agent_id}>
                             {member.agent_id || 'no agent id'}
                           </span>
                         </CardFooter>
                       </Card>
+                    );
+                    return (
+                      <li className="kp-team-item" key={`${member.role}:${member.agent_id}:${member.vertical}`}>
+                        {live ? (
+                          <BorderBeam
+                            className="kp-team-beam"
+                            size="pulse-inner"
+                            colorVariant="ocean"
+                            theme={mode}
+                            borderRadius={12}
+                          >
+                            {card}
+                          </BorderBeam>
+                        ) : (
+                          card
+                        )}
+                      </li>
                     );
                   })}
                 </ul>
