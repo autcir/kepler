@@ -6883,6 +6883,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <li>Project non ha un team: non esiste in Rust (domain.rs:7), e teamId compare solo in una fixture di test (workspaceLayout.test.ts:91)</li>
           <li>Il desktop non chiama il control plane: Express e JSON locale (commandCenterWorker.ts:42), quindi i gate Rust non sono nel percorso che usi</li>
           <li>Il dispatch Rust non legge la registry agenti: l&#39;ordine nomina runtime/modello (dispatch.rs:64)</li>
+          <li>Il percorso target (team, versioni, sessione desktop, memorie approvate) vive su rami di lavoro: finché non entrano in main, il BFF Express resta il backend che gira</li>
+          <li>Il control plane non chiama i provider LLM: li chiama il CLI runtime, quindi nel modello non c&#39;è un nodo LLM Providers</li>
         </ul>
       </div>
 
