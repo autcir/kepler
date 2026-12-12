@@ -18,6 +18,7 @@ decision that is replaced keeps its file and gains a `Superseded by` line.
 | [0011](0011-browser-is-a-permissioned-tool.md) | Accepted | The browser is a permissioned tool, not a default |
 | [0012](0012-brain-is-the-home.md) | Superseded by 0013 for the home | The Brain is the home; one Orchestrator owns agents and verticals |
 | [0013](0013-orchestrator-chat-is-the-home.md) | Accepted | The Orchestrator chat is the home; the Brain is its memory |
+| [0014](0014-one-maintainer-merge-rule.md) | Accepted | One maintainer merges their own pull request after a recorded self-review |
 
 
 Template:
