@@ -34,6 +34,9 @@ nft list table inet anydesk_guard         # richiede root
 systemctl show anydesk -p ExecStartPre    # la regola viene riapplicata a ogni avvio
 ```
 
+Il compose del database è anche su GitHub, nel repository privato `autcir/agent-swarm-stack`: se il
+file sparisce di nuovo dal disco, il container si ricrea da lì.
+
 ## 1. Executive summary
 
 Il PC ha una superficie d'attacco grande e un perimetro quasi tutto su localhost o LAN privata
@@ -47,7 +50,10 @@ Il PC ha una superficie d'attacco grande e un perimetro quasi tutto su localhost
    (vedi §0).
 2. **Nessun firewall vivo** — `nftables.service` è **disabled**, `/etc/nftables.conf` esiste (policy
    drop, solo ssh+icmp) ma non viene applicato. `ufw` attivo ma il ruleset non si legge senza root.
-   `ip_forward=1`. Il PC è raggiungibile su 28 porte, quasi tutte `0.0.0.0`.
+   `ip_forward=1`. L'11/12 il PC era raggiungibile su 28 porte, quasi tutte `0.0.0.0`; il 12/12,
+   a servizi di sviluppo spent, ne restano due (`0.0.0.0:7070` e `[::]:7070`, AnyDesk, ora
+   filtrate dalla regola di S-3) e nessun `sshd` in ascolto. Il buco K-1 resta: senza un firewall
+   vivo basta che un processo di sviluppo si metta in ascolto perché la porta sia raggiungibile.
 3. **AnyDesk 8.1.1 come root** su `0.0.0.0:7070` (TLS, `certificate required`). Processo root non
    visibile senza sudo. È la superficie remota più esterna del PC.
 4. **Docker.sock root:docker, `autcir` nel gruppo docker** → root via socket senza password.
@@ -123,12 +129,21 @@ openvidia sono locali, accettabili. Tailscale è il canale di gestione.
   viene applicato all'avvio. `nft list ruleset` e `iptables -L` richiedono root per la prova.
 - `ufw`: attivo, `ufw status` vuoto senza root. Non si vede se filtra davvero.
 - `net.ipv4.ip_forward=1`: il PC fa da router (probabilmente Tailscale/Docker).
-- `nftables.service` disabled + `ip_forward=1` + 28 listener `0.0.0.0`: **il perimetro è la LAN**.
+- `nftables.service` disabled + `ip_forward=1` + 28 listener `0.0.0.0` l'11/12 (due il 12/12, con
+  i servizi di sviluppo spent): **il perimetro è la LAN**.
 
 **Finding K-1 (alto).** Nessun firewall verificato. `/etc/nftables.conf` è scritto ma il servizio è
-disabled: il ruleset good non entra in piedi. Se il PC è su una LAN domestica o un VPS senza
+disabled: il ruleset buono non entra in piedi. Se il PC è su una LAN domestica o un VPS senza
 firewall a monte, ogni porta `0.0.0.0` è aperta. Fix: `systemctl enable --now nftables` con il
 ruleset esistente (o ufw con regole esplicite), poi `nft list ruleset` per prova.
+
+Stato al 12/12: `nftables.service` è ancora disabled e l'unica regola viva è `inet anydesk_guard`
+(S-3). Le porte `0.0.0.0` sono due, quindi il danno oggi è piccolo, ma il buco è di impianto: il
+prossimo `npm run dev` o `kepler-api` in ascolto su `0.0.0.0` è raggiungibile senza che nessuno
+decida niente. Non ho acceso `nftables.service` con `/etc/nftables.conf`: quel file è policy drop
+con solo ssh e icmp, e senza regole per `tailscale0`, loopback e le reti docker taglierebbe il
+traffico di Tailscale e dei container, con il rischio di restare fuori dalla macchina. Serve un
+ruleset scritto per questa macchina, provato interfaccia per interfaccia.
 
 **Sysctl** (buoni quasi tutti): `rp_filter=1`, `accept_redirects=0`, `randomize_va_space=2`,
 `dmesg_restrict=1`, `yama=1`, `unprivileged_bpf_disabled=2`.
