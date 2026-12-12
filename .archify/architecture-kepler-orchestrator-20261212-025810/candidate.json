@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Kepler: l'Orchestrator CEO, i team per progetto, gli agenti in sidebar",
+    "locale": "it",
+    "output": ".archify/architecture-kepler-orchestrator-20261212-025810/kepler-orchestrator.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/autcir/kepler.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "59ad2a690957680d6c2b35174e4c129aa904e2d7"
+    }
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    {
+      "id": "owner",
+      "type": "external",
+      "label": "Tu",
+      "sublabel": "l'ordine parte dalla chat",
+      "icon": "person"
+    },
+    {
+      "id": "chat",
+      "type": "frontend",
+      "label": "Chat · Orchestrator",
+      "sublabel": "CEO: sceglie il team e l'agente",
+      "tag": "la casa",
+      "emphasis": true,
+      "explanation": "La prima schermata è una conversazione: saluto, un composer, il selettore del modello. L'Orchestrator non è una pagina della sidebar, vive qui e da qui ordina il lavoro dei team.",
+      "sources": [
+        { "path": "docs/decisions/0013-orchestrator-chat-is-the-home.md", "line": 24, "end_line": 30 },
+        { "path": "desktop/src/renderer/src/command-center/CommandCenterApp.tsx", "line": 119, "label": "vista iniziale" },
+        { "path": "desktop/src/renderer/src/command-center/views/AntigravityComposer.tsx", "line": 1330, "end_line": 1340, "label": "Main Agent + verticali" }
+      ]
+    },
+    {
+      "id": "agents-sidebar",
+      "type": "frontend",
+      "label": "Sidebar · Agents",
+      "sublabel": "crei, configuri, verticalizzi",
+      "explanation": "Gli agenti si gestiscono qui e solo qui: roster, studio dell'agente, verticali, run. Non è il posto dove si decide chi lavora su un progetto.",
+      "sources": [
+        { "path": "desktop/src/renderer/src/command-center/views/AgentsHubView.tsx", "line": 42, "label": "tab del hub" }
+      ]
+    },
+    {
+      "id": "projects",
+      "type": "frontend",
+      "label": "Projects",
+      "sublabel": "un progetto possiede il suo team",
+      "sources": [
+        { "path": "desktop/src/renderer/src/command-center/CommandCenterApp.tsx", "line": 83 }
+      ]
+    },
+    {
+      "id": "team-registry",
+      "type": "backend",
+      "label": "Team registry",
+      "sublabel": "ruoli e roster, per progetto",
+      "tag": "da costruire",
+      "explanation": "Quello che l'Orchestrator gestisce è il team di un progetto, non il singolo agente: chi scrive, chi revisiona, chi guarda i costi. Oggi non esiste nel dominio: Project ha solo id, organizzazione e nome.",
+      "sources": [
+        { "path": "crates/control-plane/src/domain.rs", "line": 7, "end_line": 12, "label": "Project senza team" }
+      ]
+    },
+    {
+      "id": "agent-registry",
+      "type": "backend",
+      "label": "Agent registry",
+      "sublabel": "runtime, tool, modello",
+      "explanation": "Ogni agente registrato porta runtime, comando, argomenti, tool permessi e vietati, modello e se è abilitato. Dodici verticali predefinite coprono le specializzazioni.",
+      "sources": [
+        { "path": "crates/control-plane/src/agents/models.rs", "line": 12, "end_line": 29 },
+        { "path": "desktop/src/server/brain/verticals.ts", "line": 10, "end_line": 11, "label": "12 verticali" }
+      ]
+    },
+    {
+      "id": "dispatcher",
+      "type": "backend",
+      "label": "Control plane Rust",
+      "sublabel": "valida l'ordine, dispatcha",
+      "tag": "un solo dispatcher",
+      "explanation": "L'unico punto che trasforma un ordine in lavoro: validazione, dispatch, review del risultato, costi. Il desktop non dispatcha più quando il percorso Rust è vivo.",
+      "sources": [
+        { "path": "crates/control-plane/src/orchestrator/orders.rs", "line": 29, "end_line": 40 },
+        { "path": "crates/control-plane/src/orchestrator/dispatch.rs", "line": 172, "label": "dispatch_run" },
+        { "path": "crates/control-plane/src/orchestrator/review.rs", "line": 47, "label": "prompt di review" }
+      ]
+    },
+    {
+      "id": "swarm",
+      "type": "backend",
+      "label": "Swarm engine",
+      "sublabel": "piano, dipendenze, costi",
+      "sources": [
+        { "path": "crates/swarm-engine/src/plan.rs", "line": 28, "end_line": 31 },
+        { "path": "crates/swarm-engine/src/engine.rs", "line": 295, "label": "run" }
+      ]
+    },
+    {
+      "id": "runtimes",
+      "type": "external",
+      "label": "CLI runtime",
+      "sublabel": "Claude Code · Codex · Gemini CLI",
+      "explanation": "Gli agenti sono CLI vere: il control plane sceglie l'adattatore dal nome del runtime e lancia il processo. Nessun agente è simulato.",
+      "sources": [
+        { "path": "crates/control-plane/src/agents/runtime.rs", "line": 102, "label": "runtime_for" }
+      ]
+    },
+    {
+      "id": "brain",
+      "type": "database",
+      "label": "Brain",
+      "sublabel": "memoria: decisioni, lezioni, prove",
+      "explanation": "Non è una seconda porta d'ingresso: è la memoria che l'Orchestrator legge prima di decidere e in cui scrive quello che impara.",
+      "sources": [
+        { "path": "crates/control-plane/src/brain/models.rs", "line": 7, "end_line": 22 }
+      ]
+    },
+    {
+      "id": "db",
+      "type": "database",
+      "label": "Postgres kepler",
+      "sublabel": "progetti, ordini, run",
+      "sources": [
+        { "path": "crates/control-plane/src/state.rs", "line": 35, "label": "pool al database" }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Desktop · Electron",
+      "wraps": ["chat", "agents-sidebar", "projects"]
+    },
+    {
+      "kind": "security-group",
+      "label": "Control plane Rust",
+      "wraps": ["team-registry", "agent-registry", "dispatcher", "swarm"]
+    }
+  ],
+  "connections": [
+    { "id": "owner-orders", "from": "owner", "to": "chat", "label": "ordine", "variant": "emphasis" },
+    { "id": "chat-dispatches", "from": "chat", "to": "dispatcher", "label": "dispatch", "variant": "emphasis" },
+    { "id": "chat-picks-team", "from": "chat", "to": "team-registry", "label": "sceglie il team" },
+    { "id": "chat-reads-memory", "from": "chat", "to": "brain", "label": "memoria" },
+    { "id": "sidebar-creates", "from": "agents-sidebar", "to": "agent-registry", "label": "crea l'agente" },
+    { "id": "project-owns-team", "from": "projects", "to": "team-registry", "label": "un team per progetto" },
+    { "id": "team-recruits", "from": "team-registry", "to": "agent-registry", "label": "arruola" },
+    { "id": "dispatcher-plans", "from": "dispatcher", "to": "swarm", "label": "piano" },
+    { "id": "swarm-runs", "from": "swarm", "to": "runtimes", "label": "esegue" },
+    { "id": "runtime-reports", "from": "runtimes", "to": "dispatcher", "label": "prove e costi" },
+    { "id": "dispatcher-reports", "from": "dispatcher", "to": "chat", "label": "rapporto" },
+    { "id": "dispatcher-persists", "from": "dispatcher", "to": "db", "label": "stato" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Il modello",
+      "items": [
+        "La sidebar gestisce agenti: creazione, configurazione, verticali, run",
+        "L'Orchestrator sta nella chat e fa il CEO: compone il team, assegna il lavoro, decide chi rende",
+        "L'unità di gestione è il team di un progetto, non il singolo agente"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Cosa manca oggi nel codice",
+      "items": [
+        "NAV_ITEMS non ha Agents: la voce non esiste accanto a Projects (CommandCenterApp.tsx:79)",
+        "Orchestrator è una voce che rimanda a plugins con la sotto-vista verticals (CommandCenterApp.tsx:223)",
+        "Project in Rust non ha un team: il teamId compare solo nei dati finti del desktop (domain.rs:7)"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Il giro di un ordine",
+      "items": [
+        "La chat valida l'ordine e sceglie il team del progetto",
+        "Il control plane pianifica con lo swarm engine e lancia le CLI",
+        "Le prove tornano al control plane, che le revisiona e risponde nello stesso thread",
+        "Il Brain conserva decisioni e lezioni, il database conserva lo stato"
+      ]
+    }
+  ]
+}
