@@ -233,12 +233,17 @@ impl AutomationStore {
         status: &str,
         detail: Option<&str>,
     ) -> anyhow::Result<()> {
-        sqlx::query("UPDATE automations SET last_status = $2, last_result = $3 WHERE id = $1")
-            .bind(id)
-            .bind(status)
-            .bind(detail)
-            .execute(&self.pool)
-            .await?;
+        // An on-demand run never passed through `claim_due`, so the finish is also where
+        // `last_run_at` is written; for a scheduled run this only moves it by seconds.
+        sqlx::query(
+            "UPDATE automations SET last_run_at = $2, last_status = $3, last_result = $4 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(Utc::now())
+        .bind(status)
+        .bind(detail)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 }
@@ -793,6 +798,33 @@ mod tests {
         let (outcome, detail) = run_order(&pool, organization, "custom").await;
         assert_eq!(outcome, RunOutcome::Failed);
         assert!(detail.contains("no order is registered"), "{detail}");
+
+        // An on-demand run never passes through claim_due: the finish must still write last_run_at.
+        let on_demand = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO automations (id, organization_id, name, kind, cron_expression, target_runtime, prompt, enabled) VALUES ($1, $2, 'on-demand', 'knowledge_refresh', '0 3 * * *', 'generic_cli', 'x', FALSE)",
+        )
+        .bind(on_demand)
+        .bind(organization)
+        .execute(&pool)
+        .await
+        .expect("on-demand row");
+        let (outcome, detail) = run_order(&pool, organization, "knowledge_refresh").await;
+        store
+            .mark_ran(on_demand, outcome.as_str(), Some(&detail))
+            .await
+            .expect("mark on demand");
+        let row = store
+            .get(organization, on_demand)
+            .await
+            .expect("get")
+            .expect("row");
+        assert_eq!(row.last_status.as_deref(), Some("failed"));
+        assert!(
+            row.last_run_at.is_some(),
+            "an on-demand run records its instant"
+        );
+        assert_eq!(row.last_result.as_deref(), Some(detail.as_str()));
 
         sqlx::query("DELETE FROM automations WHERE organization_id = $1")
             .bind(organization)

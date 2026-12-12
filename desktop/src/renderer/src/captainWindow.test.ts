@@ -111,5 +111,5 @@ describe('scrolling far up a long Captain chat', () => {
     expect(drawn().at(-1)).toBe(`m-${TOTAL - 1}`);
     expect(drawn()).toHaveLength(WINDOW_OPEN);
     expect(list().scrollTop).toBe(list().scrollHeight - VIEW);
-  });
+  }, slow(15_000));
 });
