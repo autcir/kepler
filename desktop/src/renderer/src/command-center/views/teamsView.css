@@ -1,0 +1,92 @@
+/* Project Team: the roster cards, inside the affectUI scope (theme.css paints the tokens). */
+.kp-team {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cc-space-3);
+}
+
+.kp-team-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 12px;
+  color: var(--cc-text-3);
+}
+
+.kp-team-id {
+  font-family: var(--cc-font-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.kp-team-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--cc-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kp-team-card {
+  min-width: 0;
+}
+
+/* A roster card is one step tighter than the library's default, to sit with Kepler's panels. */
+.kp-team-card .ui-crd__title {
+  font-size: 13.5px;
+  line-height: 18px;
+}
+
+.kp-team-card .ui-crd__desc {
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.kp-team-facts {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.kp-team-facts dt {
+  color: var(--cc-text-3);
+}
+
+.kp-team-facts dd {
+  margin: 0;
+  color: var(--cc-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-team-agent-id {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-team-note {
+  max-width: 72ch;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--cc-text-3);
+}
+
+/* The loading stand-in keeps the grid it replaces, so nothing jumps when the roster arrives. */
+.kp-team-card.is-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--cc-border);
+  border-radius: var(--cc-radius-lg);
+  background: var(--cc-surface);
+}

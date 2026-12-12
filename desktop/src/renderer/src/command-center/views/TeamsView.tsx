@@ -1,37 +1,50 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Users } from 'lucide-react';
-import type { Agent, Project, TeamMemberRole, TeamView } from '../../../../shared/commandCenter';
+import { ServerOff, ShieldQuestion, UserRound, Users, UsersRound } from 'lucide-react';
+import type { Agent, Project, TeamView } from '../../../../shared/commandCenter';
 import { ApiError, api } from '../apiClient';
-import { EmptyStateCard, ErrorStateCard, ViewSkeleton } from '../components/UiStates';
+import {
+  AffectUiScope,
+  Avatar,
+  Badge,
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  EmptyState,
+  Loading,
+  SegmentedControl,
+  Separator,
+  Skeleton,
+} from '../../affectui';
+import { ErrorStateCard } from '../components/UiStates';
+import {
+  TEAM_ROLE_ORDER,
+  countByRole,
+  filterMembers,
+  formatBudgetCents,
+  roleLabel,
+  roleTone,
+  shownFilter,
+  sortMembers,
+  type RoleFilter,
+} from '../teamsRoster';
+import './teamsView.css';
 
 interface TeamsViewProps {
   projects: Project[];
   agents: Agent[];
 }
 
-const TEAM_ROLE_ORDER: readonly TeamMemberRole[] = ['coordinator', 'worker', 'reviewer', 'monitor'];
-
-function roleLabel(role: TeamMemberRole): string {
-  return role.charAt(0).toUpperCase() + role.slice(1);
-}
-
-function formatBudgetCents(cents: number): string {
-  const safe = Number.isFinite(cents) ? Math.trunc(cents) : 0;
-  const sign = safe < 0 ? '-' : '';
-  const absolute = Math.abs(safe);
-  const euros = Math.trunc(absolute / 100).toLocaleString('en-IE');
-  const remainder = String(absolute % 100).padStart(2, '0');
-  return `${sign}€${euros}.${remainder}`;
-}
-
+/** The registry a run pins: who coordinates, who works, who reviews, who watches. */
 export function TeamsView({ projects, agents }: TeamsViewProps): ReactElement {
   const [selectedProjectId, setSelectedProjectId] = useState(projects[0]?.id ?? '');
   const [teamView, setTeamView] = useState<TeamView | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(projects.length > 0);
   const [error, setError] = useState<string | null>(null);
   const [notConfigured, setNotConfigured] = useState(false);
   const [missingTeam, setMissingTeam] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
 
   const agentNames = useMemo(
     () => new Map(agents.map((agent) => [agent.id, agent.name] as const)),
@@ -42,6 +55,10 @@ export function TeamsView({ projects, agents }: TeamsViewProps): ReactElement {
     if (selectedProjectId && projects.some((project) => project.id === selectedProjectId)) return;
     setSelectedProjectId(projects[0]?.id ?? '');
   }, [projects, selectedProjectId]);
+
+  useEffect(() => {
+    setRoleFilter('all');
+  }, [selectedProjectId]);
 
   useEffect(() => {
     if (!selectedProjectId) {
@@ -88,6 +105,23 @@ export function TeamsView({ projects, agents }: TeamsViewProps): ReactElement {
 
   const retry = (): void => setReloadKey((key) => key + 1);
 
+  const roster = useMemo(() => sortMembers(teamView?.members ?? []), [teamView]);
+  const counts = useMemo(() => countByRole(roster), [roster]);
+  const filter = shownFilter(roleFilter, counts);
+  const visible = useMemo(() => filterMembers(roster, filter), [roster, filter]);
+
+  const filterOptions = [
+    { value: 'all' as RoleFilter, label: 'All', count: counts.all },
+    ...TEAM_ROLE_ORDER.map((role) => ({
+      value: role as RoleFilter,
+      label: roleLabel(role),
+      count: counts[role],
+      disabled: counts[role] === 0,
+    })),
+  ];
+
+  const showRoster = !loading && !error && !notConfigured && !missingTeam && roster.length > 0;
+
   return (
     <div className="cc-stack-md">
       <section className="cc-panel">
@@ -120,80 +154,116 @@ export function TeamsView({ projects, agents }: TeamsViewProps): ReactElement {
           </label>
         </div>
 
-        <div className="cc-panel-body cc-stack-sm">
-          {projects.length === 0 ? (
-            <EmptyStateCard
-              icon={<Users size={18} />}
-              title="No projects yet"
-              description="Create a project first: its team is created with the project."
-            />
-          ) : loading ? (
-            <ViewSkeleton shape="list" label="Loading project team" />
-          ) : notConfigured ? (
-            <EmptyStateCard
-              icon={<Users size={18} />}
-              title="Control plane not configured"
-              description="The local Kepler server cannot read the project team until a control plane is configured."
-            />
-          ) : missingTeam ? (
-            <EmptyStateCard
-              icon={<Users size={18} />}
-              title="No team for this project yet"
-              description="This project has no roster on the control plane. Create the team in the control plane to see its members here."
-            />
-          ) : error ? (
-            <ErrorStateCard message={error} onRetry={retry} />
-          ) : !teamView || teamView.members.length === 0 ? (
-            <EmptyStateCard
-              icon={<Users size={18} />}
-              title="This team has no members"
-              description="The team exists but its current version has an empty roster."
-            />
-          ) : (
-            <>
-              <div className="cc-row-meta" style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                <span>
-                  Team version <strong className="cc-num">v{teamView.team.current_version}</strong>
-                </span>
-                <span className="cc-mono">{teamView.team.id}</span>
-                <span className="cc-mono">{teamView.team.project_id}</span>
-              </div>
+        <div className="cc-panel-body">
+          <AffectUiScope className="kp-team">
+            {projects.length === 0 ? (
+              <EmptyState
+                bare
+                icon={<Users size={20} />}
+                title="No projects yet"
+                text="Create a project first: its team is created with the project."
+              />
+            ) : loading ? (
+              <Loading className="kp-team-grid" label="Loading the project team">
+                {[0, 1, 2, 3].map((key) => (
+                  <div key={key} className="kp-team-card is-skeleton">
+                    <Skeleton width={32} height={32} radius={8} />
+                    <Skeleton width="60%" height={13} />
+                    <Skeleton width="85%" height={11} />
+                    <Skeleton width="40%" height={11} />
+                  </div>
+                ))}
+              </Loading>
+            ) : notConfigured ? (
+              <EmptyState
+                bare
+                icon={<ServerOff size={20} />}
+                title="Control plane not configured"
+                text="The desktop cannot read the project team until KEPLER_CONTROL_PLANE_URL and KEPLER_DESKTOP_CREDENTIAL are set on the local server."
+              />
+            ) : missingTeam ? (
+              <EmptyState
+                bare
+                icon={<UsersRound size={20} />}
+                title="No team for this project yet"
+                text="This project has no roster on the control plane. Create the team there and its members show up here."
+              />
+            ) : error ? (
+              <ErrorStateCard message={error} onRetry={retry} />
+            ) : !teamView ? (
+              <EmptyState
+                bare
+                icon={<ShieldQuestion size={20} />}
+                title="Nothing to show"
+                text="The control plane answered with no team. Reload from the project selector."
+              />
+            ) : roster.length === 0 ? (
+              <EmptyState
+                bare
+                icon={<UserRound size={20} />}
+                title="This team has no members"
+                text="The team exists but its current version has an empty roster."
+              />
+            ) : null}
 
-              <div className="kp-table-wrap">
-                <table className="cc-table">
-                  <thead>
-                    <tr>
-                      <th>Agent</th>
-                      <th>Role</th>
-                      <th>Vertical</th>
-                      <th>Budget</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...teamView.members]
-                      .sort(
-                        (a, b) =>
-                          TEAM_ROLE_ORDER.indexOf(a.role) - TEAM_ROLE_ORDER.indexOf(b.role) ||
-                          a.agent_id.localeCompare(b.agent_id),
-                      )
-                      .map((member) => (
-                        <tr key={`${member.role}:${member.agent_id}:${member.vertical}`}>
-                          <td>
-                            <div style={{ fontWeight: 500 }}>
-                              {agentNames.get(member.agent_id) ?? (member.agent_id || 'Unassigned agent')}
-                            </div>
-                            <div className="cc-row-meta cc-mono">{member.agent_id}</div>
-                          </td>
-                          <td>{roleLabel(member.role)}</td>
-                          <td className="cc-mono">{member.vertical || '—'}</td>
-                          <td className="cc-mono">{formatBudgetCents(member.budget_limit_cents)}</td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
+            {showRoster && teamView && (
+              <>
+                <div className="kp-team-summary">
+                  <Badge tone="neutral" dot>
+                    Team v{teamView.team.current_version}
+                  </Badge>
+                  <span className="kp-team-id" title={teamView.team.id}>
+                    team {teamView.team.id}
+                  </span>
+                  <span className="kp-team-id" title={teamView.team.project_id}>
+                    project {teamView.team.project_id}
+                  </span>
+                </div>
+
+                <SegmentedControl
+                  aria-label="Filter the roster by role"
+                  size="sm"
+                  options={filterOptions}
+                  value={filter}
+                  onChange={setRoleFilter}
+                />
+
+                <Separator label={`Members · ${visible.length}`} />
+
+                <ul className="kp-team-grid">
+                  {visible.map((member) => {
+                    const name = agentNames.get(member.agent_id) || 'Unassigned agent';
+                    return (
+                      <Card as="li" className="kp-team-card" key={`${member.role}:${member.agent_id}:${member.vertical}`}>
+                        <CardHeader
+                          title={name}
+                          description={member.vertical || 'No vertical assigned'}
+                          icon={<Avatar kind="agent" name={name} seed={member.agent_id} size={40} shape="square" />}
+                          action={<Badge tone={roleTone(member.role)}>{roleLabel(member.role)}</Badge>}
+                        />
+                        <CardContent>
+                          <dl className="kp-team-facts">
+                            <dt>Budget</dt>
+                            <dd className="cc-mono">{formatBudgetCents(member.budget_limit_cents)}</dd>
+                          </dl>
+                        </CardContent>
+                        <CardFooter>
+                          <span className="kp-team-agent-id cc-mono" title={member.agent_id}>
+                            {member.agent_id || 'no agent id'}
+                          </span>
+                        </CardFooter>
+                      </Card>
+                    );
+                  })}
+                </ul>
+
+                <p className="kp-team-note">
+                  A run pins this version. Changing the roster writes a new version, and the orders already dispatched
+                  keep the one they started with.
+                </p>
+              </>
+            )}
+          </AffectUiScope>
         </div>
       </section>
     </div>

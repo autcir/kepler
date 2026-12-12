@@ -1,0 +1,56 @@
+/*
+ * Bridges affectUI's own tokens onto the Command Center's theme, so a vendored component wears the
+ * current Kepler theme instead of the library's light defaults. Everything is scoped to .aui-scope:
+ * nothing here can change a screen that does not opt in.
+ *
+ * affectUI switches its own light/dark defaults on [data-theme], which the web build never sets on
+ * <html>. AffectUiScope sets it on the scope itself, from the Command Center's data-cc-mode.
+ */
+.aui-scope {
+  --aui-font: var(--cc-font-sans);
+  --aui-font-mono: var(--cc-font-mono);
+
+  --aui-ink: var(--cc-text);
+  --aui-muted: var(--cc-text-3);
+  --aui-placeholder: var(--cc-text-3);
+  --aui-border: var(--cc-border);
+  --aui-border-strong: var(--cc-border-strong);
+  --aui-surface: var(--cc-surface);
+  --aui-subtle: var(--cc-bg);
+  --aui-focus: var(--cc-accent);
+
+  --aui-danger: var(--cc-danger);
+  --aui-danger-soft: var(--cc-danger-subtle);
+  --aui-success: var(--cc-ok);
+  --aui-success-soft: var(--cc-ok-subtle);
+  --aui-warning: var(--cc-warn);
+  --aui-warning-soft: var(--cc-warn-subtle);
+
+  --aui-radius-sm: 6px;
+  --aui-radius: 8px;
+  --aui-radius-lg: 12px;
+  --aui-ease: var(--cc-ease-standard);
+  --aui-shadow-card: 0 0 0 1px var(--cc-border);
+
+  color: var(--cc-text);
+  font-family: var(--cc-font-sans);
+}
+
+/* A card keeps the title bright and its lines quieter, as the panels around it do. */
+.aui-scope .ui-crd {
+  --ui-crd-ink: var(--cc-text-2);
+  --ui-crd-tray-selected: var(--cc-surface-2);
+  --ui-crd-faint: var(--cc-text-3);
+  --ui-crd-pad: 14px;
+}
+
+/* The skeleton's fill follows the theme instead of the library's fixed grey. */
+.aui-scope .ui-skl {
+  --ui-skl-fill: color-mix(in srgb, var(--cc-text) 8%, transparent);
+  --ui-skl-sheen: color-mix(in srgb, var(--cc-text) 6%, transparent);
+}
+
+/* An empty state inside a panel is only the message: the panel already draws the frame. */
+.aui-scope .ui-est[data-bare] {
+  padding-block: 24px;
+}
