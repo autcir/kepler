@@ -38,11 +38,21 @@ async fn main() {
                 }
             }
 
-            if let Ok(due) = recovery_state.automations.due_automations().await {
-                for auto in due {
-                    kepler_control_plane::automations::execute_automation(&recovery_state, &auto)
+            match recovery_state
+                .automations
+                .claim_due(chrono::Utc::now())
+                .await
+            {
+                Ok(due) => {
+                    for auto in due {
+                        kepler_control_plane::automations::execute_automation(
+                            &recovery_state,
+                            &auto,
+                        )
                         .await;
+                    }
                 }
+                Err(error) => tracing::warn!(%error, "failed to claim the due automations"),
             }
 
             tokio::time::sleep(Duration::from_secs(30)).await;
