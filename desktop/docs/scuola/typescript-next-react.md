@@ -636,7 +636,7 @@ Ogni controllo ha un codice. «Disponibile» vuol dire che si fa con strumenti g
 
 ## 7. Applicazione a er0s, in sola lettura
 
-Cartella letta: `/home/autcir/Work/er0s_harness/ui` (commit `26d98271`). Nessuna scrittura, nessuna build, nessun `tsc`. Solo `rg`, `awk`, `wc` e script Python che leggono i file. Prima ho letto `AGENTS.md`, `ui/AGENTS.md` e `ui/design-system/rules/design-system.md`: sono regole su colori e token, non toccano TypeScript, quindi non le conto come differenza.
+Cartella letta: `~/Work/er0s_harness/ui` (commit `26d98271`). Nessuna scrittura, nessuna build, nessun `tsc`. Solo `rg`, `awk`, `wc` e script Python che leggono i file. Prima ho letto `AGENTS.md`, `ui/AGENTS.md` e `ui/design-system/rules/design-system.md`: sono regole su colori e token, non toccano TypeScript, quindi non le conto come differenza.
 
 Dimensione del codice: 532 file di produzione, 110.946 righe, mediana 119 righe per file, 90° percentile 492. Test: 173 file, 1514 `it`/`test`.
 

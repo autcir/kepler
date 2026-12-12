@@ -33,7 +33,7 @@ endpoints were already present in this branch; missing API endpoints for
 the full mission flow are left listed rather than faked, per mandate.
 
 ## Proof
-`~/.cache/kepler-sera/prova.sh /home/autcir/.cache/wt/k-web-centro web`
+`~/.cache/kepler-sera/prova.sh ~/.cache/wt/k-web-centro web`
 → `PROVA VERDE` (typecheck + vite build green).
 
 Commit `7542c12` on `lavoro/k-web-centro` closes the merge.

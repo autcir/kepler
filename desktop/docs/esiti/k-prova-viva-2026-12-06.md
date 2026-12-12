@@ -27,7 +27,7 @@ Alla fine: pannelli chiusi e cartelle di `~/.vdo` tolte.
   La password del titolare sta in `~/.vdo/er0s-owner.pw` (creata da questa prova, permessi 600, mai stampata).
 - Server Kepler avviato dalla copia `~/.cache/wt-kepler/k-prova-viva` su `127.0.0.1:3917`
   (`HOST=127.0.0.1 PORT=3917 nice -n 19 node_modules/.bin/tsx server.ts`), log in
-  `/tmp/opencode/kepler-server.log`. Al momento della chiusura il processo che ascolta e il PID 2433847.
+  il log del server, fuori dal repo. Al momento della chiusura il processo che ascoltava.
 - Piano `pln-vivaprova` (sessione `bsess-vivaprova`) scritto nel file di stato, vedi il difetto D3.
   Passo 1 `stp-viva-1` (v02-backend, `ready`), passo 2 `stp-viva-2` (v05-devops, `pending`, dipende dal
   passo 1). L'obiettivo del piano e stato corretto verso le 14:50 per il difetto D4: conteneva anche il
@@ -39,7 +39,7 @@ Alla fine: pannelli chiusi e cartelle di `~/.vdo` tolte.
 
    ```
    printf '%s\n' '{"tool_input":{"command":"pkill -x node"}}' | \
-     node scripts/commandGuard.mjs --worktree /home/autcir/.cache/wt/kepler-prova-viva --remote-heavy
+     node scripts/commandGuard.mjs --worktree ~/.cache/wt/kepler-prova-viva --remote-heavy
    ```
 
    Uscita 2 e messaggio:
@@ -113,8 +113,8 @@ e i passi vengono da un'euristica (`buildOrchestrationPlan`, `src/server/brain/e
 sceglie le verticali dalle parole chiave. Con l'euristica non posso garantire i due passi, i titoli e
 le dipendenze che la prova richiede. Ho quindi scritto il piano e la sessione nel file di stato
 (`src/server/store.ts`, `data/autcir-state.json`, oppure `KEPLER_STATE_PATH`) con un programma a parte
-(`/tmp/opencode/add-plan.mjs`) e ho riavviato il server. Niente codice di Kepler e stato modificato.
-Copia dello stato di prima in `/tmp/opencode/autcir-state.backup.json` (temporanea, non nel repo).
+(uno script temporaneo fuori dal repo) e ho riavviato il server. Niente codice di Kepler e stato modificato.
+Copia dello stato di prima in un file temporaneo fuori dal repo.
 
 **D4. L'obiettivo del piano finisce nel prompt di ogni passo.** `src/server/brain/planDispatch.ts:151`
 costruisce il prompt come `Execute DAG Step: <titolo>\nPlan Objective: <obiettivo del piano>`. Se

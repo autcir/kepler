@@ -614,7 +614,7 @@ Le soglie «a trinquetto» sono un conteggio salvato nel repo: può solo scender
 
 ## 6. Applicazione a er0s (sola lettura)
 
-Misurato il 4/12/2026 su `/home/autcir/Work/er0s_harness/crates/` (nessuna scrittura, niente compilazione, `runtime/crates/` escluso). Letto prima `AGENTS.md` di er0s: sono già regola niente `unwrap`/`expect`/`panic` in produzione, codice e commenti in inglese, `Pool::scoped`, `await_holding_lock`. Le differenze qui sotto non ripetono quelle regole, a meno che non siano violate.
+Misurato il 4/12/2026 su `~/Work/er0s_harness/crates/` (nessuna scrittura, niente compilazione, `runtime/crates/` escluso). Letto prima `AGENTS.md` di er0s: sono già regola niente `unwrap`/`expect`/`panic` in produzione, codice e commenti in inglese, `Pool::scoped`, `await_holding_lock`. Le differenze qui sotto non ripetono quelle regole, a meno che non siano violate.
 
 Cosa er0s fa già meglio della scuola: zero `unwrap` in produzione (la scuola va da 0,1 a 6,7 ogni 1000 righe), `await_holding_lock` e `dbg_macro` in `deny`, test con nomi lunghi che descrivono il comportamento (stile della scuola). Il resto sono le differenze.
 

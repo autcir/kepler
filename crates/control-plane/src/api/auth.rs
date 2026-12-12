@@ -206,7 +206,7 @@ pub async fn desktop_session(
         .and_then(|value| value.to_str().ok());
 
     match (expected.as_deref(), provided) {
-        (Some(exp), Some(prov)) if !exp.is_empty() && exp == prov => {}
+        (Some(exp), Some(prov)) if !exp.is_empty() && credentials_match(exp, prov) => {}
         _ => return Err(ApiError::forbidden("Invalid desktop sidecar credential")),
     }
 
@@ -231,4 +231,34 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/me", get(me))
         .route("/api/v1/desktop/session", post(desktop_session))
+}
+
+/// Compares the desktop credential without leaking where it differs.
+///
+/// Both sides are hashed first: the digests have a fixed length, so the loop runs the same number of
+/// times whatever the caller sent, and a shorter or longer header cannot short-circuit the compare.
+/// The caller still has to reject an empty credential; this only makes the equality silent.
+fn credentials_match(expected: &str, provided: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    let expected = Sha256::digest(expected.as_bytes());
+    let provided = Sha256::digest(provided.as_bytes());
+    let mut difference = 0u8;
+    for (left, right) in expected.iter().zip(provided.iter()) {
+        difference |= left ^ right;
+    }
+    difference == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::credentials_match;
+
+    #[test]
+    fn the_desktop_credential_is_compared_by_value_not_by_length() {
+        assert!(credentials_match("kepler-credential", "kepler-credential"));
+        assert!(!credentials_match("kepler-credential", "kepler-credentiaX"));
+        assert!(!credentials_match("kepler-credential", "kepler"));
+        assert!(!credentials_match("kepler", "kepler-credential"));
+        assert!(!credentials_match("", "kepler"));
+    }
 }
