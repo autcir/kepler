@@ -75,8 +75,20 @@ fix(api): scope project lookup by organization
 docs: record the session cookie decision
 ```
 
-One topic per branch and per pull request. Rebase on `main` before asking for review. Do not merge
-your own pull request; a reviewer runs the gate and decides.
+One topic per branch and per pull request. Rebase on `main` before asking for review.
+
+The gate is the CI run plus a diff that someone read, not a person's name. This repository has one
+maintainer account, so a pull request that nobody else can approve is merged by its author under
+these conditions:
+
+- the full gate above is green in CI;
+- the diff was read line by line, and the pull request body carries a self-review note: what was
+  checked, what was not, and what could still break;
+- auth, payments, migrations, deploy and dependency changes wait for a second person: put the diff
+  in an issue and do not merge until someone answers.
+
+When a second maintainer account exists, that account approves and merges. Nobody approves their own
+pull request. See `docs/decisions/0014-one-maintainer-merge-rule.md`.
 
 ## Reporting a bug
 

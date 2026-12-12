@@ -1171,6 +1171,47 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_cost_floor_cannot_stop_a_model_with_no_price() {
+        let prices = unique_dir("prices").join("prices.yaml");
+        std::fs::write(
+            &prices,
+            "prices:\n  - runtime: generic_cli\n    model: billed\n    input_per_million: 1.0\n    output_per_million: 1.0\n",
+        )
+        .expect("write prices");
+        let mut config = config(None, 0);
+        config.worker.model = Some("unpriced".to_string());
+        config.prices_path = Some(prices.clone());
+        config.cost_floor_usd = Some(0.5);
+        let (engine, repo, root) = setup(config);
+
+        let report = engine
+            .run(SwarmPlan {
+                goal: "floor".to_string(),
+                tasks: vec![
+                    task(
+                        "a",
+                        "echo alpha > a.txt; echo 'KEPLER_USAGE {\"cost_usd\":0.6}'",
+                        &[],
+                        &["a.txt"],
+                    ),
+                    task("b", "echo beta > b.txt", &["a"], &["b.txt"]),
+                ],
+            })
+            .await
+            .expect("swarm runs");
+
+        assert!(report.tasks[0].succeeded());
+        assert!(
+            report.tasks[1].succeeded(),
+            "an unknown price leaves the floor blind, it does not stop the worker: {:?}",
+            report.tasks[1].outcome
+        );
+        assert_eq!(report.total_cost_usd, Some(0.6));
+        teardown(&repo, &root);
+        let _ = std::fs::remove_dir_all(prices.parent().expect("prices dir"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_read_only_task_may_read_but_must_not_write_a_single_file() {
         let (engine, repo, root) = setup(config(None, 0));
         let mut reader = task("review", "cat README.md", &[], &[]);

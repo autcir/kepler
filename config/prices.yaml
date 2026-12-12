@@ -4,6 +4,13 @@
 # (the provider's own price page, or a bill). A model with no row has an unknown cost: the meter
 # reports it as unknown and never treats it as free.
 #
+# The cost floor and the unknown: the floor only stops a worker whose price is known to be above
+# zero, so a model with no row here can spend without the floor stopping it. That is deliberate.
+# Treating an unknown price as an error would stop every model without a row, and this machine runs
+# on free tiers whose price is zero but unpublished. The total in the report is the sum of the costs
+# the run knows, and the unknown ones stay `null` on their task. If you want the floor to cover a
+# model, add its row: that is the only way to make it stoppable.
+#
 # runtime is the id the engine uses (opencode, claude_code, codex, gemini_cli, ...) or `*`.
 # model is the model id the CLI receives, or `*` for every model of that runtime.
 #

@@ -10,8 +10,16 @@ async fn main() {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
-    let database_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://postgres:postgres@127.0.0.1:5432/kepler".into());
+    let database_url = match std::env::var("DATABASE_URL") {
+        Ok(url) if !url.trim().is_empty() => url,
+        _ => {
+            tracing::error!(
+                "DATABASE_URL is not set; the API does not guess a database \
+                 (e.g. postgres://postgres@127.0.0.1:5432/kepler with the password in PGPASSWORD)"
+            );
+            std::process::exit(2);
+        }
+    };
 
     let state = AppState::new(&database_url)
         .await
