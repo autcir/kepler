@@ -1,0 +1,51 @@
+#!/usr/sbin/nft -f
+#
+# Kepler host input guard (K-1 in docs/audit/SECURITY-AUDIT-2026-12-11.md).
+#
+# One table with one input chain, policy drop. It is applied in its own table, not by editing
+# /etc/nftables.conf: a separate table can be added, checked and deleted without touching the rules
+# ufw or Docker installed, and deleting the table removes the whole guard in one command.
+#
+# What it keeps, deliberately:
+#   loopback                  the desktop talks to its worker over 127.0.0.1
+#   tailscale0                the management channel; a cut here means losing the machine
+#   established, related      answers to outbound traffic, so the browser and git keep working
+#   DHCP and ICMPv6 ND        without them the machine loses its address or its IPv6 neighbours
+#   docker0 and br-*          containers reaching a host port that Docker published
+#   tcp/22                    the operator path; narrow it to tailscale0 if SSH is not needed on the LAN
+#   udp/41641                 Tailscale direct connections; without it everything goes through a relay
+#
+# What it drops, deliberately:
+#   every other inbound connection, including AnyDesk on 7070 from the internet and the LAN
+#
+# Not opened on purpose, uncomment only if the machine needs them:
+#   tcp/631 (CUPS printing from the LAN), udp/5353 (mDNS), samba, VNC.
+
+table inet kepler_guard {
+    chain input {
+        type filter hook input priority 0; policy drop;
+
+        ct state established, related accept
+        ct state invalid drop
+
+        iifname "lo" accept
+        iifname "tailscale0" accept
+        iifname "docker0" accept
+        iifname "br-*" accept
+
+        # DHCPv4 client, DHCPv6 client
+        udp sport 67 udp dport 68 accept
+        udp sport 547 udp dport 546 accept
+
+        # Tailscale direct connections on the physical interface
+        udp dport 41641 accept
+
+        # Operator path. Remove this line to keep SSH only on the tailnet.
+        tcp dport 22 accept
+
+        icmp type { echo-request, echo-reply, destination-unreachable, time-exceeded, parameter-problem } accept
+        icmpv6 type { echo-request, echo-reply, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept
+
+        counter drop
+    }
+}

@@ -1,0 +1,18 @@
+[Unit]
+Description=Kepler host input guard (nftables table inet kepler_guard)
+Documentation=file:/etc/nftables/kepler-guard.nft
+After=network-pre.target
+Wants=network-pre.target
+Before=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The table is recreated from the reviewed file on every start, so a manual edit is undone by a
+# restart instead of surviving silently.
+ExecStartPre=-/usr/bin/nft delete table inet kepler_guard
+ExecStart=/usr/bin/nft -f /etc/nftables/kepler-guard.nft
+ExecStop=/usr/bin/nft delete table inet kepler_guard
+
+[Install]
+WantedBy=multi-user.target
