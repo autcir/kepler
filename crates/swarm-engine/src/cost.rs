@@ -280,6 +280,20 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_price_is_not_a_zero_and_does_not_block_the_cost_floor() {
+        let table = table();
+        assert_eq!(
+            table.price_for("claude_code", "opus"),
+            None,
+            "no row: nothing is known"
+        );
+        assert!(
+            !table.is_paid("claude_code", "opus"),
+            "the floor is blind on an unknown price, and blindness is not a stop"
+        );
+    }
+
+    #[test]
     fn the_shipped_price_file_is_valid_and_starts_empty() {
         let path = Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
