@@ -111,13 +111,25 @@
       ]
     },
     {
-      "id": "brain",
+      "id": "brain-org",
       "type": "database",
-      "label": "Brain",
-      "sublabel": "memoria: decisioni, lezioni, prove",
-      "explanation": "Non è una seconda porta d'ingresso: è la memoria che l'Orchestrator legge prima di decidere e in cui scrive quello che impara.",
+      "label": "Brain · organizzazione",
+      "sublabel": "policy, standard, contesto condiviso",
+      "explanation": "Il livello condiviso: policy, standard, runbook e contesto che valgono per tutti i progetti. Una entry può essere legata a un progetto, così la regola nata su un progetto resta visibile dove serve.",
       "sources": [
-        { "path": "crates/control-plane/src/brain/models.rs", "line": 7, "end_line": 22 }
+        { "path": "migrations/0006_create_organization_brain.sql", "line": 1, "end_line": 15 }
+      ]
+    },
+    {
+      "id": "brain-project",
+      "type": "database",
+      "label": "Project brain",
+      "sublabel": "decisioni, lezioni, contesto",
+      "tag": "uno per team",
+      "explanation": "La memoria che il team usa mentre lavora: decisioni e lezioni hanno project_id, e si leggono per progetto. Non è un archivio unico: ogni progetto ha il suo, e l'Orchestrator attraversa quelli dei team che sta guidando.",
+      "sources": [
+        { "path": "crates/control-plane/src/brain/models.rs", "line": 8, "end_line": 9 },
+        { "path": "crates/control-plane/src/brain/api.rs", "line": 22, "end_line": 33, "label": "letture per progetto" }
       ]
     },
     {
@@ -146,7 +158,9 @@
     { "id": "owner-orders", "from": "owner", "to": "chat", "label": "ordine", "variant": "emphasis" },
     { "id": "chat-dispatches", "from": "chat", "to": "dispatcher", "label": "dispatch", "variant": "emphasis" },
     { "id": "chat-picks-team", "from": "chat", "to": "team-registry", "label": "sceglie il team" },
-    { "id": "chat-reads-memory", "from": "chat", "to": "brain", "label": "memoria" },
+    { "id": "chat-reads-memory", "from": "chat", "to": "brain-org", "label": "policy e standard" },
+    { "id": "team-owns-memory", "from": "team-registry", "to": "brain-project", "label": "la sua memoria" },
+    { "id": "dispatcher-writes-lessons", "from": "dispatcher", "to": "brain-project", "label": "lezioni e prove" },
     { "id": "sidebar-creates", "from": "agents-sidebar", "to": "agent-registry", "label": "crea l'agente" },
     { "id": "project-owns-team", "from": "projects", "to": "team-registry", "label": "un team per progetto" },
     { "id": "team-recruits", "from": "team-registry", "to": "agent-registry", "label": "arruola" },
@@ -164,6 +178,16 @@
         "La sidebar gestisce agenti: creazione, configurazione, verticali, run",
         "L'Orchestrator sta nella chat e fa il CEO: compone il team, assegna il lavoro, decide chi rende",
         "L'unità di gestione è il team di un progetto, non il singolo agente"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "La memoria: due livelli, non un archivio",
+      "items": [
+        "Project brain per team: decisioni e lezioni hanno project_id e si leggono per progetto",
+        "L'organizzazione tiene policy, standard e contesto condiviso, con entry legabili a un progetto",
+        "L'Orchestrator legge i due livelli: le regole comuni e la storia del progetto che sta guidando",
+        "L'agente è del pool condiviso; la memoria in cui lavora è quella del progetto in cui il team lo ha arruolato"
       ]
     },
     {

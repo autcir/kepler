@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "d155b71d-d30e-43c6-959f-2329d15d372a",
+  "receiptId": "6932ac7d-5273-4da5-9958-66d48ca85938",
   "status": "current",
   "command": "deliver",
   "type": "architecture",
   "input": "/home/autcir/Projects/kepler/.archify/architecture-kepler-orchestrator-20261212-025810/candidate.json",
   "output": "/home/autcir/Projects/kepler/.archify/architecture-kepler-orchestrator-20261212-025810/kepler-orchestrator.html",
   "specification": {
-    "sha256": "508a01b1ea6841ff5898fdf721cc97bf45fa650d90890fd998ea942e0e9648ae",
-    "bytes": 8263
+    "sha256": "ed4c030ccb31bbaeedeee45d54be55417f01e6430853c690034dc81c257bd5cd",
+    "bytes": 9814
   },
   "artifact": {
-    "sha256": "0439325de47f8e4374b2884ede49733ccf5468f18a3b9eda325492c33781a515",
-    "bytes": 965566
+    "sha256": "31efe7faa16e1ae080351c0ee3a5463d511bfa6814ebc8621afc575aad8760de",
+    "bytes": 971399
   }
 }
