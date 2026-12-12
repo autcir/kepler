@@ -11,6 +11,10 @@ pub struct Run {
     pub goal: String,
     pub status: String,
     pub current_round: u32,
+    /// The team version this run pinned at creation. A later roster change never reaches it.
+    pub team_version_id: Option<Uuid>,
+    /// Budget held in integer cents. A gate on money cannot be a float.
+    pub budget_reserved_cents: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -30,6 +34,10 @@ pub struct Task {
     pub priority: i32,
 }
 
+/// The statuses a memory may hold. `draft` is what the API writes; `approved` is what the
+/// Brain may learn from; `rejected` keeps the text without trusting it.
+pub const MEMORY_STATUSES: [&str; 3] = ["draft", "approved", "rejected"];
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Memory {
     pub id: Uuid,
@@ -39,7 +47,13 @@ pub struct Memory {
     pub title: String,
     pub content: String,
     pub importance: u8,
+    /// One of `MEMORY_STATUSES`.
+    pub status: String,
+    /// Starts at 1 and grows by one at every governance change.
+    pub version: i32,
+    pub reviewer: Option<String>,
     pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -74,6 +88,8 @@ pub struct TaskReview {
     pub task_id: Uuid,
     pub run_id: Uuid,
     pub reviewer: String,
+    /// The team member who reviewed, when the reviewer came from the pinned roster.
+    pub reviewer_member_id: Option<Uuid>,
     /// `ok` or `fail`.
     pub verdict: String,
     pub notes: String,
@@ -90,6 +106,17 @@ pub struct CompletionGate {
 /// A task may be marked done only with passing evidence and an OK review from a reviewer.
 pub fn may_complete(gate: &CompletionGate) -> bool {
     gate.passing_evidence && gate.latest_review_ok
+}
+
+/// `true` when a memory may hold this status. The database check constraint allows the same
+/// three values; the helper lets the store reject a bad status before touching Postgres.
+pub fn memory_status_is_valid(status: &str) -> bool {
+    MEMORY_STATUSES.contains(&status)
+}
+
+/// A governance change bumps the version by exactly one.
+pub fn next_memory_version(version: i32) -> i32 {
+    version + 1
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -130,5 +157,31 @@ mod tests {
             passing_evidence: false,
             latest_review_ok: true,
         }));
+    }
+
+    #[test]
+    fn the_three_memory_statuses_are_allowed() {
+        for status in ["draft", "approved", "rejected"] {
+            assert!(
+                memory_status_is_valid(status),
+                "{status} must be a memory status"
+            );
+        }
+    }
+
+    #[test]
+    fn any_other_memory_status_is_rejected() {
+        for status in ["verified", "accepted", "APPROVED", "", "draft "] {
+            assert!(
+                !memory_status_is_valid(status),
+                "{status:?} must not be a memory status"
+            );
+        }
+    }
+
+    #[test]
+    fn a_governance_change_bumps_the_version_by_one() {
+        assert_eq!(next_memory_version(1), 2);
+        assert_eq!(next_memory_version(7), 8);
     }
 }

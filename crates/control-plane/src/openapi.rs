@@ -2,7 +2,7 @@ use utoipa::OpenApi;
 
 use crate::{
     agents, api, auth, automations, brain, creative, domain, error, knowledge, orchestrator,
-    research, skills, swarm, workflow,
+    research, skills, swarm, teams, workflow,
 };
 
 #[derive(OpenApi)]
@@ -35,6 +35,9 @@ use crate::{
         agents::api::update_agent,
         agents::api::delete_agent,
         agents::api::preview_invocation,
+        teams::api::get_team,
+        teams::api::update_team,
+        teams::api::list_team_versions,
         swarm::api::create_run,
         swarm::api::list_runs,
         swarm::api::get_run,
@@ -46,6 +49,7 @@ use crate::{
         swarm::api::list_evidence,
         swarm::api::add_memory,
         swarm::api::search_memories,
+        swarm::api::update_memory,
         swarm::api::project_tree,
         swarm::api::stream_events,
         workflow::api::create_workflow,
@@ -127,6 +131,12 @@ use crate::{
         agents::models::SpawnAgentSessionPayload,
         agents::models::SendSessionInputPayload,
         agents::runtime::Invocation,
+        teams::models::ProjectTeam,
+        teams::models::TeamVersion,
+        teams::models::TeamMember,
+        teams::models::TeamView,
+        teams::models::TeamMemberPayload,
+        teams::models::UpdateTeamPayload,
         swarm::models::Run,
         swarm::models::Task,
         swarm::models::Memory,
@@ -143,6 +153,7 @@ use crate::{
         swarm::api::CreateEvidencePayload,
         swarm::api::CreateMemoryPayload,
         swarm::api::SearchMemoryParams,
+        swarm::api::UpdateMemoryPayload,
         workflow::models::WorkflowExecution,
         workflow::models::CreateWorkflowPayload,
         workflow::models::CompleteWorkflowPayload,
@@ -198,6 +209,7 @@ use crate::{
         (name = "projects", description = "Project management"),
         (name = "auth", description = "Authentication and authorization"),
         (name = "agents", description = "Agent runtime registry"),
+        (name = "teams", description = "Project teams and their immutable roster versions"),
         (name = "runs", description = "Autonomous development runs"),
         (name = "tasks", description = "Agent tasks"),
         (name = "memories", description = "Project memory"),

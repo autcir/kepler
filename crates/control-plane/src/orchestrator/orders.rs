@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 /// The kinds of work an order can ask for.
 pub const ORDER_KINDS: [&str; 4] = ["file", "agent", "review", "3d"];
@@ -37,6 +38,13 @@ pub struct Order {
     /// One shell command that must exit 0 before the task can be reviewed. Required to dispatch.
     #[serde(default)]
     pub verify: Option<String>,
+    /// The team member the orchestrator chose for this order. When absent, the pinned roster's
+    /// first worker runs it. The order text does not carry this: a JSON order may.
+    #[serde(default)]
+    pub agent_id: Option<Uuid>,
+    /// The role to resolve on the pinned roster when no `agent_id` is given.
+    #[serde(default)]
+    pub role: Option<String>,
 }
 
 /// The short rules every worker loads before its order. One file, for every runtime.
@@ -207,6 +215,8 @@ pub fn parse_order(text: &str) -> Result<Order, OrderViolation> {
         steps,
         check,
         verify,
+        agent_id: None,
+        role: None,
     })
 }
 

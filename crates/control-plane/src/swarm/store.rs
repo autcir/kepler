@@ -6,13 +6,28 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use super::models::{
-    AgentNode, CompletionGate, EvidenceRecord, Memory, ProjectTree, Run, RunNode, SwarmEvent, Task,
-    TaskReview,
+    memory_status_is_valid, next_memory_version, AgentNode, CompletionGate, EvidenceRecord, Memory,
+    ProjectTree, Run, RunNode, SwarmEvent, Task, TaskReview,
 };
 use super::scheduler;
 
-const RUN_COLUMNS: &str = "id, project_id, goal, status, current_round, created_at, updated_at";
+const RUN_COLUMNS: &str = "id, project_id, goal, status, current_round, team_version_id, budget_reserved_cents, created_at, updated_at";
 const TASK_COLUMNS: &str = "id, run_id, agent, title, status, depends_on, acceptance_criteria, result_summary, created_at, updated_at, priority";
+const MEMORY_COLUMNS: &str = "id, project_id, agent, kind, title, content, importance, status, version, reviewer, created_at, updated_at";
+
+/// The search runs over approved memories unless the caller asks for drafts too.
+/// Kept as a function so the default is tested without a database.
+fn memory_search_sql(include_draft: bool) -> String {
+    let status_filter = if include_draft {
+        ""
+    } else {
+        " AND status = 'approved'"
+    };
+
+    format!(
+        "SELECT {MEMORY_COLUMNS} FROM memories WHERE project_id = $1 AND (title ILIKE $2 OR content ILIKE $2){status_filter} ORDER BY importance DESC, created_at DESC"
+    )
+}
 
 #[derive(Clone)]
 pub struct SwarmStore {
@@ -30,7 +45,14 @@ impl SwarmStore {
         self.event_tx.subscribe()
     }
 
-    pub async fn create_run(&self, project_id: Uuid, goal: String) -> anyhow::Result<Run> {
+    /// Creates a run with the team version it pins. The caller resolves the project's current
+    /// version first; `None` is only possible for a project created before teams existed.
+    pub async fn create_run(
+        &self,
+        project_id: Uuid,
+        goal: String,
+        team_version_id: Option<Uuid>,
+    ) -> anyhow::Result<Run> {
         let now = Utc::now();
         let run = Run {
             id: Uuid::new_v4(),
@@ -38,18 +60,22 @@ impl SwarmStore {
             goal,
             status: "queued".into(),
             current_round: 1,
+            team_version_id,
+            budget_reserved_cents: 0,
             created_at: now,
             updated_at: now,
         };
 
         sqlx::query(
-            "INSERT INTO runs (id, project_id, goal, status, current_round, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO runs (id, project_id, goal, status, current_round, team_version_id, budget_reserved_cents, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(run.id)
         .bind(run.project_id)
         .bind(&run.goal)
         .bind(&run.status)
         .bind(run.current_round as i32)
+        .bind(run.team_version_id)
+        .bind(run.budget_reserved_cents)
         .bind(run.created_at)
         .bind(run.updated_at)
         .execute(&self.pool)
@@ -254,6 +280,7 @@ impl SwarmStore {
         content: String,
         importance: u8,
     ) -> anyhow::Result<Memory> {
+        let now = Utc::now();
         let memory = Memory {
             id: Uuid::new_v4(),
             project_id,
@@ -262,11 +289,17 @@ impl SwarmStore {
             title,
             content,
             importance,
-            created_at: Utc::now(),
+            status: "draft".into(),
+            version: 1,
+            reviewer: None,
+            created_at: now,
+            updated_at: now,
         };
 
+        // A memory written by the API is unverified text: it starts as a draft, at version 1,
+        // with no reviewer. Only a governance change moves it to approved.
         sqlx::query(
-            "INSERT INTO memories (id, project_id, agent, kind, title, content, importance, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            "INSERT INTO memories (id, project_id, agent, kind, title, content, importance, status, version, reviewer, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', 1, NULL, $8, $8)",
         )
         .bind(memory.id)
         .bind(memory.project_id)
@@ -275,7 +308,7 @@ impl SwarmStore {
         .bind(&memory.title)
         .bind(&memory.content)
         .bind(memory.importance as i32)
-        .bind(memory.created_at)
+        .bind(now)
         .execute(&self.pool)
         .await?;
 
@@ -286,17 +319,72 @@ impl SwarmStore {
         &self,
         project_id: Uuid,
         query: Option<String>,
+        include_draft: bool,
     ) -> anyhow::Result<Vec<Memory>> {
         let pattern = format!("%{}%", query.unwrap_or_default());
-        let rows = sqlx::query(
-            "SELECT id, project_id, agent, kind, title, content, importance, created_at FROM memories WHERE project_id = $1 AND (title ILIKE $2 OR content ILIKE $2) ORDER BY importance DESC, created_at DESC",
-        )
-        .bind(project_id)
-        .bind(pattern)
-        .fetch_all(&self.pool)
-        .await?;
+        let sql = memory_search_sql(include_draft);
+        let rows = sqlx::query(&sql)
+            .bind(project_id)
+            .bind(pattern)
+            .fetch_all(&self.pool)
+            .await?;
 
         rows.into_iter().map(map_memory).collect()
+    }
+
+    /// Sets the governance of one memory that belongs to `project_id`.
+    /// Returns `Ok(None)` when no such row exists in that project, and an error for a bad status.
+    pub async fn update_memory_governance(
+        &self,
+        project_id: Uuid,
+        memory_id: Uuid,
+        status: String,
+        reviewer: Option<String>,
+    ) -> anyhow::Result<Option<Memory>> {
+        if !memory_status_is_valid(&status) {
+            anyhow::bail!("invalid memory status: {status}");
+        }
+
+        let current: Option<i32> =
+            sqlx::query_scalar("SELECT version FROM memories WHERE id = $1 AND project_id = $2")
+                .bind(memory_id)
+                .bind(project_id)
+                .fetch_optional(&self.pool)
+                .await?;
+
+        let Some(current) = current else {
+            return Ok(None);
+        };
+
+        sqlx::query(
+            "UPDATE memories SET status = $1, reviewer = $2, version = $3, updated_at = $4 WHERE id = $5 AND project_id = $6",
+        )
+        .bind(&status)
+        .bind(&reviewer)
+        .bind(next_memory_version(current))
+        .bind(Utc::now())
+        .bind(memory_id)
+        .bind(project_id)
+        .execute(&self.pool)
+        .await?;
+
+        self.get_memory(project_id, memory_id).await
+    }
+
+    pub async fn get_memory(
+        &self,
+        project_id: Uuid,
+        memory_id: Uuid,
+    ) -> anyhow::Result<Option<Memory>> {
+        let sql =
+            format!("SELECT {MEMORY_COLUMNS} FROM memories WHERE id = $1 AND project_id = $2");
+        let row = sqlx::query(&sql)
+            .bind(memory_id)
+            .bind(project_id)
+            .fetch_optional(&self.pool)
+            .await?;
+
+        row.map(map_memory).transpose()
     }
 
     pub async fn append_event(
@@ -368,6 +456,7 @@ impl SwarmStore {
         task_id: Uuid,
         run_id: Uuid,
         reviewer: String,
+        reviewer_member_id: Option<Uuid>,
         verdict: String,
         notes: String,
     ) -> anyhow::Result<TaskReview> {
@@ -376,19 +465,21 @@ impl SwarmStore {
             task_id,
             run_id,
             reviewer,
+            reviewer_member_id,
             verdict,
             notes,
             created_at: Utc::now(),
         };
         sqlx::query(
-            "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, verdict, notes, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            "INSERT INTO task_reviews (id, organization_id, task_id, run_id, reviewer, reviewer_member_id, verdict, notes, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(review.id)
         .bind(organization_id)
         .bind(review.task_id)
         .bind(review.run_id)
         .bind(&review.reviewer)
+        .bind(review.reviewer_member_id)
         .bind(&review.verdict)
         .bind(&review.notes)
         .bind(review.created_at)
@@ -399,7 +490,7 @@ impl SwarmStore {
 
     pub async fn list_reviews(&self, task_id: Uuid) -> anyhow::Result<Vec<TaskReview>> {
         let rows = sqlx::query(
-            "SELECT id, task_id, run_id, reviewer, verdict, notes, created_at FROM task_reviews WHERE task_id = $1 ORDER BY created_at DESC",
+            "SELECT id, task_id, run_id, reviewer, reviewer_member_id, verdict, notes, created_at FROM task_reviews WHERE task_id = $1 ORDER BY created_at DESC",
         )
         .bind(task_id)
         .fetch_all(&self.pool)
@@ -411,9 +502,10 @@ impl SwarmStore {
                     task_id: row.try_get(1)?,
                     run_id: row.try_get(2)?,
                     reviewer: row.try_get(3)?,
-                    verdict: row.try_get(4)?,
-                    notes: row.try_get(5)?,
-                    created_at: row.try_get(6)?,
+                    reviewer_member_id: row.try_get(4)?,
+                    verdict: row.try_get(5)?,
+                    notes: row.try_get(6)?,
+                    created_at: row.try_get(7)?,
                 })
             })
             .collect()
@@ -532,8 +624,10 @@ fn map_run(row: sqlx::postgres::PgRow) -> anyhow::Result<Run> {
         goal: row.try_get(2)?,
         status: row.try_get(3)?,
         current_round: row.try_get::<i32, _>(4)? as u32,
-        created_at: row.try_get(5)?,
-        updated_at: row.try_get(6)?,
+        team_version_id: row.try_get(5)?,
+        budget_reserved_cents: row.try_get(6)?,
+        created_at: row.try_get(7)?,
+        updated_at: row.try_get(8)?,
     })
 }
 
@@ -562,7 +656,11 @@ fn map_memory(row: sqlx::postgres::PgRow) -> anyhow::Result<Memory> {
         title: row.try_get(4)?,
         content: row.try_get(5)?,
         importance: row.try_get::<i32, _>(6)? as u8,
-        created_at: row.try_get(7)?,
+        status: row.try_get(7)?,
+        version: row.try_get(8)?,
+        reviewer: row.try_get(9)?,
+        created_at: row.try_get(10)?,
+        updated_at: row.try_get(11)?,
     })
 }
 
@@ -590,4 +688,44 @@ fn map_evidence(row: sqlx::postgres::PgRow) -> anyhow::Result<EvidenceRecord> {
         passed: row.try_get(8)?,
         created_at: row.try_get(9)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The store functions themselves need Postgres; these tests cover the parts that decide
+    // what the database query means, so the governance rules are checked without a database.
+
+    #[test]
+    fn draft_memories_are_excluded_by_default() {
+        let sql = memory_search_sql(false);
+        assert!(
+            sql.contains("status = 'approved'"),
+            "the default search must filter to approved memories: {sql}"
+        );
+    }
+
+    #[test]
+    fn include_draft_drops_the_status_filter() {
+        let sql = memory_search_sql(true);
+        assert!(
+            !sql.contains("status = "),
+            "include_draft must not filter by status: {sql}"
+        );
+    }
+
+    #[test]
+    fn the_search_keeps_importance_then_created_at_ordering() {
+        let sql = memory_search_sql(false);
+        assert!(sql.contains("ORDER BY importance DESC, created_at DESC"));
+    }
+
+    #[test]
+    fn the_search_selects_the_governance_columns() {
+        let sql = memory_search_sql(false);
+        for column in ["status", "version", "reviewer", "updated_at"] {
+            assert!(sql.contains(column), "missing column {column}: {sql}");
+        }
+    }
 }

@@ -17,6 +17,7 @@ import {
   ListFilter,
   MessageSquare,
   MoreVertical,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -216,6 +217,8 @@ export function KeplerLeftSidebar({
 
   const isNavActive = (id: string): boolean => {
     if (id === 'brain') return activeView === 'brain';
+    if (id === 'orchestrator') return activeView === 'mission_control' || centerMode === 'agent_thread';
+    if (id === 'agents') return activeView === 'agents' || centerMode === 'agents' || orchestratorOpen;
     if (id === 'automations') {
       return centerMode === 'automations' || centerMode === 'workflows' || activeView === 'automations';
     }
@@ -464,10 +467,19 @@ export function KeplerLeftSidebar({
           </button>
           <button
             type="button"
-            className={`kp-nav-item ${orchestratorOpen ? 'active' : ''}`}
+            className={`kp-nav-item ${isNavActive('orchestrator') ? 'active' : ''}`}
+            onClick={() => onNavigateView('orchestrator')}
+            aria-label="Orchestrator chat"
+            title="Orchestrator chat"
+          >
+            <Network size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={`kp-nav-item ${isNavActive('agents') ? 'active' : ''}`}
             onClick={() => onNavigateView('agents', 'agents')}
-            aria-label="Orchestrator"
-            title="Orchestrator: agents, runs, CLIs"
+            aria-label="Agents"
+            title="Agents: roster, project teams, runs, CLIs"
           >
             <Bot size={16} aria-hidden="true" />
           </button>
@@ -586,7 +598,7 @@ export function KeplerLeftSidebar({
           </div>
         )}
 
-        {/* Two primary destinations: the Brain and the one orchestrator that drives agents. */}
+        {/* Brain is memory, the Orchestrator chat is where work is ordered, Agents is the roster. */}
         <nav className="kp-nav-primary kp-ag-nav-clean" aria-label="Primary navigation">
           <button
             type="button"
@@ -602,15 +614,27 @@ export function KeplerLeftSidebar({
 
           <button
             type="button"
-            className={`kp-ag-nav-row ${orchestratorOpen ? 'active' : ''}`}
+            className={`kp-ag-nav-row ${isNavActive('orchestrator') ? 'active' : ''}`}
             onClick={() => onNavigateView('orchestrator')}
-            title="Orchestrator: plans, agents, verticals, runs, CLIs"
+            title="Orchestrator: talk to the main agent in the chat"
           >
             <span className="kp-ag-nav-row-left">
-              <Bot size={15} aria-hidden="true" />
+              <Network size={15} aria-hidden="true" />
               <span className="kp-ag-nav-row-label">Orchestrator</span>
             </span>
             {attentionCount > 0 && <span className="kp-ag-sidebar-meta cc-num">{attentionCount}</span>}
+          </button>
+
+          <button
+            type="button"
+            className={`kp-ag-nav-row ${isNavActive('agents') ? 'active' : ''}`}
+            onClick={() => onNavigateView('agents', 'agents')}
+            title="Agents: roster, project teams, runs, CLIs"
+          >
+            <span className="kp-ag-nav-row-left">
+              <Bot size={15} aria-hidden="true" />
+              <span className="kp-ag-nav-row-label">Agents</span>
+            </span>
           </button>
         </nav>
 
