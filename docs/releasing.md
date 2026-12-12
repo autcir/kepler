@@ -31,7 +31,22 @@ CI runs the check in the Web job, so a pull request that changes one manifest an
 3. Tag the merge commit and push the tag. `git tag v0.2.0 <sha> && git push origin v0.2.0`. Only the maintainer tags.
 4. `.github/workflows/release.yml` builds the Linux packages on `soliso-autcir-kepler`, checks them and puts them in a draft release named after the tag.
 5. Build Mac and Windows by hand on the maintainer's machine, and attach them to that draft. The commands are the ones in the workflow, with the same verify steps, from a checkout of the tag.
-6. Read the draft, publish it. Publishing is the maintainer's decision, not the workflow's.
+6. Download the AppImage from the draft and prove it answers, on this machine, before publishing:
+
+   ```bash
+   GEMINI_API_KEY="$(autcir-secrets get GEMINI_API_KEY)" \
+     ./scripts/prova-appimage.mjs ~/Downloads/Kepler-0.1.2-linux-x86_64.AppImage
+   ```
+
+   The script starts an `Xvnc` display in the 600-899 range, runs the downloaded AppImage on it,
+   clicks the composer, types a turn and presses Ctrl+Enter, then reads the answer the app stored in
+   its own SQLite file. It exits 0 only when an `assistant` turn with text follows our `user` turn;
+   `Not Found`, a missing provider, a blank window or a timeout are failures. It writes three
+   screenshots to the profile directory (or to `KEPLER_PROVA_SCATTI`). The debugger is not used: a
+   packaged build refuses `--remote-debugging-port` on purpose (`guard.ts`), because the console
+   would reach the bridge as a signed-in user.
+
+7. Read the draft, publish it. Publishing is the maintainer's decision, not the workflow's.
 
 The Linux job refuses to build when the tag does not match the version, when the manifests disagree, or when an unsigned package carries `app-update.yml`. An unsigned build must not install its own updates.
 
