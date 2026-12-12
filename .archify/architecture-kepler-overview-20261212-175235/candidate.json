@@ -1,0 +1,264 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Kepler: one operator, one desktop app, one control plane",
+    "locale": "en",
+    "output": ".archify/architecture-kepler-overview-20261212-175235/kepler-overview.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/autcir/kepler.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "8ab9e05bacea82ce8a5481e19895ca48383aff97"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "chat",
+      "type": "frontend",
+      "label": "Orchestrator chat",
+      "sublabel": "React 19 · the home screen",
+      "sources": [
+        {
+          "path": "desktop/src/renderer/src/command-center/CommandCenterApp.tsx",
+          "line": 131,
+          "label": "chat is the default view"
+        },
+        {
+          "path": "desktop/src/renderer/src/command-center/apiClient.ts",
+          "line": 1609,
+          "end_line": 1617,
+          "label": "turn takes the bridge"
+        }
+      ]
+    },
+    {
+      "id": "bridge",
+      "type": "security",
+      "label": "Electron main process",
+      "sublabel": "IPC bridge · windows",
+      "tag": "no debugger in a build",
+      "sources": [
+        {
+          "path": "desktop/src/main/index.ts",
+          "line": 53,
+          "end_line": 58,
+          "label": "refuses debug switches"
+        },
+        {
+          "path": "desktop/src/main/commandCenterApi.ts",
+          "line": 36,
+          "end_line": 46,
+          "label": "starts the worker"
+        }
+      ]
+    },
+    {
+      "id": "bff",
+      "type": "backend",
+      "label": "Loopback BFF",
+      "sublabel": "Express in a worker thread",
+      "tag": "127.0.0.1, ephemeral port",
+      "sources": [
+        {
+          "path": "desktop/src/main/commandCenterWorkerApi.ts",
+          "line": 37,
+          "end_line": 63,
+          "label": "one credential guard"
+        },
+        {
+          "path": "desktop/src/main/commandCenterApi.ts",
+          "line": 45,
+          "end_line": 46,
+          "label": "port announced to main"
+        },
+        {
+          "path": "desktop/src/server/controlPlane.ts",
+          "line": 35,
+          "end_line": 45,
+          "label": "optional control plane"
+        }
+      ]
+    },
+    {
+      "id": "store",
+      "type": "database",
+      "label": "Local workspace state",
+      "sublabel": "SQLite + JSON, encrypted",
+      "sources": [
+        {
+          "path": "desktop/src/server/store.ts",
+          "line": 507,
+          "end_line": 520,
+          "label": "state file and SQLite path"
+        }
+      ]
+    },
+    {
+      "id": "models",
+      "type": "external",
+      "label": "Model providers",
+      "sublabel": "Gemini · Anthropic · OpenAI-compatible",
+      "sources": [
+        {
+          "path": "desktop/src/server/brain/llmStream.ts",
+          "line": 124,
+          "end_line": 128,
+          "label": "Gemini key"
+        },
+        {
+          "path": "desktop/src/server/brain/llmStream.ts",
+          "line": 217,
+          "end_line": 230,
+          "label": "configured routes"
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "Control plane",
+      "sublabel": "Axum 0.8 · /api/v1",
+      "sources": [
+        {
+          "path": "crates/control-plane/src/api/mod.rs",
+          "line": 60,
+          "end_line": 81,
+          "label": "router and modules"
+        }
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL 16",
+      "sublabel": "tenancy · runs · tasks · brain",
+      "sources": [
+        {
+          "path": "crates/control-plane/src/state.rs",
+          "line": 37,
+          "end_line": 38,
+          "label": "pool and migrations"
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 2,
+          "end_line": 16,
+          "label": "db service, loopback port"
+        }
+      ]
+    },
+    {
+      "id": "web",
+      "type": "frontend",
+      "label": "Web client",
+      "sublabel": "React 19 + Vite · browser",
+      "sources": [
+        {
+          "path": "web/src/api/client.ts",
+          "line": 103,
+          "end_line": 111,
+          "label": "same /api/v1 contract"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "security-group",
+      "label": "Desktop app · operator machine",
+      "wraps": [
+        "chat",
+        "bridge",
+        "bff",
+        "store"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Kepler server · Docker Compose",
+      "wraps": [
+        "api",
+        "pg"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "chat-bridge",
+      "from": "chat",
+      "to": "bridge",
+      "label": "IPC · credential added",
+      "variant": "emphasis"
+    },
+    {
+      "id": "bridge-bff",
+      "from": "bridge",
+      "to": "bff",
+      "label": "HTTP · loopback",
+      "variant": "emphasis"
+    },
+    {
+      "id": "bff-models",
+      "from": "bff",
+      "to": "models",
+      "label": "SSE tokens"
+    },
+    {
+      "id": "bff-store",
+      "from": "bff",
+      "to": "store",
+      "label": "turns · approvals"
+    },
+    {
+      "id": "bff-api",
+      "from": "bff",
+      "to": "api",
+      "label": "only with KEPLER_CONTROL_PLANE_URL",
+      "variant": "dashed"
+    },
+    {
+      "id": "web-api",
+      "from": "web",
+      "to": "api",
+      "label": "/api/v1 · bearer token"
+    },
+    {
+      "id": "api-pg",
+      "from": "api",
+      "to": "pg",
+      "label": "SQLx"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Desktop",
+      "items": [
+        "The chat is the home; a turn is one keystroke away",
+        "The renderer never calls app://: the stream takes the main-process bridge",
+        "The BFF mints an owner session only for the per-launch credential"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Server",
+      "items": [
+        "One contract under /api/v1, OpenAPI checked in and enforced by CI",
+        "Tenancy enforced in the store and again in the guards"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Optional path",
+      "items": [
+        "Without KEPLER_CONTROL_PLANE_URL the desktop stays local",
+        "Rust-backed routes answer 501, and 502 when unreachable"
+      ]
+    }
+  ]
+}
