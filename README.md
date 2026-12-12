@@ -68,9 +68,15 @@ cd desktop && pnpm build:linux      # AppImage, deb, rpm under desktop/dist
 
 Kepler ships with a PostgreSQL-backed automation scheduler (`migrations/0012_create_automations.sql`) and `/api/v1/automations`:
 
-- Automatically seeds `daily-self-evolve` (`0 3 * * *`) per organization, **disabled**: the scheduler
-  currently runs a placeholder `echo`, not an evolution. It is enabled when a real read-only order
-  replaces that placeholder. It can still be triggered on demand via `POST /api/v1/automations/{id}/run`.
+- Seeds `daily-self-evolve` (`0 3 * * *`) per organization, **disabled**. The scheduler reads the cron
+  (five fields, minute granularity), claims a row once per matching minute, and records what happened:
+  `noop` when the order had nothing to propose, `triggered` when it produced a result, `failed` when
+  the server could not honour it. The daily order is a server constant and is read-only: it counts
+  open lesson drafts, recurring rules and the reviews that failed in the last 24 hours, and writes
+  that sentence to `last_result`. It never changes code. A kind without an order is `failed`, not a
+  fake `triggered`. Trigger on demand with `POST /api/v1/automations/{id}/run`.
+- Only `daily_self_evolve`, `knowledge_refresh` and `benchmark_loop` can be created; the first has a
+  real order, the others are accepted but a run reports that no order exists yet.
 - Scans `~/.agents/skills/*/SKILL.md` via `POST /api/v1/automations/scan-local` into `skills_registry` with SHA-256 provenance and `unreviewed` default safety status.
 
 ## Verification Gates

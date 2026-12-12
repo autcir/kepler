@@ -268,9 +268,10 @@ ran="$(curl -fsS -X POST "${API_URL}/api/v1/automations/${auto_id}/run" -H "auth
 printf '%s' "${ran}" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
-assert d["last_status"] == "triggered", d
+assert d["last_status"] in ("noop", "triggered"), d
 assert d["last_run_at"], d
-print("K18 trigger OK (last_status=triggered)")
+assert d["last_result"], d
+print("K18 trigger OK (last_status=%s, last_result present)" % d["last_status"])
 '
 paused="$(curl -fsS -X PATCH "${API_URL}/api/v1/automations/${auto_id}" \
   -H "authorization: Bearer ${token_a}" -H 'content-type: application/json' -d '{"enabled":false}')"

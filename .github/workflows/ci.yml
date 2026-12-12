@@ -176,6 +176,9 @@ jobs:
       - name: Lessons from a failed review write a draft
         run: cargo test -p kepler-control-plane --lib brain::lessons -- --nocapture
 
+      - name: An automation reads the cron and reports what it found
+        run: cargo test -p kepler-control-plane --lib automations -- --nocapture
+
       - name: Smoke test
         env:
           KEPLER_HOST: 127.0.0.1

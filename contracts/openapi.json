@@ -1129,7 +1129,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Automation triggered",
+            "description": "The run finished; `last_status` is `noop`, `triggered` or `failed` and `last_result` says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -5681,6 +5681,13 @@
           "kind": {
             "type": "string"
           },
+          "last_result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the last order found or why it did nothing. Never code: a proposal summary."
+          },
           "last_run_at": {
             "type": [
               "string",
@@ -5692,7 +5699,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "`running`, `noop`, `triggered` or `failed`. `running` is written when the scheduler claims\nthe row and replaced when the order finishes; a row left `running` for long means a crash."
           },
           "name": {
             "type": "string"
