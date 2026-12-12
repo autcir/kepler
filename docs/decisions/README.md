@@ -19,6 +19,8 @@ decision that is replaced keeps its file and gains a `Superseded by` line.
 | [0012](0012-brain-is-the-home.md) | Superseded by 0013 for the home | The Brain is the home; one Orchestrator owns agents and verticals |
 | [0013](0013-orchestrator-chat-is-the-home.md) | Accepted | The Orchestrator chat is the home; the Brain is its memory |
 | [0014](0014-one-maintainer-merge-rule.md) | Accepted | One maintainer merges their own pull request after a recorded self-review |
+| [0015](0015-project-team-and-run-pinning.md) | Accepted | A project owns a team; a run pins a team version; the reviewer is a role |
+| [0016](0016-affectui-vendored.md) | Accepted | affectUI components are vendored files with a hash manifest, not a dependency |
 
 
 Template:

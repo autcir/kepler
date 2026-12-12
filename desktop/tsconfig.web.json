@@ -21,6 +21,8 @@
     "src/shared/i18n/**/*.ts",
     "src/renderer/src/webMain.tsx",
     "src/renderer/src/App.tsx",
+    "src/renderer/src/affectui/**/*.ts",
+    "src/renderer/src/affectui/**/*.tsx",
     "src/renderer/src/command-center/**/*.ts",
     "src/renderer/src/command-center/**/*.tsx",
     "src/shared/commandCenter.ts",

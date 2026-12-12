@@ -1,0 +1,51 @@
+{
+  "avatar": {
+    "title": "Avatar",
+    "url": "https://www.affectui.com/components/avatar",
+    "license": "MIT",
+    "sha256": "98178f4844527af5aa62256155c3fa9c0bc2a348589740dc6a8dfe5818831ca9",
+    "bytes": 16898
+  },
+  "badge": {
+    "title": "Badge",
+    "url": "https://www.affectui.com/components/badge",
+    "license": "MIT",
+    "sha256": "3365dbe4f745428e19c4f25567afc7ba7416631ac96492d35a685d433cae3803",
+    "bytes": 8620
+  },
+  "card": {
+    "title": "Card",
+    "url": "https://www.affectui.com/components/card",
+    "license": "MIT",
+    "sha256": "793b1a1cb20d3b3d60f036a6f69e1921f930306673e1b6cd88f9c52e2a1a8594",
+    "bytes": 10410
+  },
+  "empty-state": {
+    "title": "Empty State",
+    "url": "https://www.affectui.com/components/empty-state",
+    "license": "MIT",
+    "sha256": "6d0b12693a5aceb9a0a035924d4958ca2d988b02693cf0e54c7c87427803033a",
+    "bytes": 6943
+  },
+  "segmented-control": {
+    "title": "Segmented Control",
+    "url": "https://www.affectui.com/components/segmented-control",
+    "license": "MIT",
+    "sha256": "603cce5bfeb4d63d118c4ec2c8eef729c5d424ac0217cba9c755b3535fcd7fe2",
+    "bytes": 24752
+  },
+  "separator": {
+    "title": "Separator",
+    "url": "https://www.affectui.com/components/separator",
+    "license": "MIT",
+    "sha256": "64f9f84635b2320a8b01df9fdfa03daeeccb8964b2293d5b4e304bb155da283e",
+    "bytes": 4560
+  },
+  "skeleton": {
+    "title": "Skeleton",
+    "url": "https://www.affectui.com/components/skeleton",
+    "license": "MIT",
+    "sha256": "1dca068f06b7b10f9463cd8ac79dc9896e760eb4a162e5c796e3a01370d3fb15",
+    "bytes": 4535
+  }
+}

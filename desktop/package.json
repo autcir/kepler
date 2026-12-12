@@ -26,6 +26,7 @@
     "daemon": "tsx daemon.ts",
     "convex": "convex dev",
     "seed": "node scripts/seed.mjs",
+    "affectui:check": "node scripts/vendor-affectui.mjs --check",
     "build": "vite build --config vite.web.config.ts",
     "build:electron": "electron-vite build && node scripts/backendKit.mjs && node scripts/vdoMcpBuild.mjs",
     "build:mac": "pnpm build:electron && bash scripts/release-mac.sh --build",
