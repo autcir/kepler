@@ -12,6 +12,7 @@ use crate::{
     research::ResearchStore,
     skills::SkillsStore,
     swarm::SwarmStore,
+    teams::TeamStore,
     workflow::WorkflowStore,
 };
 
@@ -28,6 +29,7 @@ pub struct AppState {
     pub workflows: WorkflowStore,
     pub brain: BrainStore,
     pub auth: AuthStore,
+    pub teams: TeamStore,
 }
 
 impl AppState {
@@ -57,6 +59,7 @@ impl AppState {
             swarm: SwarmStore::new(pool.clone()),
             workflows: WorkflowStore::new(pool.clone()),
             brain: BrainStore::new(pool.clone()),
+            teams: TeamStore::new(pool.clone()),
             auth: AuthStore::new(pool),
         })
     }
@@ -66,12 +69,21 @@ impl AppState {
         request: CreateProjectRequest,
         organization_id: Uuid,
     ) -> anyhow::Result<Project> {
+        let now = chrono::Utc::now();
+        let team_id = Uuid::new_v4();
+        let version_id = Uuid::new_v4();
         let project = Project {
             id: Uuid::new_v4(),
             organization_id,
             name: request.name,
-            created_at: chrono::Utc::now(),
+            created_at: now,
+            team_id: Some(team_id),
+            team_version: Some(1),
         };
+
+        // The project, its team and version 1 are written together: no project exists without a
+        // team, not even between two statements.
+        let mut tx = self.db.begin().await?;
 
         sqlx::query(
             "INSERT INTO projects (id, organization_id, name, created_at) VALUES ($1, $2, $3, $4)",
@@ -80,15 +92,42 @@ impl AppState {
         .bind(project.organization_id)
         .bind(&project.name)
         .bind(project.created_at)
-        .execute(&self.db)
+        .execute(&mut *tx)
         .await?;
+
+        sqlx::query(
+            "INSERT INTO project_teams (id, organization_id, project_id, current_version, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $5)",
+        )
+        .bind(team_id)
+        .bind(project.organization_id)
+        .bind(project.id)
+        .bind(1_i32)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO team_versions (id, team_id, version, note, created_at) VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(version_id)
+        .bind(team_id)
+        .bind(1_i32)
+        .bind("initial roster")
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
 
         Ok(project)
     }
 
     pub async fn list_projects(&self, organization_id: Uuid) -> anyhow::Result<Vec<Project>> {
         let projects = sqlx::query_as::<_, Project>(
-            "SELECT id, organization_id, name, created_at FROM projects WHERE organization_id = $1 ORDER BY created_at DESC",
+            "SELECT p.id, p.organization_id, p.name, p.created_at, t.id AS team_id, t.current_version AS team_version \
+             FROM projects p LEFT JOIN project_teams t ON t.project_id = p.id \
+             WHERE p.organization_id = $1 ORDER BY p.created_at DESC",
         )
         .bind(organization_id)
         .fetch_all(&self.db)

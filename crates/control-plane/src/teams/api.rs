@@ -1,0 +1,135 @@
+use axum::{
+    extract::{Path, State},
+    http::HeaderMap,
+    routing::get,
+    Json, Router,
+};
+use uuid::Uuid;
+
+use super::models::{validate_roster, TeamVersion, TeamView, UpdateTeamPayload};
+use crate::{api::guards, error::ApiError, state::AppState};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/v1/projects/{project_id}/team",
+            get(get_team).put(update_team),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/team/versions",
+            get(list_team_versions),
+        )
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/projects/{project_id}/team",
+    tag = "teams",
+    params(("project_id" = Uuid, Path, description = "Project identifier")),
+    responses(
+        (status = 200, description = "Team, current version and roster", body = TeamView),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 422, description = "The project has no team", body = ApiError)
+    )
+)]
+pub async fn get_team(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project_id): Path<Uuid>,
+) -> Result<Json<TeamView>, ApiError> {
+    guards::ensure_project_access(&state, &headers, project_id).await?;
+
+    state
+        .teams
+        .view(project_id)
+        .await
+        .map_err(ApiError::internal)?
+        .map(Json)
+        .ok_or_else(|| ApiError::validation("This project has no team."))
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/projects/{project_id}/team",
+    tag = "teams",
+    params(("project_id" = Uuid, Path, description = "Project identifier")),
+    request_body = UpdateTeamPayload,
+    responses(
+        (status = 200, description = "New roster version written", body = TeamView),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 422, description = "Validation error", body = ApiError)
+    )
+)]
+pub async fn update_team(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project_id): Path<Uuid>,
+    Json(payload): Json<UpdateTeamPayload>,
+) -> Result<Json<TeamView>, ApiError> {
+    let context = guards::ensure_project_access(&state, &headers, project_id).await?;
+
+    if !context.role.can_create_project() {
+        return Err(ApiError::forbidden("Viewers cannot change a project team"));
+    }
+
+    validate_roster(&payload.members).map_err(ApiError::validation)?;
+
+    let team = state
+        .teams
+        .get_by_project(project_id)
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(|| ApiError::validation("This project has no team."))?;
+
+    // Every member must be a registered agent of the same organization.
+    for member in &payload.members {
+        guards::ensure_agent_access(&state, &headers, member.agent_id).await?;
+    }
+
+    state
+        .teams
+        .replace_roster(project_id, &payload.members, &payload.note)
+        .await
+        .map(Json)
+        .map_err(|error| {
+            tracing::warn!(%error, team = %team.id, "failed to write the roster version");
+            ApiError::internal(error)
+        })
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/projects/{project_id}/team/versions",
+    tag = "teams",
+    params(("project_id" = Uuid, Path, description = "Project identifier")),
+    responses(
+        (status = 200, description = "Versions, newest first", body = Vec<TeamVersion>),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 422, description = "The project has no team", body = ApiError)
+    )
+)]
+pub async fn list_team_versions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project_id): Path<Uuid>,
+) -> Result<Json<Vec<TeamVersion>>, ApiError> {
+    guards::ensure_project_access(&state, &headers, project_id).await?;
+
+    let team = state
+        .teams
+        .get_by_project(project_id)
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(|| ApiError::validation("This project has no team."))?;
+
+    let versions = state
+        .teams
+        .list_versions(team.id)
+        .await
+        .map_err(ApiError::internal)?;
+
+    Ok(Json(versions))
+}

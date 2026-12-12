@@ -110,6 +110,8 @@ mod tests {
             steps: vec!["Write the greeting.".to_string()],
             check: vec!["It compiles.".to_string()],
             verify: Some("cargo check".to_string()),
+            agent_id: None,
+            role: None,
         }
     }
 

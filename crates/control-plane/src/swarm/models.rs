@@ -11,6 +11,10 @@ pub struct Run {
     pub goal: String,
     pub status: String,
     pub current_round: u32,
+    /// The team version this run pinned at creation. A later roster change never reaches it.
+    pub team_version_id: Option<Uuid>,
+    /// Budget held in integer cents. A gate on money cannot be a float.
+    pub budget_reserved_cents: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -74,6 +78,8 @@ pub struct TaskReview {
     pub task_id: Uuid,
     pub run_id: Uuid,
     pub reviewer: String,
+    /// The team member who reviewed, when the reviewer came from the pinned roster.
+    pub reviewer_member_id: Option<Uuid>,
     /// `ok` or `fail`.
     pub verdict: String,
     pub notes: String,
