@@ -125,7 +125,7 @@ the seven inline offsets.
   "not connected", whether the stream is starting, failed, or never opened. No phase, no last
   error.
 - "LLM Gateway: 0 configured routes" is derived from the route count with no path to fix it.
-- The storage panel prints absolute local paths (`/home/autcir/...`) in the normal view.
+- The storage panel prints absolute local paths (ones under the home directory) in the normal view.
 
 Fix: separate state from diagnosis (enabled/disabled/paused/failed), carry the last SSE error
 and the reconnect attempt, add a direct action to Models & Keys when no route is configured,

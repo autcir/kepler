@@ -1,7 +1,7 @@
 # Kepler security audit — PC Omarchy/Arch
 
 Date: 2026-12-11, aggiornato il 2026-12-12 (chiusura S-1 e S-3).
-Base: repo kepler (`lavoro/chiudi-audit-ui`), host `studioloq` (Omarchy/Arch, kernel 7.3.6-17-omarchy).
+Base: repo kepler (`lavoro/chiudi-audit-ui`), host `[omesso]` (Omarchy/Arch, kernel `[omesso]`).
 Scope: tutto il PC — firewall, SSH, Docker, PostgreSQL, AnyDesk, sudo, sysctl — più il repo kepler
 (Rust control plane, desktop Electron, deploy Docker).
 
@@ -11,31 +11,32 @@ Ogni finding porta il file e la riga che lo provano. Dove una prova richiede roo
 `sshd -T`, `/etc/sudoers` completo) è detto.
 
 Questo documento è pubblicato senza identificativi e senza password: al loro posto c'è `[omesso]`.
-Chi ha bisogno del valore lo legge dalla cassaforte (`autcir-secrets`), non da qui.
+Chi ha bisogno del valore lo legge dalla cassaforte, non da qui.
 
 ## 0. Stato al 12/12/2026
 
 | finding | stato | come è chiuso | prova |
 |---|---|---|---|
-| S-1 / DB-1: Postgres su `0.0.0.0:5432` con password debole | **chiuso** | container ricreato con `127.0.0.1:5432`, password ruotata e messa in cassaforte, compose riscritto | `ss -ltn` mostra solo `127.0.0.1:5432`; il vecchio `PGPASSWORD` da `172.18.0.2` dà `password authentication failed` |
+| S-1 / DB-1: Postgres su `0.0.0.0:5432` con password debole | **chiuso** | container ricreato con `127.0.0.1:5432`, password ruotata e messa in cassaforte, compose riscritto | `ss -ltn` mostra solo `127.0.0.1:5432`; il vecchio `PGPASSWORD` dal gateway docker dà `password authentication failed` |
 | S-3: AnyDesk root su `0.0.0.0:7070` | **mitigato** | regola `nft` in `inet anydesk_guard`: la 7070 accetta solo da `lo` e `tailscale0`, il resto è scartato e contato. Persistente via drop-in su `anydesk.service` | `nft list table inet anydesk_guard` con contatore che cresce; da un container la 7070 non risponde, da loopback sì |
 | `kepler-api` con `DATABASE_URL` di default (password vecchia) | **chiuso** | il binario non indovina più il database: senza `DATABASE_URL` esce con errore. Il processo debug del 11/12 è stato fermato | `bin/kepler-api.rs`, test in `crates/control-plane` |
+| K-7 / K-8 / C-1: credenziale desktop | **chiuso** | confronto a tempo costante (`sha2` + XOR su Rust, `timingSafeEqual` su Node), credenziale vuota rifiutata, `desktop/session` dietro il guard | `desktop/src/main/commandCenterWorkerApi.test.ts` (6 casi), test `api::auth` in Rust |
 
-Da fare ancora: il firewall vivo (K-1), `desktop/session` senza verifica (K-7), Dockerfile non-root
-(C-6), `sanitize_secrets` (R-2), `cargo audit` (DEP-2), fail2ban e auditd (U-1, U-2).
+Da fare ancora: il firewall vivo (K-1), Dockerfile non-root (C-6), `sanitize_secrets` (R-2),
+`cargo audit` (DEP-2), fail2ban e auditd (U-1, U-2).
 
 Come si ricontrolla la parte chiusa:
 
 ```bash
 ss -ltn | grep 5432                       # solo 127.0.0.1
-PGPASSWORD="$(autcir-secrets get KEPLER_SWARM_PG_PASSWORD)" \
+PGPASSWORD="[password dalla cassaforte]" \
   psql -h 127.0.0.1 -U postgres -d kepler -c 'select 1'
 nft list table inet anydesk_guard         # richiede root
 systemctl show anydesk -p ExecStartPre    # la regola viene riapplicata a ogni avvio
 ```
 
-Il compose del database è anche su GitHub, nel repository privato `autcir/agent-swarm-stack`: se il
-file sparisce di nuovo dal disco, il container si ricrea da lì.
+Il compose del database è anche in un repository privato: se il file sparisce di nuovo dal disco,
+il container si ricrea da lì.
 
 ## 1. Executive summary
 
@@ -44,7 +45,7 @@ Il PC ha una superficie d'attacco grande e un perimetro quasi tutto su localhost
 `pg_hba` con scram sulla LAN, token desktop in memoria, CSP stringente, SQL parametrico,
 `env_clear()` nei benchmark. Le falle vere, in ordine di peso:
 
-1. **`0.0.0.0:5432`** — l'unico DB kepler vivo (`agent-swarm-postgres`) era pubblicato su tutte le
+1. **`0.0.0.0:5432`** — l'unico DB kepler vivo (`[container]`) era pubblicato su tutte le
    interfacce con una password di una parola sola, uguale al nome dell'utente. La LAN arrivava in
    scram, ma la password era debole e nota. Era il finding più serio del giro, chiuso il 12/12
    (vedi §0).
@@ -56,11 +57,12 @@ Il PC ha una superficie d'attacco grande e un perimetro quasi tutto su localhost
    vivo basta che un processo di sviluppo si metta in ascolto perché la porta sia raggiungibile.
 3. **AnyDesk 8.1.1 come root** su `0.0.0.0:7070` (TLS, `certificate required`). Processo root non
    visibile senza sudo. È la superficie remota più esterna del PC.
-4. **Docker.sock root:docker, `autcir` nel gruppo docker** → root via socket senza password.
+4. **Docker.sock root:docker, l'utente di lavoro nel gruppo docker** → root via socket senza password.
 5. **`cargo audit` non installato** sul workspace Rust; `pnpm audit` sul desktop dà 1 high (`ws`).
-6. **`desktop_session`** confronta la credential con `==` (non constant-time) ed emette un token
-   owner di 7 giorni; il worker desktop (`x-vdo-desktop` con `!==`) emette sessione owner **senza
-   verifica**.
+6. **`desktop_session`** confrontava la credential con `==` e il worker desktop con `!==`, e il guard
+   accettava una credential vuota. Chiuso il 12/12: confronto a tempo costante sui due lati,
+   credenziale vuota rifiutata, `desktop/session` dietro lo stesso guard con un test che prova il 403
+   senza header e con header errato.
 7. **Il Dockerfile del control plane non ha `USER` non-root**; `KEPLER_HOST` default `0.0.0.0`.
 8. **Fail2ban, auditd, AppArmor tutti inactive**; kptr_restrict=0.
 
@@ -73,36 +75,35 @@ Il rischio reale è concentrato in: LAN (5432 con password debole, AnyDesk), e i
 
 | Porta | Bind | Processo | Note |
 |---|---|---|---|
-| 5432 | `0.0.0.0` + `[::]` (all'11/12) | docker-proxy → `agent-swarm-postgres-1` | **Postgres kepler, password di una parola sola; dal 12/12 solo `127.0.0.1`** |
-| 7070 | `0.0.0.0` (root) | AnyDesk 8.1.1 (MainPID 4901) | TLS, `certificate required`; dal 12/12 solo loopback e tailnet |
-| 4180 | `*` | next-server v16.4.5 (SalernOS) | pid 163766, cwd `/home/autcir/Work/salernos/web/.next/standalone` |
+| 5432 | `0.0.0.0` + `[::]` (all'11/12) | docker-proxy → `[container]` | **Postgres kepler, password di una parola sola; dal 12/12 solo `127.0.0.1`** |
+| 7070 | `0.0.0.0` (root) | AnyDesk 8.1.1 (MainPID `[omesso]`) | TLS, `certificate required`; dal 12/12 solo loopback e tailnet |
+| 4180 | `*` | next-server v16.4.5 (`[altro progetto]`) | pid `[omesso]`, cwd `[percorso omesso]` |
 | 443/10443/8443/8444/61470 | tailscale0 | tailscaled | tunnel |
 | 1919 | loopback | openvidia | locale |
 | 631 | cups | cupsd | stampa |
 | 3333 | loopback | ssh tunnel | |
-| 55432 | `127.0.0.1` | docker-proxy → `er0s-harness-pg` | pgvector pg17 |
-| 40453 | `127.0.0.1` | kepler desktop (Electron, pid 171009) | worker express, porta effimera |
+| 55432 | `127.0.0.1` | docker-proxy → `[container]` | pgvector pg17 |
+| `[effimera]` | `127.0.0.1` | kepler desktop (Electron, pid `[omesso]`) | worker express |
 
 `8080` **non è in ascolto**: `kepler-api` (control-plane Rust) è spento; il desktop usa il BFF
 express embedded. Il compose kepler pubblica 5433/8080/3000 ma `docker compose ps` è vuoto.
 
-**Finding S-1 (alto, chiuso il 12/12).** `agent-swarm-postgres` su `0.0.0.0:5432`. È l'unico binder su 5432
-(`kepler-db-1` è Exited, exit 0). `docker inspect` dava `POSTGRES_USER=postgres`,
+**Finding S-1 (alto, chiuso il 12/12).** `[container]` su `0.0.0.0:5432`. È l'unico binder su 5432
+(l'altro container è Exited, exit 0). `docker inspect` dava `POSTGRES_USER=postgres`,
 `POSTGRES_PASSWORD=[omesso: una parola sola]`, `POSTGRES_DB=kepler`. `pg_hba.conf`:
 `host all all all scram-sha-256` (le righe `local`/loopback `trust` non coprivano il traffico del
 docker-proxy, che arriva dal gateway della rete bridge). Prova reale di allora:
-`PGPASSWORD=[omesso] psql -h 127.0.0.1 -p 5432 -U postgres` → `select 1` OK. Da LAN bastava quella
-password. Il container era un **orfano**: il compose file `~/Projects/agent-swarm-stack/docker-compose.yml`
-non esisteva più sul disco (solo la label docker), restart `unless-stopped`.
+`psql` con la password di allora su `127.0.0.1:5432` → `select 1` OK. Da LAN bastava quella
+password. Il container era un **orfano**: il suo compose file non esisteva più sul disco (solo la label
+docker), restart `unless-stopped`.
 
-Chiusura del 12/12: compose riscritto in `~/Projects/agent-swarm-stack/docker-compose.yml` con
-`127.0.0.1:5432:5432` e la password presa dalla variabile `KEPLER_SWARM_PG_PASSWORD`, container
+Chiusura del 12/12: compose riscritto con `127.0.0.1:5432:5432` e la password presa da una
+variabile d'ambiente, container
 ricreato sullo stesso volume, `ALTER USER postgres PASSWORD` con un valore nuovo di 48 hex messo in
-cassaforte. La vecchia password ora fallisce da `172.18.0.2` (percorso in scram), la nuova passa,
-e la porta risponde solo su loopback. Il dump pre-modifica è in `/tmp/opencode/kepler-swarm-backup.dump`
-(88 KB) e non serve più.
+cassaforte. La vecchia password ora fallisce dal gateway docker (percorso in scram), la nuova passa,
+e la porta risponde solo su loopback. Il dump pre-modifica è stato fatto fuori dal repo (88 KB) e non serve più.
 
-**Finding S-2 (medio).** `4180` su `*` (SalernOS next-server). Superficie web esposta su LAN,
+**Finding S-2 (medio).** `4180` su `*` (un altro progetto sul PC). Superficie web esposta su LAN,
 fuori dal perimetro kepler ma dentro il PC.
 
 **Finding S-3 (medio, mitigato il 12/12).** AnyDesk su `0.0.0.0:7070`, id dell'installazione
@@ -154,12 +155,13 @@ root) e `ip_forward=1` senza firewall. `zz-local-memory.conf` locale con `swappi
 
 - `sshd_config` minimale + drop-in `99-archlinux.conf` (`KbdInteractive no`, `UsePAM yes`).
   `sshd -T` richiede root.
-- Utenti con shell: root, git (git-shell), autcir, er0s-ci, postgres, greeter. `/etc/shadow` e
+- Utenti con shell: quelli standard del sistema più l'utente di lavoro e quello della CI.
+  `/etc/shadow` e
   `/etc/gshadow` root:root 600.
 - SSH keys: `~/.ssh` con 4 pem 600, `google_compute_engine` 600 (non in git),
-  `authorized_keys` con 1 chiave (`autcir`). Pem world-readable solo in `.cache/er0s-posta-test-*`
-  (test CA, accettabile).
-- `sudo`: `autcir` `(ALL) ALL` + NOPASSWD per asdcontrol/omarchy-*. `sudo -l` (con cache) mostra
+  `authorized_keys` con 1 chiave. Pem world-readable solo in una cache di test (CA di prova,
+  accettabile).
+- `sudo`: l'utente di lavoro ha `(ALL) ALL` + NOPASSWD per asdcontrol/omarchy-*. `sudo -l` (con cache) mostra
   `secure_path`, `passwd_tries=10`, `timestamp_timeout=10`, NOPASSWD su asdcontrol e
   omarchy-*. **`/etc/sudoers` 5031 byte, `sudoers.d/` non leggibile senza root** (permesso negato
   alla directory): c'è altro dentro.
@@ -170,38 +172,38 @@ root) e `ip_forward=1` senza firewall. `zz-local-memory.conf` locale con `swappi
 **Finding U-2 (medio).** `auditd` inactive: niente traccia di cosa cambia root o di quale
 processo ascolta. `AppArmor` inactive: nessun confinamento dei demone.
 **Finding U-3 (basso).** `/etc/sudoers.d/` non leggibile senza root: da verificare (potrebbe
-contenere regole extra). `autcir` `(ALL) ALL` = root a scelta.
+contenere regole extra). L'utente di lavoro ha `(ALL) ALL` = root a scelta.
 
 ## 5. Docker
 
-- `/var/run/docker.sock` `root:docker` (GID 967), `autcir` nel gruppo docker → **root via socket**
+- `/var/run/docker.sock` `root:docker`, l'utente di lavoro nel gruppo docker → **root via socket**
   senza password. È il canale di elevazione più diretto del PC.
-- Container: `agent-swarm-postgres-1` (postgres:16-alpine, all'11/12 `0.0.0.0:5432`,
+- Container: `[container]` (postgres:16-alpine, all'11/12 `0.0.0.0:5432`,
   `POSTGRES_PASSWORD=[omesso]`; dal 12/12 `127.0.0.1:5432` e password ruotata),
-  `er0s-harness-pg` (pgvector pg17, `127.0.0.1:55432`, `POSTGRES_USER=er0s`,
+  `[container]` (pgvector pg17, `127.0.0.1:55432`, un ruolo applicativo,
   `POSTGRES_PASSWORD=[omesso: 32 hex, leggibile in docker inspect]`),
-  `kepler-db-1` (Exited).
+  un terzo container (Exited).
 
-**Finding D-1 (alto).** `docker.sock` → root. Chiunque ottenga `autcir` (o un processo nel gruppo
+**Finding D-1 (alto).** `docker.sock` → root. Chiunque ottenga l'utente di lavoro (o un processo nel gruppo
 docker) monta `/` e diventa root. È intrinseco al design (serve per il lavoro) ma va documentato
 nel model e il sock va trattato come un secret.
-**Finding D-2 (medio).** `er0s-harness-pg`: password 32 hex in chiaro in `docker inspect`
+**Finding D-2 (medio).** `[container]`: password in chiaro in `docker inspect`
 (`POSTGRES_PASSWORD`). `pg_hba` con `trust` su localhost + `scram-sha-256` su LAN, stesso shape di
-agent-swarm. Ruoli login: solo `er0s`. La password è in `docker inspect`, leggibile da chi sta nel
+[container]. Ruoli login: uno solo. La password è in `docker inspect`, leggibile da chi sta nel
 gruppo docker.
 
 ## 6. PostgreSQL kepler (il DB vivo)
 
-Riepilogo: il DB kepler **vivo è `agent-swarm-postgres-1`** su 5432, non `kepler-db-1` (Exited).
-`kepler-db-1` (env `kepler/kepler`, `127.0.0.1:5439`) è spento. `kepler-api` (control plane) è
+Riepilogo: il DB kepler **vivo è `[container]`** su 5432, non quello spento che il compose
+descriveva. `kepler-api` (control plane) è
 spento (8080 libero), il desktop usa il BFF express.
 
 **Finding DB-1 (alto, chiuso il 12/12).** `0.0.0.0:5432` + password di una parola sola. See S-1.
-**Finding DB-2 (basso).** `pg_hba` `trust` su local/127/::1/replication (in `er0s-harness-pg`):
+**Finding DB-2 (basso).** `pg_hba` `trust` su local/127/::1/replication (in `[container]`):
 qualsiasi processo locale con uid mapped entra senza password. Accettabile su loopback ma va
 saputo. Nel container kepler le righe `local` sono `trust` e il traffico del docker-proxy arriva dal
 gateway della rete bridge, quindi passa in scram.
-**Finding DB-3 (basso).** Un solo ruolo login (`postgres`/`er0s`), nessun ruolo applicativo
+**Finding DB-3 (basso).** Un solo ruolo login per database, nessun ruolo applicativo
 separato per kepler: il control plane si connette come superuser.
 
 ## 7. Codice kepler — control plane (Rust)
@@ -209,13 +211,13 @@ separato per kepler: il control plane si connette come superuser.
 ### 7.1 `api/auth.rs` — register/login/logout/me + desktop_session
 
 `desktop_session` confronta `KEPLER_DESKTOP_CREDENTIAL` con gli header
-`x-kepler-desktop-credential` / `x-vdo-desktop` con `==` (non constant-time), poi
-`issue_desktop_session()` crea/finda `local-owner@kepler.local` con password random e session
-7 giorni.
+`x-kepler-desktop-credential` / `x-vdo-desktop`, poi `issue_desktop_session()` crea/finda
+`local-owner@kepler.local` con password random e session 7 giorni.
 
-**Finding C-1 (medio).** `==` non constant-time sul confronto credential. Il vettore è un
-timing attack su una credential locale, concreto ma di nicchia. Fix: `subtle::ConstantTimeEq` o
-`ring::constant_time`.
+**Finding C-1 (medio, chiuso il 12/12).** Il confronto era `==`, non constant-time. Ora entrambi i
+lati passano da SHA-256 e il confronto è un XOR accumulato su 32 byte: la lunghezza del valore
+inviato non cambia il numero di giri e non c'è short-circuit. Nessuna dipendenza nuova: `sha2` era
+già nel crate.
 **Finding C-2 (basso).** `local-owner@kepler.local` con password random: l'owner desktop non ha
 un percorso di revoca pulito (token 7 giorni).
 
@@ -292,19 +294,21 @@ esegue un binario ostile. Superficie standard del discovery, da sapere.
 
 ### 8.1 `commandCenterWorker.ts` — BFF loopback
 
-express su `127.0.0.1:0` (porta effimera, 40453 in vita). Header `x-vdo-desktop` confrontato con
-`!==` (non constant-time), `desktop/session` emette token owner **senza verifica** (crea owner
-random se non esiste).
+express su `127.0.0.1:0` (porta effimera). Il costruttore dell'app è ora in
+`commandCenterWorkerApi.ts`, così un test la avvia sulla stessa porta effimera e prova i percorsi che
+proverebbe un processo locale. L'header `x-vdo-desktop` passa da `timingSafeStringEqual` e una
+credenziale vuota non apre niente.
 
-**Finding K-7 (alto, desktop).** `desktop/session` senza verifica: chiunque passi dal worker su
-`127.0.0.1:0` ottiene un token owner. Il worker è loopback e la credential è `randomBytes(32)` per
-avvio (`commandCenterApi.ts`), quindi il gate è l'header `x-vdo-desktop`. Ma `!==` confronta e
-`desktop/session` non richiede la credential: **un processo locale che conosce la porta effimera e
-sa leggere l'header (o che è lo stesso worker via IPC) ottiene owner**. Da chiudere: `desktop/session`
-deve verificare la credential come `api/auth.rs` fa.
+**Finding K-7 (alto, desktop, chiuso il 12/12, con una correzione al finding).** Il finding diceva
+che `desktop/session` emetteva un token **senza verifica**. Riletto il codice, il middleware
+`api.use(PREFIX, …)` era già montato prima della rotta e copriva anche `/desktop/session`. Restavano
+due difetti veri: il confronto `!==` e il fatto che una credenziale vuota combaciava con
+`undefined !== ''` falso, quindi chi mandava l'header vuoto su un worker avviato senza credenziale
+passava. Ora la credenziale vuota è rifiutata, il confronto è a tempo costante, e sei casi provano
+che senza header o con header errato non esce alcun token.
 
-**Finding K-8 (medio, desktop).** `x-vdo-desktop` con `!==` non constant-time. Stesso tema di
-C-1.
+**Finding K-8 (medio, desktop, chiuso il 12/12).** `x-vdo-desktop` con `!==` non constant-time.
+Stesso tema di C-1, stessa chiusura.
 
 ### 8.2 `commandCenterApi.ts` — credential
 
@@ -313,8 +317,9 @@ credential non vive in env.
 
 ### 8.3 `workspaceTools.ts` — exec
 
-exec di `gh`/`docker` (docker start/stop container) dietro lo stesso header `x-vdo-desktop`. Se
-K-7 cade (sessione senza verifica), si arriva a start/stop di container. **Peggio di quanto
+exec di `gh`/`docker` (docker start/stop container) dietro lo stesso header `x-vdo-desktop`. Con il
+guard a tempo costante e la credenziale vuota rifiutata, per arrivarci serve la credenziale di
+quell'avvio. **Peggio di quanto
 sembra:** la superficie è "controlla i container Docker" = quasi root (docker.sock).
 
 ### 8.4 `server/security.ts` — SessionManager
@@ -331,12 +336,12 @@ to localStorage/sessionStorage)". **Punto buono.** SECURITY.md dichiara la limit
 ### 8.6 `command-center.json` + `.key`
 
 `command-center.json` (614 KB, 600) con chiavi workflows/teams/users/projects/agents/runs/
-approvals/...; `command-center.json.key` 64 byte (600). Directory `.config/KEPLER/` 700. La chiave
+approvals/...; il file `.key` 64 byte (600). La directory dello stato è 700. La chiave
 cripta il JSON. **Punto buono.**
 
 ### 8.7 Processi kepler in vita
 
-`/home/autcir/.local/opt/kepler/kepler` (pid 171009, `--user-data-dir=/home/autcir/.config/KEPLER`).
+il binario installato dell'app (pid `[omesso]`, `--user-data-dir=[percorso omesso]`).
 Nessun `kepler-api` o `commandCenterWorker` come processo separato: il worker è un worker thread
 dentro l'Electron main. **Buono:** meno superfici.
 
@@ -355,25 +360,25 @@ Rust siano pulite. Installare `cargo-audit` e girarlo (serve una chiave OpenVidi
 ## 10. Riepilogo finding per severità
 
 ### Alto
-- **S-1 / DB-1 (chiuso il 12/12)** — `0.0.0.0:5432` agent-swarm-postgres, password di una parola. Ora `127.0.0.1:5432` con password ruotata in cassaforte.
+- **S-1 / DB-1 (chiuso il 12/12)** — `0.0.0.0:5432` sul container del DB, password di una parola. Ora `127.0.0.1:5432` con password ruotata in cassaforte.
 - **K-1** — nessun firewall vivo: `nftables.service` disabled, `/etc/nftables.conf` non applicato, `ip_forward=1`, 28 porte `0.0.0.0`. `enable --now nftables`.
 - **S-3 (mitigato il 12/12)** — AnyDesk root su `0.0.0.0:7070`. Ora la porta accetta solo da loopback e tailnet, il resto è scartato e contato.
-- **D-1** — `docker.sock` root:docker, `autcir` nel gruppo → root via socket. Trattare come secret.
-- **K-7 desktop** — `desktop/session` senza verifica del credential: token owner da un processo locale sul worker.
+- **D-1** — `docker.sock` root:docker, l'utente di lavoro nel gruppo → root via socket. Trattare come secret.
+- **K-7 desktop (chiuso il 12/12)** — il guard copriva già `desktop/session`, ma accettava una credenziale vuota e confrontava con `!==`. Ora no.
 
 ### Medio
-- **S-2** — `4180` su `*` (SalernOS next-server).
+- **S-2** — `4180` su `*` (un altro progetto sul PC).
 - **K-2** — `kptr_restrict=0`, `ip_forward=1`.
 - **U-1** — fail2ban inactive (brute force SSH/AnyDesk).
 - **U-2** — auditd + AppArmor inactive.
-- **D-2** — `er0s-harness-pg` password 32 hex in chiaro in `docker inspect`.
-- **C-1** — `desktop_session` `==` non constant-time.
+- **D-2** — password del container del DB in chiaro in `docker inspect`.
+- **C-1 (chiuso il 12/12)** — `desktop_session` ora confronta con SHA-256 più XOR accumulato.
 - **C-2** — `local-owner@kepler.local` senza revoca pulita (token 7 gg).
 - **C-3** — nessun rate limiting su login/register.
 - **C-5** — `KEPLER_HOST` default `0.0.0.0`.
 - **C-6** — Dockerfile control plane e nginx senza `USER` non-root.
 - **R-2** — `sanitize_secrets=false` default: i secret passano all'agent.
-- **K-8 desktop** — `x-vdo-desktop` `!==` non constant-time.
+- **K-8 desktop (chiuso il 12/12)** — `x-vdo-desktop` ora passa da `timingSafeStringEqual`.
 - **DEP-1** — `ws` high (DoS).
 - **DEP-2** — `cargo audit` mai girato.
 
@@ -408,12 +413,12 @@ Rust siano pulite. Installare `cargo-audit` e girarlo (serve una chiave OpenVidi
 - `sshd -T` — la config effective di sshd.
 - `cat /etc/sudoers` + `ls -la /etc/sudoers.d/` — il sudoers completo.
 - `sudo ss -tulpnH | grep 7070` — owner del listener 7070 (AnyDesk).
-- `sudo -l` completo — tutte le regole NOPASSWD di autcir.
+- `sudo -l` completo — tutte le regole NOPASSWD dell'utente di lavoro.
 
 Comando unico (una password):
 
 ```bash
-sudo sh -c 'nft list ruleset > /tmp/opencode/audit-nft.txt 2>&1; sshd -T > /tmp/opencode/audit-sshd.txt 2>&1; cat /etc/sudoers > /tmp/opencode/audit-sudoers.txt; ls -la /etc/sudoers.d/ >> /tmp/opencode/audit-sudoers.txt; ss -tulpnH | grep 7070 >> /tmp/opencode/audit-ports.txt; sudo -l >> /tmp/opencode/audit-sudo.txt 2>&1'
+sudo sh -c 'nft list ruleset; sshd -T; cat /etc/sudoers; ls -la /etc/sudoers.d/; ss -tulpnH | grep 7070; sudo -l'
 ```
 
 ## 13. Ordine di chiusura consigliato
@@ -423,17 +428,18 @@ sudo sh -c 'nft list ruleset > /tmp/opencode/audit-nft.txt 2>&1; sshd -T > /tmp/
 2. **Firewall** (K-1): `systemctl enable --now nftables`, prove con `nft list ruleset`.
 3. **AnyDesk access control** (S-3). **Fatto il 12/12**: regola `nft` su 7070, solo loopback e
    tailnet, riapplicata a ogni avvio del servizio. Resta da provare da un host esterno.
-4. **`desktop/session`** (K-7): verificare la credential nel worker, come `api/auth.rs`.
+4. **`desktop/session`** (K-7). **Fatto il 12/12**: guard a tempo costante, credenziale vuota
+   rifiutata, sei casi in `commandCenterWorkerApi.test.ts`.
 5. **Dockerfile USER non-root** (C-6) + `sanitize_secrets=true` (R-2).
 6. **`cargo audit`** (DEP-2) + bump `ws` (DEP-1).
 7. **fail2ban + auditd** (U-1/U-2).
-8. Il resto (constant-time, rate limit, sudoers.d, 4180) quando c'è fiato.
+8. Il resto (rate limit, sudoers.d, 4180) quando c'è fiato.
 
 ---
 
 *Nota di chiusura.* Il PC è un workstation di sviluppo con Tailscale, AnyDesk, Docker e un DB kepler.
 Il modello (SECURITY.md) è "operatore e rete fidata": dentro quel modello, quasi tutto è hardening.
 Le quattro cose che escono dal modello sono: 5432 con password debole sulla LAN, AnyDesk root, il
-firewall spento e `desktop/session` senza verifica. Il 12/12 ne sono state chiuse due (5432, AnyDesk),
-il firewall e `desktop/session` restano aperte. Quelle quattro chiuse, il PC è in una posizione
+firewall spento e la credenziale desktop. Il 12/12 ne sono state chiuse tre (5432, AnyDesk,
+credenziale desktop); il firewall (K-1) resta aperto. Quelle quattro chiuse, il PC è in una posizione
 difendibile.

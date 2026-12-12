@@ -136,7 +136,7 @@ orizzontale) e nessun elemento visibile esce dal bordo destro. La barra sinistra
 due colonne senza testo tagliato. I 12 temi cambiano senza ricaricare e restano leggibili,
 compresi i tre chiari (Claude Editorial, Catppuccin Latte, Antigravity Studio). Nessun errore
 di pagina o di console; solo i 401/404 attesi delle fonti non configurate. Gli screenshot sono
-in `/tmp/opencode/shots` (fuori dal repo, non committati).
+in una cartella di schermate fuori dal repo (non committate).
 
 ## 6. Difetti corretti (un commit per difetto)
 

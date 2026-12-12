@@ -4,8 +4,8 @@
   "status": "current",
   "command": "deliver",
   "type": "architecture",
-  "input": "/home/autcir/Projects/kepler/.archify/architecture-kepler-orchestrator-20261212-025810/candidate.json",
-  "output": "/home/autcir/Projects/kepler/.archify/architecture-kepler-orchestrator-20261212-025810/kepler-orchestrator.html",
+  "input": "architecture-kepler-orchestrator-20261212-025810/candidate.json",
+  "output": "architecture-kepler-orchestrator-20261212-025810/kepler-orchestrator.html",
   "specification": {
     "sha256": "fb872565f222662ac36a77447739d9dd4f1e43cf13049f21d4d008e7ce1bdccf",
     "bytes": 12745
