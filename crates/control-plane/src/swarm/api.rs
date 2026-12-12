@@ -4,7 +4,7 @@ use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
     response::sse::{Event, KeepAlive, Sse},
-    routing::{get, post},
+    routing::{get, patch, post},
     Json, Router,
 };
 use futures::{Stream, StreamExt};
@@ -74,6 +74,16 @@ pub struct CreateMemoryPayload {
 #[derive(Debug, Deserialize, IntoParams, ToSchema)]
 pub struct SearchMemoryParams {
     pub q: Option<String>,
+    /// Include `draft` memories. Off by default: the Brain reads approved text only.
+    #[serde(default)]
+    pub include_draft: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateMemoryPayload {
+    /// One of `draft`, `approved`, `rejected`.
+    pub status: String,
+    pub reviewer: Option<String>,
 }
 
 fn default_importance() -> u8 {
@@ -94,6 +104,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/projects/{project_id}/memories",
             post(add_memory).get(search_memories),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/memories/{memory_id}",
+            patch(update_memory),
         )
         .route("/api/v1/projects/{project_id}/tree", get(project_tree))
         .route("/api/v1/runs/{run_id}/events", get(stream_events))
@@ -505,11 +519,45 @@ pub async fn search_memories(
 
     let memories = state
         .swarm
-        .search_memories(project_id, params.q)
+        .search_memories(project_id, params.q, params.include_draft)
         .await
         .map_err(ApiError::internal)?;
 
     Ok(Json(memories))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/projects/{project_id}/memories/{memory_id}",
+    tag = "memories",
+    params(
+        ("project_id" = Uuid, Path, description = "Project identifier"),
+        ("memory_id" = Uuid, Path, description = "Memory identifier")
+    ),
+    request_body = UpdateMemoryPayload,
+    responses(
+        (status = 200, description = "Memory governance updated", body = Memory),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 404, description = "Memory not found", body = ApiError),
+        (status = 422, description = "Invalid status", body = ApiError)
+    )
+)]
+pub async fn update_memory(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((project_id, memory_id)): Path<(Uuid, Uuid)>,
+    Json(payload): Json<UpdateMemoryPayload>,
+) -> Result<Json<Memory>, ApiError> {
+    guards::ensure_project_access(&state, &headers, project_id).await?;
+
+    state
+        .swarm
+        .update_memory_governance(project_id, memory_id, payload.status, payload.reviewer)
+        .await
+        .map_err(|error| ApiError::validation(error.to_string()))?
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found("Memory not found"))
 }
 
 #[utoipa::path(
