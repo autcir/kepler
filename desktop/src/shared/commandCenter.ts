@@ -44,6 +44,26 @@ export interface Team {
   createdAt: string;
 }
 
+export type TeamMemberRole = 'coordinator' | 'worker' | 'reviewer' | 'monitor';
+
+export interface TeamMember {
+  agent_id: string;
+  role: TeamMemberRole;
+  vertical: string;
+  budget_limit_cents: number;
+}
+
+export interface ProjectTeam {
+  id: string;
+  project_id: string;
+  current_version: number;
+}
+
+export interface TeamView {
+  team: ProjectTeam;
+  members: TeamMember[];
+}
+
 export interface TeamInvite {
   id: string;
   organizationId?: string;

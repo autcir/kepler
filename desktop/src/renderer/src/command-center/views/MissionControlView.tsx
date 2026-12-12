@@ -124,7 +124,7 @@ import { SettingsDialog } from '../components/SettingsDialog';
 import { ConfirmDialog, StepStateBadge, ViewSkeleton } from '../components/UiStates';
 import { WorkspaceOnboardingModal } from '../components/WorkspaceOnboardingModal';
 import { AgentManagerInspector, type InspectorTab } from './AgentManagerInspector';
-import type { AgentsHubTab } from './AgentsHubView';
+import { AgentsHubView, type AgentsHubTab } from './AgentsHubView';
 import { SwarmBoardView } from './SwarmBoardView';
 import { AntigravityComposer, type ComposerMode, type ComposerPermissionMode } from './AntigravityComposer';
 import { AutomationsView, type AutomationsTab } from './AutomationsView';
@@ -200,6 +200,7 @@ interface Props {
   onGoBack?: () => void;
   onGoForward?: () => void;
   requestedView:
+    | 'agents'
     | 'mission_control'
     | 'automations'
     | 'plugins'
@@ -221,6 +222,7 @@ interface Props {
 }
 
 type CenterMode =
+  | 'agents'
   | 'automations'
   | 'plugins'
   | 'workflows'
@@ -2563,8 +2565,9 @@ export function MissionControlView({
         centerMode={centerMode}
         settingsTab={hubTabs.settings}
         orchestratorOpen={
-          activeView === 'plugins' &&
-          (hubTabs.customSub === 'custom_agents' || hubTabs.customSub === 'orchestrator')
+          activeView === 'agents' ||
+          (activeView === 'plugins' &&
+            (hubTabs.customSub === 'custom_agents' || hubTabs.customSub === 'orchestrator'))
         }
         organizationName={organizationName}
         currentUser={currentUser}
@@ -2815,6 +2818,30 @@ export function MissionControlView({
               </div>
             )}
             {centerMode === 'module' && <div className="vdo-center-view">{workspaceContent}</div>}
+            {centerMode === 'agents' && (
+              <div className="vdo-center-view">
+                <div className="kp-ag-cust-page">
+                  <AgentsHubView
+                    heading="Agents"
+                    subtitle="The organisation's agents, project teams, verticals, runs and CLIs."
+                    activeTab={hubTabs.agents}
+                    onTabChange={(tab) => onChangeHubTab('agents', tab)}
+                    agents={agents.length > 0 ? agents : herdrAgents}
+                    runs={runs}
+                    verticals={verticals}
+                    plans={plans}
+                    memoryEntries={memoryEntries}
+                    projects={projects}
+                    repositories={repositories}
+                    tasks={tasks}
+                    modelRoutes={appModelRoutes.length > 0 ? appModelRoutes : modelRoutes}
+                    runtime={runtimeBridge}
+                    onRefresh={onRefresh}
+                    onToast={onToast}
+                  />
+                </div>
+              </div>
+            )}
             {centerMode === 'swarm' && (
               <div className="vdo-center-view">
                 <SwarmBoardView />

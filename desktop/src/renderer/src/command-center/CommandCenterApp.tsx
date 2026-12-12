@@ -1,6 +1,7 @@
 import { WORKSPACE_AUTO_UPDATE_KEY } from '../../../shared/workspaceTools';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import {
+  Bot,
   Brain,
   Code2,
   FolderKanban,
@@ -58,6 +59,7 @@ import {
 export type NavView =
   | 'brain'
   | 'orchestrator'
+  | 'agents'
   | 'mission_control'
   | 'automations'
   | 'swarm'
@@ -79,6 +81,7 @@ interface NavHistoryEntry {
 const NAV_ITEMS: Array<{ id: NavView; label: string; group: string; icon: typeof Workflow }> = [
   { id: 'brain', label: 'Brain', group: 'Workspace', icon: Brain },
   { id: 'orchestrator', label: 'Orchestrator', group: 'Workspace', icon: Network },
+  { id: 'agents', label: 'Agents', group: 'Workspace', icon: Bot },
   { id: 'mission_control', label: 'Conversations', group: 'Threads', icon: MessageSquare },
   { id: 'projects', label: 'Projects', group: 'Engineering', icon: FolderKanban },
   { id: 'automations', label: 'Automations', group: 'System', icon: Workflow },
@@ -89,8 +92,17 @@ const NAV_ITEMS: Array<{ id: NavView; label: string; group: string; icon: typeof
 
 function isStudioView(
   view: NavView,
-): view is 'mission_control' | 'automations' | 'swarm' | 'plugins' | 'workflows' | 'settings' | 'editor' {
+): view is
+  | 'agents'
+  | 'mission_control'
+  | 'automations'
+  | 'swarm'
+  | 'plugins'
+  | 'workflows'
+  | 'settings'
+  | 'editor' {
   return (
+    view === 'agents' ||
     view === 'mission_control' ||
     view === 'automations' ||
     view === 'swarm' ||
@@ -221,10 +233,7 @@ export function CommandCenterApp(): ReactElement {
           applyNavEntry({ ...cur, view: 'brain' }, true);
           return;
         case 'orchestrator':
-          applyNavEntry(
-            { ...cur, view: 'plugins', customSubView: 'orchestrator', agentsTab: 'verticals' },
-            true,
-          );
+          applyNavEntry({ ...cur, view: 'mission_control' }, true);
           return;
         case 'mission_control':
         case 'agent_thread':
@@ -270,7 +279,20 @@ export function CommandCenterApp(): ReactElement {
         case 'documents':
           applyNavEntry({ ...cur, view: 'plugins', customSubView: 'skills_rules' }, true);
           return;
-        case 'agents':
+        case 'agents': {
+          const nextAgentsTab: AgentsHubTab =
+            explicitTab === 'studio' ||
+            explicitTab === 'agents' ||
+            explicitTab === 'teams' ||
+            explicitTab === 'verticals' ||
+            explicitTab === 'runs' ||
+            explicitTab === 'herdr' ||
+            explicitTab === 'grid'
+              ? explicitTab
+              : cur.agentsTab;
+          applyNavEntry({ ...cur, view: 'agents', agentsTab: nextAgentsTab }, true);
+          return;
+        }
         case 'verticals':
         case 'runs':
         case 'herdr_fleet':
