@@ -2757,6 +2757,15 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "include_draft",
+            "in": "query",
+            "description": "Include `draft` memories. Off by default: the Brain reads approved text only.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -2845,6 +2854,295 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/memories/{memory_id}": {
+      "patch": {
+        "tags": [
+          "memories"
+        ],
+        "operationId": "update_memory",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "description": "Project identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "path",
+            "description": "Memory identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMemoryPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Memory governance updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Memory not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/team": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "get_team",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "description": "Project identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Team, current version and roster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The project has no team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "update_team",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "description": "Project identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTeamPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "New roster version written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/team/versions": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "list_team_versions",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "description": "Project identifier",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Versions, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TeamVersion"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The project has no team",
             "content": {
               "application/json": {
                 "schema": {
@@ -6935,7 +7233,10 @@
           "title",
           "content",
           "importance",
-          "created_at"
+          "status",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "properties": {
           "agent": {
@@ -6964,8 +7265,27 @@
             "type": "string",
             "format": "uuid"
           },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "One of `MEMORY_STATUSES`."
+          },
           "title": {
             "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Starts at 1 and grows by one at every governance change."
           }
         }
       },
@@ -7257,6 +7577,22 @@
           "organization_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "team_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The owning team, present for every project created since migration 0017."
+          },
+          "team_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The team's current version, present for every project created since migration 0017."
           }
         }
       },
@@ -7271,6 +7607,44 @@
             "items": {
               "$ref": "#/components/schemas/Project"
             }
+          }
+        }
+      },
+      "ProjectTeam": {
+        "type": "object",
+        "description": "A project's team. One per project, created with the project.",
+        "required": [
+          "id",
+          "organization_id",
+          "project_id",
+          "current_version",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current_version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -7372,10 +7746,16 @@
           "goal",
           "status",
           "current_round",
+          "budget_reserved_cents",
           "created_at",
           "updated_at"
         ],
         "properties": {
+          "budget_reserved_cents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Budget held in integer cents. A gate on money cannot be a float."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -7398,6 +7778,14 @@
           },
           "status": {
             "type": "string"
+          },
+          "team_version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The team version this run pinned at creation. A later roster change never reaches it."
           },
           "updated_at": {
             "type": "string",
@@ -7521,6 +7909,10 @@
       "SearchMemoryParams": {
         "type": "object",
         "properties": {
+          "include_draft": {
+            "type": "boolean",
+            "description": "Include `draft` memories. Off by default: the Brain reads approved text only."
+          },
           "q": {
             "type": [
               "string",
@@ -7822,6 +8214,14 @@
           "reviewer": {
             "type": "string"
           },
+          "reviewer_member_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The team member who reviewed, when the reviewer came from the pinned roster."
+          },
           "run_id": {
             "type": "string",
             "format": "uuid"
@@ -7833,6 +8233,142 @@
           "verdict": {
             "type": "string",
             "description": "`ok` or `fail`."
+          }
+        }
+      },
+      "TeamMember": {
+        "type": "object",
+        "description": "A row of a version: which agent fills which role, optionally scoped and budgeted in cents.",
+        "required": [
+          "id",
+          "team_version_id",
+          "agent_id",
+          "role",
+          "created_at"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "budget_limit_cents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string"
+          },
+          "team_version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "vertical": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TeamMemberPayload": {
+        "type": "object",
+        "description": "One member as a client proposes it. No id: the version owns the ids.",
+        "required": [
+          "agent_id",
+          "role"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "budget_limit_cents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "role": {
+            "type": "string"
+          },
+          "vertical": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TeamVersion": {
+        "type": "object",
+        "description": "One immutable version of a roster. A change writes the next version, never edits this one.",
+        "required": [
+          "id",
+          "team_id",
+          "version",
+          "note",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "note": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "TeamView": {
+        "type": "object",
+        "description": "The team as the API returns it: the team, its current version and that version's roster.",
+        "required": [
+          "team",
+          "members"
+        ],
+        "properties": {
+          "current_version": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TeamVersion"
+              }
+            ]
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamMember"
+            }
+          },
+          "team": {
+            "$ref": "#/components/schemas/ProjectTeam"
           }
         }
       },
@@ -7949,6 +8485,24 @@
           }
         }
       },
+      "UpdateMemoryPayload": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "One of `draft`, `approved`, `rejected`."
+          }
+        }
+      },
       "UpdateOrganizationBrainPayload": {
         "type": "object",
         "properties": {
@@ -8001,6 +8555,24 @@
             ]
           },
           "status": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateTeamPayload": {
+        "type": "object",
+        "description": "A roster change: the whole new membership and a note for the version.",
+        "required": [
+          "members"
+        ],
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamMemberPayload"
+            }
+          },
+          "note": {
             "type": "string"
           }
         }
@@ -8194,6 +8766,10 @@
     {
       "name": "agents",
       "description": "Agent runtime registry"
+    },
+    {
+      "name": "teams",
+      "description": "Project teams and their immutable roster versions"
     },
     {
       "name": "runs",
