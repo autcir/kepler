@@ -64,6 +64,7 @@ import { createPhase9Router } from './intelligence/router';
 import { createWebParityRouter } from './execution/webParityRouter';
 import { createStoreCatalogRouter } from './storeCatalogRouter';
 import { createSwarmBoardRouter } from './swarmBoardRouter';
+import { getProjectTeamFromControlPlane } from './teamsProxy';
 import { type AuthedRequest as BaseAuthedRequest, nowIso, paramStr, str } from './routerHelpers';
 import { CommandCenterStore, WorkspaceWriteConflict, type StoredUser } from './store';
 
@@ -1028,6 +1029,29 @@ export function createApiRouter(
       return;
     }
     res.json({ project });
+  });
+
+  router.get('/projects/:projectId/team', requirePerm('read', 'project'), async (req: AuthedRequest, res) => {
+    const projectId = paramStr(req.params.projectId);
+    const project = store.getState().projects.find((p) => p.id === projectId);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found' });
+      return;
+    }
+    if (!canAccessProject(req.autcirUser!, project)) {
+      denyProjectAccess(req.autcirUser!, res, 'project', project.id, project.id);
+      return;
+    }
+    try {
+      const result = await getProjectTeamFromControlPlane(projectId);
+      if (!result) {
+        res.status(501).json({ error: 'control plane not configured' });
+        return;
+      }
+      res.status(result.status).json(result.body);
+    } catch {
+      res.status(502).json({ error: 'control plane unreachable' });
+    }
   });
 
   router.post('/projects', requirePerm('projects:write', 'project'), (req: AuthedRequest, res) => {

@@ -37,9 +37,10 @@ import { AGENT_PROMPT_PRESETS, AGENT_TOOL_PRESETS } from '../components/AgentVer
 import { EmptyStateCard, StepStateBadge } from '../components/UiStates';
 import type { MissionRuntimeBridge } from '../missionRuntimeTypes';
 import { AgentsRunsView } from './AgentsRunsView';
+import { TeamsView } from './TeamsView';
 import { VerticalsView } from './VerticalsView';
 
-export type AgentsHubTab = 'agents' | 'studio' | 'verticals' | 'runs' | 'herdr' | 'grid';
+export type AgentsHubTab = 'agents' | 'studio' | 'verticals' | 'runs' | 'herdr' | 'grid' | 'teams';
 
 interface AgentsHubViewProps {
   heading?: string;
@@ -347,6 +348,15 @@ export function AgentsHubView({
           onClick={() => onTabChange('agents')}
         >
           Roster ({effectiveAgents.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'teams'}
+          className={`kp-ag-seg-btn ${activeTab === 'teams' ? 'active' : ''}`}
+          onClick={() => onTabChange('teams')}
+        >
+          Teams
         </button>
         <button
           type="button"
@@ -882,6 +892,10 @@ export function AgentsHubView({
           onRefresh={onRefresh}
           onToast={onToast}
         />
+      )}
+
+      {activeTab === 'teams' && (
+        <TeamsView projects={projects} agents={effectiveAgents} />
       )}
 
       {activeTab === 'verticals' && (
