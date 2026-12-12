@@ -556,7 +556,7 @@ async fn finalize_task(
     .await;
     let verdict_text = if review.verdict.ok { "ok" } else { "fail" };
     let reviewer_member_id = reviewer.map(|(member_id, _)| *member_id);
-    if let Err(error) = state
+    let review_id = match state
         .swarm
         .create_review(
             organization,
@@ -566,27 +566,44 @@ async fn finalize_task(
             reviewer_member_id,
             verdict_text.to_string(),
             review.verdict.notes.join("\n"),
+            result.changed_files.clone(),
         )
         .await
     {
-        tracing::warn!(%error, task = %dispatched.task_id, "failed to record the review");
-    }
+        Ok(recorded) => Some(recorded.id),
+        Err(error) => {
+            tracing::warn!(%error, task = %dispatched.task_id, "failed to record the review");
+            None
+        }
+    };
 
     // A failed review writes a draft lesson, never a rule: a person verifies it and gives it a
-    // regression test before the Brain search can return it. The notes are untrusted text.
+    // regression test before the Brain search can return it. The notes are untrusted text. The
+    // occurrence is keyed by the review row, so re-processing this review cannot count it twice.
     if !review.verdict.ok {
-        if let Err(error) = state
-            .brain
-            .record_review_lessons(
-                project_id,
-                &review.reviewer,
-                run_id,
-                dispatched.task_id,
-                &review.verdict.notes,
-            )
-            .await
-        {
-            tracing::warn!(%error, task = %dispatched.task_id, "failed to record a lesson from the failed review");
+        match review_id {
+            Some(review_id) => {
+                if let Err(error) = state
+                    .brain
+                    .record_review_lessons(
+                        project_id,
+                        &review.reviewer,
+                        run_id,
+                        dispatched.task_id,
+                        review_id,
+                        &review.verdict.notes,
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, task = %dispatched.task_id, "failed to record a lesson from the failed review");
+                }
+            }
+            None => {
+                tracing::warn!(
+                    task = %dispatched.task_id,
+                    "the review row was not written, so its lesson has no occurrence to key"
+                );
+            }
         }
     }
 
