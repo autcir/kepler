@@ -8,9 +8,9 @@ use uuid::Uuid;
 
 use super::models::{
     BrainSearchResult, CreateDecisionPayload, CreateLessonPayload, CreateOrganizationBrainPayload,
-    Decision, Lesson, ListBrainParams, OrganizationBrainEntry, OrganizationBrainSearchParams,
-    OrganizationBrainSearchResult, UpdateDecisionPayload, UpdateLessonPayload,
-    UpdateOrganizationBrainPayload,
+    Decision, Lesson, LessonEffect, ListBrainParams, OrganizationBrainEntry,
+    OrganizationBrainSearchParams, OrganizationBrainSearchResult, UpdateDecisionPayload,
+    UpdateLessonPayload, UpdateOrganizationBrainPayload,
 };
 use crate::api::guards;
 use crate::auth::Role;
@@ -29,6 +29,7 @@ pub fn router() -> Router<AppState> {
             post(create_lesson).get(list_lessons),
         )
         .route("/api/v1/lessons/{lesson_id}", patch(update_lesson))
+        .route("/api/v1/lessons/{lesson_id}/effect", get(lesson_effect))
         .route(
             "/api/v1/projects/{project_id}/brain/search",
             get(search_brain),
@@ -287,6 +288,34 @@ pub async fn update_lesson(
         .update_lesson_status(lesson_id, payload.status, payload.reviewer)
         .await
         .map_err(|error| ApiError::validation(error.to_string()))?
+        .map(Json)
+        .ok_or_else(|| ApiError::validation("Lesson not found"))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/lessons/{lesson_id}/effect",
+    tag = "brain",
+    params(("lesson_id" = Uuid, Path, description = "Lesson identifier")),
+    responses(
+        (status = 200, description = "Whether the rule is failing less often, per review, before and after approval", body = LessonEffect),
+        (status = 401, description = "Unauthorized", body = ApiError),
+        (status = 403, description = "Forbidden", body = ApiError),
+        (status = 422, description = "Lesson not found", body = ApiError)
+    )
+)]
+pub async fn lesson_effect(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(lesson_id): Path<Uuid>,
+) -> Result<Json<LessonEffect>, ApiError> {
+    guards::ensure_lesson_access(&state, &headers, lesson_id).await?;
+
+    state
+        .brain
+        .lesson_effect(lesson_id)
+        .await
+        .map_err(ApiError::internal)?
         .map(Json)
         .ok_or_else(|| ApiError::validation("Lesson not found"))
 }

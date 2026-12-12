@@ -362,6 +362,7 @@ pub async fn dispatch_run(
             state,
             run_id,
             organization,
+            run.project_id,
             plan,
             assignments,
             root,
@@ -380,6 +381,7 @@ async fn run_workers(
     state: AppState,
     run_id: Uuid,
     organization: Uuid,
+    project_id: Uuid,
     plan: SwarmPlan,
     tasks: Vec<Assignment>,
     root: String,
@@ -466,6 +468,7 @@ async fn run_workers(
                     &state,
                     run_id,
                     organization,
+                    project_id,
                     assignment,
                     result,
                     &root,
@@ -498,6 +501,7 @@ async fn finalize_task(
     state: &AppState,
     run_id: Uuid,
     organization: Uuid,
+    project_id: Uuid,
     assignment: &Assignment,
     result: &TaskReport,
     repo: &str,
@@ -566,6 +570,24 @@ async fn finalize_task(
         .await
     {
         tracing::warn!(%error, task = %dispatched.task_id, "failed to record the review");
+    }
+
+    // A failed review writes a draft lesson, never a rule: a person verifies it and gives it a
+    // regression test before the Brain search can return it. The notes are untrusted text.
+    if !review.verdict.ok {
+        if let Err(error) = state
+            .brain
+            .record_review_lessons(
+                project_id,
+                &review.reviewer,
+                run_id,
+                dispatched.task_id,
+                &review.verdict.notes,
+            )
+            .await
+        {
+            tracing::warn!(%error, task = %dispatched.task_id, "failed to record a lesson from the failed review");
+        }
     }
 
     let gate = state

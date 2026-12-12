@@ -3,11 +3,12 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::models::{
-    BrainSearchResult, Decision, Lesson, OrganizationBrainEntry, OrganizationBrainSearchResult,
+    BrainSearchResult, Decision, Lesson, LessonEffect, OrganizationBrainEntry,
+    OrganizationBrainSearchResult,
 };
 
 const DECISION_STATUSES: [&str; 4] = ["proposed", "accepted", "superseded", "rejected"];
-const LESSON_STATUSES: [&str; 4] = ["pending", "verified", "rejected", "superseded"];
+const LESSON_STATUSES: [&str; 5] = ["draft", "pending", "verified", "rejected", "superseded"];
 const ORGANIZATION_ENTRY_KINDS: [&str; 6] = [
     "policy", "standard", "decision", "lesson", "context", "runbook",
 ];
@@ -15,12 +16,17 @@ const ORGANIZATION_ENTRY_STATUSES: [&str; 4] = ["draft", "active", "superseded",
 
 const DECISION_COLUMNS: &str = "id, project_id, title, status, context, decision, consequences, alternatives, created_by, version, created_at, updated_at";
 const DECISION_COLUMNS_ALIASED: &str = "d.id, d.project_id, d.title, d.status, d.context, d.decision, d.consequences, d.alternatives, d.created_by, d.version, d.created_at, d.updated_at";
-const LESSON_COLUMNS: &str = "id, project_id, statement, evidence, root_cause, remediation, regression_test, status, version, reviewer, created_at, updated_at";
-const LESSON_COLUMNS_ALIASED: &str = "l.id, l.project_id, l.statement, l.evidence, l.root_cause, l.remediation, l.regression_test, l.status, l.version, l.reviewer, l.created_at, l.updated_at";
+const LESSON_COLUMNS: &str = "id, project_id, statement, evidence, root_cause, remediation, regression_test, status, version, reviewer, created_at, updated_at, source, rule, file_path, occurrences, last_seen_at, approved_at, occurrences_at_approval";
+const LESSON_COLUMNS_ALIASED: &str = "l.id, l.project_id, l.statement, l.evidence, l.root_cause, l.remediation, l.regression_test, l.status, l.version, l.reviewer, l.created_at, l.updated_at, l.source, l.rule, l.file_path, l.occurrences, l.last_seen_at, l.approved_at, l.occurrences_at_approval";
 const ORGANIZATION_ENTRY_COLUMNS: &str = "id, organization_id, project_id, kind, title, content, tags, status, version, supersedes_id, created_by, created_at, updated_at";
 
 fn has_text(value: Option<&str>) -> bool {
     value.map(|text| !text.trim().is_empty()).unwrap_or(false)
+}
+
+/// Failures per review, or `None` when the window holds no review: an empty window is not a zero.
+fn rate(failures: i32, reviews: i64) -> Option<f64> {
+    (reviews > 0).then(|| f64::from(failures) / reviews as f64)
 }
 
 #[derive(Clone)]
@@ -147,15 +153,22 @@ impl BrainStore {
             root_cause,
             remediation,
             regression_test,
-            status: "pending".into(),
+            status: "draft".into(),
             version: 1,
             reviewer: None,
             created_at: now,
             updated_at: now,
+            source: "manual".into(),
+            rule: String::new(),
+            file_path: String::new(),
+            occurrences: 0,
+            last_seen_at: None,
+            approved_at: None,
+            occurrences_at_approval: 0,
         };
 
         sqlx::query(
-            "INSERT INTO lessons (id, project_id, statement, evidence, root_cause, remediation, regression_test, status, version, reviewer, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+            "INSERT INTO lessons (id, project_id, statement, evidence, root_cause, remediation, regression_test, status, version, reviewer, source, rule, file_path, occurrences, last_seen_at, approved_at, occurrences_at_approval, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'manual', '', '', 0, NULL, NULL, 0, $11, $12)",
         )
         .bind(lesson.id)
         .bind(lesson.project_id)
@@ -173,6 +186,115 @@ impl BrainStore {
         .await?;
 
         Ok(lesson)
+    }
+
+    /// Writes one `draft` lesson per distinct failure in a failed cold review, or bumps the
+    /// counter of the draft a previous review already opened for the same `(file, rule)`.
+    ///
+    /// The notes are untrusted: `lessons::drafts_from_review` cleans and caps them, and nothing
+    /// here promotes a lesson. Only a person can verify it, and only a verified lesson is
+    /// returned by the Brain search.
+    pub async fn record_review_lessons(
+        &self,
+        project_id: Uuid,
+        reviewer: &str,
+        run_id: Uuid,
+        task_id: Uuid,
+        notes: &[String],
+    ) -> anyhow::Result<Vec<Lesson>> {
+        let drafts = super::lessons::drafts_from_review(notes, reviewer, run_id, task_id);
+        let sql = format!(
+            "INSERT INTO lessons (id, project_id, statement, evidence, root_cause, remediation, regression_test, status, version, reviewer, source, rule, file_path, occurrences, last_seen_at, approved_at, occurrences_at_approval, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, NULL, 'draft', 1, NULL, 'review', $7, $8, 1, now(), NULL, 0, now(), now()) \
+             ON CONFLICT (project_id, file_path, rule) WHERE source = 'review' \
+             DO UPDATE SET occurrences = lessons.occurrences + 1, last_seen_at = now(), evidence = EXCLUDED.evidence, updated_at = now() \
+             RETURNING {LESSON_COLUMNS}"
+        );
+        let mut saved = Vec::with_capacity(drafts.len());
+        for draft in drafts {
+            let row = sqlx::query(&sql)
+                .bind(Uuid::new_v4())
+                .bind(project_id)
+                .bind(&draft.statement)
+                .bind(&draft.evidence)
+                .bind(&draft.root_cause)
+                .bind(&draft.remediation)
+                .bind(&draft.rule)
+                .bind(&draft.file_path)
+                .fetch_one(&self.pool)
+                .await?;
+            saved.push(map_lesson(row)?);
+        }
+        Ok(saved)
+    }
+
+    /// Whether the lesson holds: the same `(file, rule)` count per review, before and after a
+    /// person approved it. The review count is the denominator, so a quiet week does not look
+    /// like learning.
+    pub async fn lesson_effect(&self, lesson_id: Uuid) -> anyhow::Result<Option<LessonEffect>> {
+        let Some(lesson) = self.get_lesson(lesson_id).await? else {
+            return Ok(None);
+        };
+
+        let (reviews_before, reviews_after) = match lesson.approved_at {
+            Some(approved_at) => {
+                let before: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM task_reviews tr JOIN runs r ON r.id = tr.run_id WHERE r.project_id = $1 AND tr.created_at >= $2 AND tr.created_at < $3",
+                )
+                .bind(lesson.project_id)
+                .bind(lesson.created_at)
+                .bind(approved_at)
+                .fetch_one(&self.pool)
+                .await?;
+                let after: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM task_reviews tr JOIN runs r ON r.id = tr.run_id WHERE r.project_id = $1 AND tr.created_at >= $2",
+                )
+                .bind(lesson.project_id)
+                .bind(approved_at)
+                .fetch_one(&self.pool)
+                .await?;
+                (before, after)
+            }
+            None => {
+                let before: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM task_reviews tr JOIN runs r ON r.id = tr.run_id WHERE r.project_id = $1 AND tr.created_at >= $2",
+                )
+                .bind(lesson.project_id)
+                .bind(lesson.created_at)
+                .fetch_one(&self.pool)
+                .await?;
+                (before, 0)
+            }
+        };
+
+        let (occurrences_before, occurrences_after) = if lesson.approved_at.is_some() {
+            (
+                lesson.occurrences_at_approval,
+                lesson.occurrences - lesson.occurrences_at_approval,
+            )
+        } else {
+            (lesson.occurrences, 0)
+        };
+
+        Ok(Some(LessonEffect {
+            lesson_id: lesson.id,
+            project_id: lesson.project_id,
+            rule: lesson.rule.clone(),
+            file_path: lesson.file_path.clone(),
+            status: lesson.status.clone(),
+            approved_at: lesson.approved_at,
+            occurrences: lesson.occurrences,
+            occurrences_before_approval: occurrences_before.max(0),
+            occurrences_after_approval: occurrences_after.max(0),
+            reviews_before_approval: reviews_before,
+            reviews_after_approval: reviews_after,
+            failures_per_review_before: rate(occurrences_before.max(0), reviews_before),
+            failures_per_review_after: if lesson.approved_at.is_some() {
+                rate(occurrences_after.max(0), reviews_after)
+            } else {
+                None
+            },
+        }))
     }
 
     pub async fn list_lessons(
@@ -217,8 +339,8 @@ impl BrainStore {
         };
 
         if status == "verified" {
-            if existing.status != "pending" {
-                anyhow::bail!("only a pending lesson can be verified");
+            if !matches!(existing.status.as_str(), "pending" | "draft") {
+                anyhow::bail!("only a draft lesson can be verified");
             }
 
             if !has_text(reviewer.as_deref()) {
@@ -234,12 +356,17 @@ impl BrainStore {
             anyhow::bail!("only a verified lesson can be superseded");
         }
 
+        let now = Utc::now();
+        // Approval freezes the counter: the effect metric must survive later recurrences.
         sqlx::query(
-            "UPDATE lessons SET status = $1, reviewer = COALESCE($2, reviewer), updated_at = $3 WHERE id = $4",
+            "UPDATE lessons SET status = $1, reviewer = COALESCE($2, reviewer), \
+             approved_at = CASE WHEN $1 = 'verified' THEN COALESCE(approved_at, $3) ELSE approved_at END, \
+             occurrences_at_approval = CASE WHEN $1 = 'verified' AND approved_at IS NULL THEN occurrences ELSE occurrences_at_approval END, \
+             updated_at = $3 WHERE id = $4",
         )
         .bind(&status)
         .bind(&reviewer)
-        .bind(Utc::now())
+        .bind(now)
         .bind(lesson_id)
         .execute(&self.pool)
         .await?;
@@ -590,6 +717,13 @@ fn map_lesson(row: sqlx::postgres::PgRow) -> anyhow::Result<Lesson> {
         reviewer: row.try_get(9)?,
         created_at: row.try_get(10)?,
         updated_at: row.try_get(11)?,
+        source: row.try_get(12)?,
+        rule: row.try_get(13)?,
+        file_path: row.try_get(14)?,
+        occurrences: row.try_get(15)?,
+        last_seen_at: row.try_get(16)?,
+        approved_at: row.try_get(17)?,
+        occurrences_at_approval: row.try_get(18)?,
     })
 }
 

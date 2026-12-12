@@ -160,6 +160,7 @@ jobs:
           done
           PGPASSWORD=kepler psql -h 127.0.0.1 -p "$port" -U kepler -d kepler -tAc 'select version()'
           echo "DATABASE_URL=postgres://kepler:kepler@127.0.0.1:${port}/kepler" >> "$GITHUB_ENV"
+          echo "KEPLER_TEST_DATABASE_URL=postgres://kepler:kepler@127.0.0.1:${port}/kepler" >> "$GITHUB_ENV"
 
       - name: Build the API once
         run: cargo build -p kepler-control-plane --bin kepler-api -p kepler-cli --bin kepler
@@ -171,6 +172,9 @@ jobs:
         env:
           KEPLER_TEST_PORT: '18081'
         run: ./scripts/verify-k12-k20.sh
+
+      - name: Lessons from a failed review write a draft
+        run: cargo test -p kepler-control-plane --lib brain::lessons -- --nocapture
 
       - name: Smoke test
         env:

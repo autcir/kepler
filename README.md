@@ -68,7 +68,9 @@ cd desktop && pnpm build:linux      # AppImage, deb, rpm under desktop/dist
 
 Kepler ships with a PostgreSQL-backed automation scheduler (`migrations/0012_create_automations.sql`) and `/api/v1/automations`:
 
-- Automatically seeds `daily-self-evolve` (`0 3 * * *`) per organization (can be paused, edited, or triggered on demand via `POST /api/v1/automations/{id}/run`).
+- Automatically seeds `daily-self-evolve` (`0 3 * * *`) per organization, **disabled**: the scheduler
+  currently runs a placeholder `echo`, not an evolution. It is enabled when a real read-only order
+  replaces that placeholder. It can still be triggered on demand via `POST /api/v1/automations/{id}/run`.
 - Scans `~/.agents/skills/*/SKILL.md` via `POST /api/v1/automations/scan-local` into `skills_registry` with SHA-256 provenance and `unreviewed` default safety status.
 
 ## Verification Gates
