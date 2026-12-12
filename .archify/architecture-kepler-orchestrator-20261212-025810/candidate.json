@@ -140,13 +140,26 @@
       "sources": [
         { "path": "crates/control-plane/src/state.rs", "line": 35, "label": "pool al database" }
       ]
+    },
+    {
+      "id": "desktop-bff",
+      "type": "backend",
+      "label": "Desktop BFF",
+      "sublabel": "Express + JSON locale",
+      "tag": "percorso vero oggi",
+      "explanation": "Il desktop che gira non chiama il control plane: costruisce un router Express nel processo principale e tiene lo stato in data/autcir-state.json. Brain, governor, autonomous, herdr e swarm board sono montati qui. Finche i domini non passano a Rust, i backend sono due.",
+      "sources": [
+        { "path": "desktop/src/main/commandCenterWorker.ts", "line": 42, "end_line": 43 },
+        { "path": "desktop/src/server/store.ts", "line": 516, "label": "stato JSON" },
+        { "path": "desktop/src/server/api.ts", "line": 2870, "end_line": 2898, "label": "router montati" }
+      ]
     }
   ],
   "boundaries": [
     {
       "kind": "region",
       "label": "Desktop · Electron",
-      "wraps": ["chat", "agents-sidebar", "projects"]
+      "wraps": ["chat", "agents-sidebar", "projects", "desktop-bff"]
     },
     {
       "kind": "security-group",
@@ -156,7 +169,9 @@
   ],
   "connections": [
     { "id": "owner-orders", "from": "owner", "to": "chat", "label": "ordine", "variant": "emphasis" },
-    { "id": "chat-dispatches", "from": "chat", "to": "dispatcher", "label": "dispatch", "variant": "emphasis" },
+    { "id": "chat-dispatches", "from": "chat", "to": "dispatcher", "label": "dispatch target", "variant": "emphasis" },
+    { "id": "chat-desktop-bff", "from": "chat", "to": "desktop-bff", "label": "dispatch oggi", "variant": "dashed" },
+    { "id": "desktop-bff-runs", "from": "desktop-bff", "to": "runtimes", "label": "lancia le CLI", "variant": "dashed" },
     { "id": "chat-picks-team", "from": "chat", "to": "team-registry", "label": "sceglie il team" },
     { "id": "chat-reads-memory", "from": "chat", "to": "brain-org", "label": "policy e standard" },
     { "id": "team-owns-memory", "from": "team-registry", "to": "brain-project", "label": "la sua memoria" },
@@ -177,7 +192,8 @@
       "items": [
         "La sidebar gestisce agenti: creazione, configurazione, verticali, run",
         "L'Orchestrator sta nella chat e fa il CEO: compone il team, assegna il lavoro, decide chi rende",
-        "L'unità di gestione è il team di un progetto, non il singolo agente"
+        "L'unità di gestione è il team di un progetto, non il singolo agente",
+        "Ogni run fissa la versione del team: un cambio di roster non riscrive un run finito"
       ]
     },
     {
@@ -196,12 +212,14 @@
       "items": [
         "NAV_ITEMS non ha Agents: la voce non esiste accanto a Projects (CommandCenterApp.tsx:79)",
         "Orchestrator è una voce che rimanda a plugins con la sotto-vista verticals (CommandCenterApp.tsx:223)",
-        "Project in Rust non ha un team: il teamId compare solo nei dati finti del desktop (domain.rs:7)"
+        "Project non ha un team: non esiste in Rust (domain.rs:7), e teamId compare solo in una fixture di test (workspaceLayout.test.ts:91)",
+        "Il desktop non chiama il control plane: Express e JSON locale (commandCenterWorker.ts:42), quindi i gate Rust non sono nel percorso che usi",
+        "Il dispatch Rust non legge la registry agenti: l'ordine nomina runtime/modello (dispatch.rs:64)"
       ]
     },
     {
       "dot": "cyan",
-      "title": "Il giro di un ordine",
+      "title": "Il giro di un ordine (target)",
       "items": [
         "La chat valida l'ordine e sceglie il team del progetto",
         "Il control plane pianifica con lo swarm engine e lancia le CLI",

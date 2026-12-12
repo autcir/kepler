@@ -5,3 +5,6 @@
 *.visual-check.*
 *.browser-check.json
 *.finalize.json
+*.finalize-summary.json
+review-*/
+visual-check*/
