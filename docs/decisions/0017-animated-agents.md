@@ -30,10 +30,14 @@ provider, and each draws into its own `<canvas>` or box.
    `ThinkingOrb` (`working`, 20 px) in its footer. Both follow the Command Center mode.
 5. The streaming thinking card in the Orchestrator chat uses the same `ThinkingOrb` in place of the
    small spinner, since that is the place where a thinking indicator means something.
-6. Reduced motion is not re-implemented: all three libraries read `prefers-reduced-motion` and stop
+6. The Runs execution history keeps its dense row list, but each row is a grid item instead of a
+   table row, so a running or awaiting run can carry a `size="md"` border beam. The header, the
+   aria roles and the keyboard selection are kept; the agent column drops on narrow panels and a
+   phone-sized panel stacks each row.
+7. Reduced motion is not re-implemented: all three libraries read `prefers-reduced-motion` and stop
    themselves. Long tables pass `paused` so a registry of thirty agents does not animate thirty
    canvases.
-7. affectUI stays vendored (`0016`). That decision's "no npm dependency" line is about affectUI, not
+8. affectUI stays vendored (`0016`). That decision's "no npm dependency" line is about affectUI, not
    about the app: this record is where those three dependencies are allowed, and only these.
 
 ## Consequences
@@ -42,9 +46,12 @@ provider, and each draws into its own `<canvas>` or box.
   2,647.57 kB minified (gzip 696.17 → 777.08 kB). The rest of the app is untouched.
 - The lockfile gains `supports-color@7.2.0` as a peer suffix on many entries; no existing version
   changes.
+- The Runs history is no longer a `cc-table`: it keeps the same columns and density as a grid of
+  rows, which is what lets a live row carry the beam. The old table looked the same; this one also
+  answers to the keyboard.
 - Notices and licences are regenerated (`bun run notices`); the three packages are listed in
   `THIRD_PARTY_NOTICES.md`.
 - A new animated surface is an import and a wrapper, not a copy. Removing one is `pnpm remove`.
 - Verified on 2026-12-12: `bun run typecheck`, `bun run test` (413 files, 4157 passed, 1 skipped),
-  `bun run build`, and the Teams roster and agents registry rendered in Chromium at 1200 px and in a
-  390 px container, dark and light.
+  `bun run build`, and the Teams roster, agents registry and Runs history rendered in Chromium at
+  1400, 1200, 1000 and 390 px, dark and light.
