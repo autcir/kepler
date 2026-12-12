@@ -14,6 +14,7 @@ import { api } from '../apiClient';
 import { sliceWithShowMore } from '../uiPrimitives';
 import { AgentFace } from '../components/AgentFace';
 import { useCommandCenterMode } from '../../affectui';
+import { BorderBeam } from 'border-beam';
 import { EmptyStateCard, FilterChipBar, ListShowMore, SideSheet, StepStateBadge } from '../components/UiStates';
 
 interface AgentsRunsViewProps {
@@ -624,43 +625,72 @@ export function AgentsRunsView({
           ) : (
             <>
               <div className="kp-table-wrap">
-                <table className="cc-table">
-                  <thead>
-                    <tr>
-                      <th>Run ID</th>
-                      <th>Objective</th>
-                      <th>Agent</th>
-                      <th>Status</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {runSlice.visible.map((r) => (
-                      <tr
-                        key={r.id}
-                        onClick={() => setSelectedRunId(r.id)}
-                        style={{ cursor: 'pointer', background: activeRun?.id === r.id ? 'var(--cc-accent-subtle)' : undefined }}
-                      >
-                        <td className="cc-mono">{r.id}</td>
-                        <td>
-                          <div style={{ fontWeight: 500 }}>{r.summary}</div>
-                          <div className="cc-row-meta">{projectName(r.projectId)} · {repoName(r.repositoryId)}{r.branch ? ` @ ${r.branch}` : ''}</div>
-                        </td>
-                        <td>{resolveAgentName(r.agentId)}</td>
-                        <td>
-                          <StepStateBadge status={r.status} />
-                        </td>
-                        <td onClick={(e) => e.stopPropagation()}>
-                          {(r.status === 'running' || r.status === 'queued' || r.status === 'awaiting_approval') && (
-                            <button type="button" className="cc-btn cc-btn-sm cc-btn-danger" onClick={() => void handleStopRun(r.id)}>
-                              <Square size={11} aria-hidden="true" /> Stop
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="kp-run-list" role="table" aria-label="Execution history">
+                  <div role="rowgroup">
+                    <div className="kp-run-head" role="row">
+                      <span role="columnheader">Run ID</span>
+                      <span role="columnheader">Objective</span>
+                      <span role="columnheader">Agent</span>
+                      <span role="columnheader">Status</span>
+                      <span role="columnheader">Action</span>
+                    </div>
+                  </div>
+                  <div role="rowgroup">
+                    {runSlice.visible.map((r) => {
+                      const selected = activeRun?.id === r.id;
+                      const lit = r.status === 'running' || r.status === 'awaiting_approval';
+                      const row = (
+                        <div
+                          className="kp-run-row"
+                          role="row"
+                          tabIndex={0}
+                          aria-selected={selected}
+                          data-selected={selected ? '' : undefined}
+                          onClick={() => setSelectedRunId(r.id)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              setSelectedRunId(r.id);
+                            }
+                          }}
+                        >
+                          <span className="cc-mono kp-run-id" role="cell">{r.id}</span>
+                          <span className="kp-run-objective" role="cell">
+                            <span className="kp-run-summary">{r.summary}</span>
+                            <span className="cc-row-meta">{projectName(r.projectId)} · {repoName(r.repositoryId)}{r.branch ? ` @ ${r.branch}` : ''}</span>
+                          </span>
+                          <span className="kp-run-agent" role="cell">{resolveAgentName(r.agentId)}</span>
+                          <span role="cell">
+                            <StepStateBadge status={r.status} />
+                          </span>
+                          <span role="cell" onClick={(e) => e.stopPropagation()}>
+                            {(r.status === 'running' || r.status === 'queued' || r.status === 'awaiting_approval') && (
+                              <button type="button" className="cc-btn cc-btn-sm cc-btn-danger" onClick={() => void handleStopRun(r.id)}>
+                                <Square size={11} aria-hidden="true" /> Stop
+                              </button>
+                            )}
+                          </span>
+                        </div>
+                      );
+                      return lit ? (
+                        <BorderBeam
+                          key={r.id}
+                          className="kp-run-beam"
+                          role="presentation"
+                          size="md"
+                          colorVariant="ocean"
+                          theme={themeMode}
+                          borderRadius={8}
+                          strength={1.8}
+                        >
+                          {row}
+                        </BorderBeam>
+                      ) : (
+                        <div key={r.id} role="presentation">{row}</div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
               {runSlice.hasMore && (
                 <ListShowMore
