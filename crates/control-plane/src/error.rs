@@ -34,6 +34,13 @@ impl ApiError {
         }
     }
 
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self {
+            code: "not_found".to_string(),
+            message: message.into(),
+        }
+    }
+
     pub fn internal(message: impl std::fmt::Display) -> Self {
         Self {
             code: "internal_error".to_string(),
@@ -48,6 +55,7 @@ impl IntoResponse for ApiError {
             "unauthorized" => StatusCode::UNAUTHORIZED,
             "forbidden" => StatusCode::FORBIDDEN,
             "validation_error" => StatusCode::UNPROCESSABLE_ENTITY,
+            "not_found" => StatusCode::NOT_FOUND,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
 
