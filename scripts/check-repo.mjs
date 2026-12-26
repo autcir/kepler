@@ -19,6 +19,8 @@ const MULTILINGUAL = new Set([
   // TeamSwarm prints its state with Italian field names; the reader has to spell them.
   'desktop/src/renderer/src/command-center/teamSwarm.ts',
   'desktop/src/renderer/src/command-center/teamSwarm.test.ts',
+  // The level written after /permissions, in either language of the app.
+  'desktop/src/shared/permission.ts',
   'scripts/check-repo.mjs',
 ]);
 
