@@ -369,7 +369,25 @@ fn task_name(order: &Order) -> String {
         .to_string()
 }
 
-/// Builds the plan and refuses it before any work starts: duplicate task names, overlapping
+/// The names of the tasks of one plan, in the order of its orders. Two orders often start with a file of
+/// the same name (`packages/a/index.ts` and `packages/b/index.ts`), and a report names no file at all:
+/// the later one gets a number, since a name is only for reading and the files say what is owned.
+fn task_names(orders: &[Order]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::with_capacity(orders.len());
+    for order in orders {
+        let base = task_name(order);
+        let mut name = base.clone();
+        let mut number = 2;
+        while names.contains(&name) {
+            name = format!("{base}-{number}");
+            number += 1;
+        }
+        names.push(name);
+    }
+    names
+}
+
+/// Builds the plan and refuses it before any work starts: overlapping
 /// perimeters in the same wave, unknown runtimes and orders without a check are rejected here.
 pub fn plan_for_orders(goal: &str, orders: &[Order]) -> Result<SwarmPlan, String> {
     plan_for_orders_with_launches(goal, orders, &[])
@@ -383,6 +401,7 @@ pub fn plan_for_orders_with_launches(
     hints: &[Option<AgentLaunch>],
 ) -> Result<SwarmPlan, String> {
     let mut tasks = Vec::with_capacity(orders.len());
+    let names = task_names(orders);
     for (index, order) in orders.iter().enumerate() {
         if order.kind.trim() == "review" {
             return Err(
@@ -401,7 +420,7 @@ pub fn plan_for_orders_with_launches(
             None => launch_for_order(order)?,
         };
         tasks.push(PlannedTask {
-            id: task_name(order),
+            id: names[index].clone(),
             prompt: order.mandate(),
             owned_paths: order.files.clone(),
             depends_on: Vec::new(),
@@ -1447,7 +1466,7 @@ async fn finalize_task(
     }
     if !result.succeeded() {
         let message = summary_for(result);
-        record_status(state, run_id, assignment, "failed", &message, result).await;
+        record_status(state, run_id, assignment, "failed", &message, result, false).await;
         return (false, result.cost_usd);
     }
 
@@ -1662,7 +1681,9 @@ async fn finalize_task(
         }
     }
     let status = if done { "done" } else { "failed" };
-    record_status(state, run_id, assignment, status, &summary, result).await;
+    // Without an answer nobody judged the work, so it says nothing about who wrote it.
+    let refused = review.answered && !review.verdict.ok;
+    record_status(state, run_id, assignment, status, &summary, result, refused).await;
     (done, cost)
 }
 
@@ -2149,6 +2170,7 @@ async fn record_failure(state: &AppState, run_id: Uuid, assignment: &Assignment,
         "failed",
         summary,
         &empty_report(TaskOutcome::Failed(summary.to_string())),
+        false,
     )
     .await;
 }
@@ -2179,14 +2201,23 @@ struct TaskOutcomeRow {
     cost_usd: Option<f64>,
 }
 
-fn task_outcome_row(worker: &AgentLaunch, result: &TaskReport) -> TaskOutcomeRow {
-    let verify_passed = result.verify_exit_code == Some(0) && result.commit_sha.is_some();
+/// `report_only`: the order changes nothing, so it has no commit to show. `refused`: a reviewer read the
+/// work and said no. The check still passed, but the model does not get the credit of a good first try, or
+/// Kepler learns to prefer who writes work that is refused.
+fn task_outcome_row(
+    worker: &AgentLaunch,
+    result: &TaskReport,
+    report_only: bool,
+    refused: bool,
+) -> TaskOutcomeRow {
+    let verify_passed =
+        result.verify_exit_code == Some(0) && (report_only || result.commit_sha.is_some());
     TaskOutcomeRow {
         worker_model: worker_model_key(worker, result),
         attempts: result.attempts as i32,
         verify_exit_code: result.verify_exit_code,
         verify_passed,
-        passed_first_attempt: verify_passed && result.attempts <= 1,
+        passed_first_attempt: verify_passed && !refused && result.attempts <= 1,
         seconds: result.duration_ms as f64 / 1000.0,
         cost_usd: result.cost_usd,
     }
@@ -2199,6 +2230,7 @@ async fn record_status(
     status: &str,
     summary: &str,
     result: &TaskReport,
+    refused: bool,
 ) {
     let dispatched = &assignment.dispatched;
     if let Err(error) = state
@@ -2239,7 +2271,8 @@ async fn record_status(
     }
 
     // The routing row stores what this task cost in time, money and first-attempt success.
-    let row = task_outcome_row(&assignment.worker, result);
+    let report_only = assignment.order.kind.trim() == "report";
+    let row = task_outcome_row(&assignment.worker, result, report_only, refused);
     if let Err(error) = state
         .swarm
         .record_task_outcome(
@@ -2633,15 +2666,21 @@ mod tests {
             ],
         );
         assert!(overlap.is_err(), "overlapping perimeters must be refused");
+    }
 
-        let duplicate = plan_for_orders(
+    #[test]
+    fn two_orders_on_files_of_the_same_name_run_together() {
+        let plan = plan_for_orders(
             "goal",
             &[
-                order("opencode/a", &["src/a.rs"]),
-                order("opencode/a", &["test/a.rs"]),
+                order("opencode/a", &["packages/a/index.ts"]),
+                order("opencode/a", &["packages/b/index.ts"]),
+                order("opencode/a", &["packages/c/index.ts"]),
             ],
-        );
-        assert!(duplicate.is_err(), "two tasks cannot share a name");
+        )
+        .expect("they own different files");
+        let names: Vec<&str> = plan.tasks.iter().map(|task| task.id.as_str()).collect();
+        assert_eq!(names, ["index", "index-2", "index-3"]);
     }
 
     #[test]
@@ -2760,7 +2799,7 @@ mod tests {
         };
         let worker = worker_chain("opencode/a/one,opencode/b/two").expect("chain");
         let mut finished = report();
-        let row = task_outcome_row(&worker, &finished);
+        let row = task_outcome_row(&worker, &finished, false, false);
         assert_eq!(row.worker_model, "opencode/a/one");
         assert_eq!(row.attempts, 1);
         assert_eq!(row.verify_exit_code, Some(0));
@@ -2773,11 +2812,22 @@ mod tests {
         finished.attempts = 2;
         finished.models = vec!["a/one".to_string(), "b/two".to_string()];
         finished.duration_ms = 4000;
-        let row = task_outcome_row(&worker, &finished);
+        let row = task_outcome_row(&worker, &finished, false, false);
         assert_eq!(row.worker_model, "opencode/a/one");
         assert!(row.verify_passed);
         assert!(!row.passed_first_attempt);
         assert!((row.seconds - 4.0).abs() < f64::EPSILON);
+
+        // A report commits nothing, and its check is all there is to pass.
+        let mut told = report();
+        told.commit_sha = None;
+        assert!(task_outcome_row(&worker, &told, true, false).passed_first_attempt);
+        assert!(!task_outcome_row(&worker, &told, false, false).passed_first_attempt);
+
+        // The check was green and the reviewer said no: not a good first try.
+        let row = task_outcome_row(&worker, &report(), false, true);
+        assert!(row.verify_passed);
+        assert!(!row.passed_first_attempt);
 
         // A task that never reached verification keeps the launch model label.
         let mut failed = report();
@@ -2786,7 +2836,7 @@ mod tests {
         failed.commit_sha = None;
         failed.verify_exit_code = None;
         failed.models = Vec::new();
-        let row = task_outcome_row(&worker, &failed);
+        let row = task_outcome_row(&worker, &failed, false, false);
         assert_eq!(row.worker_model, "opencode/a/one");
         assert_eq!(row.attempts, 0);
         assert!(!row.verify_passed);
