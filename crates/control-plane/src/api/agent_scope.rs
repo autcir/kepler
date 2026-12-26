@@ -98,7 +98,8 @@ fn opens(method: &Method, path: &str) -> bool {
 
 pub(crate) async fn agent_scope(request: Request<Body>, next: Next) -> Response {
     if super::auth::is_agent(request.headers()) && !opens(request.method(), request.uri().path()) {
-        return ApiError::forbidden("The key of an agent does not open this.").into_response();
+        return ApiError::forbidden("The key of an agent does not open this: a person does it.")
+            .into_response();
     }
     next.run(request).await
 }

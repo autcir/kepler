@@ -55,7 +55,9 @@ export interface SlashWorkflowItem {
   title: string;
   description: string;
   mode: 'planning' | 'fast' | 'action';
-  actionId?: 'swarm' | 'spawn_squad' | 'probe' | 'mandate' | 'open_browser' | 'btw';
+  actionId?: 'swarm' | 'spawn_squad' | 'probe' | 'mandate' | 'open_browser' | 'btw' | 'permission';
+  /** Other words that find it. */
+  aliases?: string;
   verticalId?: string;
   templatePrompt?: string;
 }
@@ -122,6 +124,14 @@ export const SLASH_WORKFLOWS: SlashWorkflowItem[] = [
     mode: 'fast',
     actionId: 'btw',
     templatePrompt: '/btw ',
+  },
+  {
+    command: '/permissions',
+    aliases: '/permessi',
+    title: 'Permissions',
+    description: 'How much Kepler does alone in this conversation: it watches, asks, works alone or has no brakes',
+    mode: 'action',
+    actionId: 'permission',
   },
   {
     command: '/plan',
@@ -297,6 +307,7 @@ export function filterSlashWorkflows(query: string): SlashWorkflowItem[] {
   return SLASH_WORKFLOWS.filter(
     (item) =>
       item.command.toLowerCase().includes(q) ||
+      item.aliases?.includes(q) ||
       item.title.toLowerCase().includes(q) ||
       item.description.toLowerCase().includes(q),
   );

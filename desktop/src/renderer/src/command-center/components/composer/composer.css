@@ -91,7 +91,8 @@
 .kp-pill.is-model { flex-shrink: 1; }
 /* The name of a model is read whole: on two lines when one is short. */
 .kp-pill.is-model > span { display: -webkit-box; line-height: 1.2; text-align: left; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.kp-pill.is-turbo { color: var(--cc-warn); }
+.kp-pill.is-free { color: var(--cc-warn); font-weight: 600; }
+.kp-cm-note { margin: 0; padding: 8px 12px; font-size: var(--cc-fs-xs); line-height: 1.4; color: var(--cc-text-2); border-top: 1px solid var(--cc-border); }
 .kp-voice-status { font-size: var(--cc-fs-xs); color: var(--cc-text-2); white-space: nowrap; }
 .kp-voice-status[data-state='listening'],
 .kp-voice-status[data-state='followup'] { color: var(--cc-accent); }

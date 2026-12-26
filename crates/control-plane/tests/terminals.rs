@@ -219,8 +219,17 @@ async fn only_the_owner_of_the_server_sees_the_terminals_and_only_from_the_page(
     let now = chrono::Utc::now().timestamp();
     let agent = auth_delegated::mint(person, organization, now, 600);
     for page in [true, false] {
-        assert_eq!(server.sees(&agent, page).await, nothing, "an agent");
-        assert_eq!(server.writes(&agent, page, "t1", "go on").await, 404);
+        let list = server
+            .http
+            .get(format!("{}/api/v1/terminals", server.url))
+            .bearer_auth(&agent);
+        let list = if page {
+            list.header("x-kepler-client", "1")
+        } else {
+            list
+        };
+        assert_eq!(list.send().await.expect("list").status(), 403, "an agent");
+        assert_eq!(server.writes(&agent, page, "t1", "go on").await, 403);
     }
     assert_eq!(server.sees(&other, true).await, nothing, "a stranger");
     // The same organization, first as a member and then as another owner of it.

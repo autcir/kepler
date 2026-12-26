@@ -5,6 +5,7 @@ import type { CatalogAgent, CatalogEntry } from '../../../shared/agentCatalog';
 import type { SwarmTask } from './swarmScene';
 import type { TeamSwarmResponse } from './teamSwarm';
 import type { BrainNoteRecord, BrainNoteScope, BrainNotesView } from '../../../shared/brainNotes';
+import type { Permission, PermissionLevel } from '../../../shared/permission';
 import type { Roadmap, RoadmapRow } from '../../../shared/roadmap';
 import type { AgentTerminal, TerminalMachine, TerminalQuestion } from '../../../shared/terminals';
 import type { ChatPlan } from '../../../shared/chatPlans';
@@ -524,6 +525,10 @@ export interface DefectList {
 }
 
 export const api = {
+  permission: (conversationId: string | null) =>
+    request<Permission>(`/orchestrator/permission${conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : ''}`),
+  choosePermission: (change: { conversationId?: string; level: PermissionLevel; confirmed?: boolean }) =>
+    request<Permission>('/orchestrator/permission', { method: 'PUT', body: JSON.stringify(change) }),
   listSwarmBoards: () => request<{ root: string; boards: SwarmBoardSummary[] }>('/swarm/boards'),
   swarmBoard: (id: string) => request<{ board: SwarmBoardView }>(`/swarm/boards/${encodeURIComponent(id)}`),
   listWorkflows: () => request<{ nodes: WorkflowNodeSpec[]; workflows: WorkflowSummary[] }>('/workflows'),

@@ -73,6 +73,8 @@ async fn a_lead_corrects_an_order_written_outside_a_block() {
     .expect("cli");
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).expect("mode");
     std::env::set_var("KEPLER_CLAUDE_BIN", &cli);
+    // The CLI here is a script of this test. The fence has its own test, in the tool server.
+    std::env::set_var("KEPLER_WORKER_FENCE", "off");
     std::env::set_var("KEPLER_ALLOW_HOST_WORKSPACE", "true");
     std::env::set_var("KEPLER_AGENT_COPY_ROOT", folder.join("copies"));
     std::env::set_var("KEPLER_WORKTREE_ROOT", folder.join("worktrees"));

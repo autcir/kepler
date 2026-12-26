@@ -58,6 +58,7 @@ decision that is replaced keeps its file and gains a `Superseded by` line.
 | [0052](0052-one-browser-with-er0s.md) | Accepted | On the computer of a person, the Browser plugin uses the er0s browser with the account they pick; a server keeps the empty one |
 | [0053](0053-in-progress-means-somebody-is-at-work.md) | Proposed | In progress means that somebody is at work: work that lost its server or its terminal stops and says why |
 | [0054](0054-a-request-is-closed-with-a-proof.md) | Proposed | The owner's requests are cards of the board; an agent closes one only with what it saw, where and on which machine |
+| [0055](0055-the-level-decides-and-the-fence-holds.md) | Proposed | Four permission levels kept by the server; a conversation that works alone is in a fence, with an internet that Kepler filters and no key of its owner |
 
 
 Template:

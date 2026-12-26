@@ -225,7 +225,7 @@ async fn an_agent_closes_only_with_a_proof_and_the_server_says_so() {
     let (status, _) = desk
         .call(&kcli, None, Method::DELETE, &card, Value::Null)
         .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = desk
         .ask(&agent, &row, "tick", json!({ "ticked": true }))
         .await;

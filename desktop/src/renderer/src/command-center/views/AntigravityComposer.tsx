@@ -45,7 +45,6 @@ import {
   Terminal,
   Workflow,
   X,
-  Zap,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -60,6 +59,10 @@ import type {
   Repository,
 } from '../../../../shared/commandCenter';
 import { AttachmentChip } from '../components/AttachmentChip';
+import { ConfirmDialog } from '../components/UiStates';
+import { LevelMark, PermissionMenu, useLevelText } from '../components/composer/PermissionMenu';
+import { FIXED_LIMITS, permissionCommand, type PermissionLevel } from '../../../../shared/permission';
+import type { PermissionChoice } from '../permissionLevel';
 import { fitFiles } from '../attachmentFiles';
 import { ComposerMenu, MenuItem } from '../components/composer/ComposerMenu';
 import { activeModel, CliMenu, effortLabel } from '../components/composer/ModelMenu';
@@ -81,10 +84,7 @@ import '../components/composer/composer.css';
 
 /** `planning` asks the Orchestrator; `fast` hands the prompt to one agent CLI in its own worktree. */
 export type ComposerMode = 'planning' | 'fast';
-/** `review` waits for a click before orders start; `turbo` starts the valid ones at once. */
-export type ComposerAutonomy = 'review' | 'turbo';
-
-type MenuKind = 'add' | 'machine' | 'project' | 'where' | 'model' | 'autonomy';
+type MenuKind = 'add' | 'machine' | 'project' | 'where' | 'model' | 'permission';
 
 const ICON_SM = 12;
 const ICON_MD = 14;
@@ -97,8 +97,9 @@ interface Props {
   canManage: boolean;
   composerMode: ComposerMode;
   onChangeMode: (mode: ComposerMode) => void;
-  autonomy: ComposerAutonomy;
-  onChangeAutonomy: (autonomy: ComposerAutonomy) => void;
+  permission: PermissionChoice;
+  /** The conversation has a first message already. */
+  begun: boolean;
   selectedModelId: string;
   onChangeModelId: (modelId: string) => void;
   effort: string;
@@ -148,8 +149,8 @@ export function AntigravityComposer({
   canManage,
   composerMode,
   onChangeMode,
-  autonomy,
-  onChangeAutonomy,
+  permission,
+  begun,
   selectedModelId,
   onChangeModelId,
   effort,
@@ -224,6 +225,32 @@ export function AntigravityComposer({
     'aria-expanded': menu?.kind === kind,
     onClick: (event: { currentTarget: HTMLElement }) => toggle(kind, event.currentTarget),
   });
+
+  const permissionPill = useRef<HTMLButtonElement | null>(null);
+  const [confirmFree, setConfirmFree] = useState(false);
+  const keepBrakes = useCallback(() => setConfirmFree(false), []);
+  const levelText = useLevelText(permission);
+  const chooseLevel = (level: PermissionLevel): void => {
+    if (level === 'free') setConfirmFree(true);
+    else void permission.choose(level);
+  };
+  const showLevels = (): void => {
+    if (permissionPill.current) setMenu({ kind: 'permission', anchor: permissionPill.current });
+    else onToast('A command line of its own has its own permissions.');
+  };
+  /** A choice of level is not a message: nothing is sent. */
+  const send = (): void => {
+    const command = permissionCommand(dockPrompt);
+    if (!command) {
+      void onSubmit();
+      return;
+    }
+    onChangePrompt('');
+    if (command.unknown) onToast('Choose watch, ask, act or free.');
+    if (!command.level) showLevels();
+    else if (!permission.permission?.choices.includes(command.level)) showLevels();
+    else chooseLevel(command.level);
+  };
 
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [dismissedTrigger, setDismissedTrigger] = useState<string | null>(null);
@@ -566,9 +593,6 @@ export function AntigravityComposer({
   const project = projects.find((p) => p.id === projectId);
   const machine = machines.find((m) => m.id === machineId);
   const cli = herdrCatalog.find((c) => c.id === dockCliId);
-  // Orders can only start by themselves in a project that has a folder to work on.
-  const canTurbo = repositories.some((r) => r.projectId === projectId && r.localPath);
-  const turbo = autonomy === 'turbo' && canTurbo;
 
   // The name read aloud starts with what is written on the button, as WCAG 2.5.3 asks.
   const modelPillName = `Model: ${
@@ -676,6 +700,7 @@ export function AntigravityComposer({
       if (wf.actionId === 'spawn_squad') void onSpawnSquad();
       else if (wf.actionId === 'probe') void onProbeCapabilities();
       else if (wf.actionId === 'mandate') onOpenMandateForm();
+      else if (wf.actionId === 'permission') showLevels();
       else if (wf.actionId === 'open_browser') onOpenBrowser?.();
       return;
     }
@@ -738,7 +763,7 @@ export function AntigravityComposer({
     if (enterSends(e, window.matchMedia('(pointer: coarse)').matches)) {
       e.preventDefault();
       if (!busy && canManage && dockPrompt.trim()) {
-        void onSubmit();
+        send();
       }
     }
   };
@@ -746,7 +771,7 @@ export function AntigravityComposer({
   const handleFormSubmit = (e: FormEvent) => {
     e.preventDefault();
     setMenu(null);
-    void onSubmit();
+    send();
   };
 
   return (
@@ -897,20 +922,19 @@ export function AntigravityComposer({
       {menu?.kind === 'model' && single && (
         <CliMenu anchor={menu.anchor} onClose={closeMenu} catalog={herdrCatalog} cliId={dockCliId} onCli={(id) => { onChangeCliId(id); onChangeCliModel(''); }} model={cliModel} onModel={onChangeCliModel} effort={effort} onEffort={onChangeEffort} />
       )}
-      {menu?.kind === 'autonomy' && (
-        <ComposerMenu anchor={menu.anchor} label="Autonomy" onClose={closeMenu}>
-          <div className="kp-cm-head">Autonomy</div>
-          <MenuItem icon={<Shield size={ICON_MD} />} label="Review first" detail="Orders wait for your click, unless you ask to start them" checked={!turbo} onClick={() => { onChangeAutonomy('review'); closeMenu(); }} />
-          <MenuItem
-            icon={<Zap size={ICON_MD} />}
-            label="Turbo"
-            detail={canTurbo ? 'Valid orders start at once. Changes to Kepler itself still ask.' : 'Needs a project with a folder'}
-            disabled={!canTurbo}
-            checked={turbo}
-            onClick={() => { onChangeAutonomy('turbo'); closeMenu(); }}
-          />
-        </ComposerMenu>
+      {menu?.kind === 'permission' && (
+        <PermissionMenu anchor={menu.anchor} choice={permission} begun={begun} onClose={closeMenu} onChoose={chooseLevel} />
       )}
+      <ConfirmDialog
+        open={confirmFree}
+        title="No brakes in this conversation?"
+        description="For 8 hours Kepler goes on here without asking, merges included. Then it returns to the level it has now."
+        details={FIXED_LIMITS}
+        confirmLabel="Take the brakes off"
+        tone="danger"
+        onCancel={keepBrakes}
+        onConfirm={() => { setConfirmFree(false); void permission.choose('free', true); }}
+      />
 
       <div className="kp-composer-context">
         <button {...pill('machine')} className="kp-pill" aria-label={`Where it runs: ${single && machine ? machine.label : 'This Computer'}`}>
@@ -1024,9 +1048,9 @@ export function AntigravityComposer({
         <span className="kp-composer-space" />
 
         {!single && (
-          <button {...pill('autonomy')} className={`kp-pill${turbo ? ' is-turbo' : ''}`} aria-label={`Autonomy: ${turbo ? 'Turbo' : 'Review'}`}>
-            {turbo ? <Zap size={ICON_MD} aria-hidden="true" /> : <Shield size={ICON_MD} aria-hidden="true" />}
-            <span>{turbo ? 'Turbo' : 'Review'}</span>
+          <button {...pill('permission')} ref={permissionPill} className={`kp-pill${permission.level === 'free' ? ' is-free' : ''}`} aria-label={`Permissions: ${levelText}`}>
+            {permission.level ? <LevelMark level={permission.level} /> : <Shield size={ICON_MD} aria-hidden="true" />}
+            <span>{levelText}</span>
             <ChevronDown size={ICON_SM} aria-hidden="true" />
           </button>
         )}

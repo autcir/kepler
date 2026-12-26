@@ -121,6 +121,8 @@ async fn a_request_about_two_projects_reaches_both_leads() {
     .expect("cli");
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).expect("mode");
     std::env::set_var("KEPLER_CLAUDE_BIN", &cli);
+    // The CLI here is a script of this test. The fence has its own test, in the tool server.
+    std::env::set_var("KEPLER_WORKER_FENCE", "off");
 
     let state = AppState::new(&database_url).await.expect("database");
     let router = api::router(state.clone()).with_state(state.clone());

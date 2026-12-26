@@ -105,7 +105,8 @@ import { isLead, chatRows, isUnfinished, refreshQueue, settledTurns, upsert, use
 import { ConfirmDialog, StepStateBadge, ViewSkeleton } from '../components/UiStates';
 import type { AgentsHubTab } from './AgentsHubView';
 import { SwarmBoardView } from './SwarmBoardView';
-import { AntigravityComposer, type ComposerAutonomy, type ComposerMode } from './AntigravityComposer';
+import { usePermission } from '../permissionLevel';
+import { AntigravityComposer, type ComposerMode } from './AntigravityComposer';
 import type { AutomationsTab } from './AutomationsView';
 import { TeamDialog } from '../components/TeamDialog';
 import { useAgentAlerts, useAgentRows } from '../useAgentRows';
@@ -318,7 +319,6 @@ export function MissionControlView({
 
   // Mammouth-style Dynamic Model & Live Context Stack controls
   // Never remembered: starting work without a click is a choice made again each time.
-  const [autonomy, setAutonomy] = useState<ComposerAutonomy>('review');
   const [cliModel, setCliModel] = useState('');
   const [machineId, setMachineId] = useState('');
 
@@ -351,6 +351,7 @@ export function MissionControlView({
   const lastTurn = streamTurns.at(-1);
   const streamError = live.error ?? (!streaming && lastTurn?.id !== dismissedTurn && lastTurn?.state === 'failed' ? (lastTurn.error ?? 'The answer failed.') : null);
   const activeSessionRef = useRef(activeStreamSessionId);
+  const permission = usePermission(activeStreamSessionId, onToast);
   activeSessionRef.current = activeStreamSessionId;
   /** The conversation asked for last: a slower one that arrives after it is not shown. */
   const wantedSessionRef = useRef<string | null>(null);
@@ -1173,6 +1174,8 @@ export function MissionControlView({
             })
           ).session;
 
+        if (!existingSessionId) await permission.settle(session.id);
+        const worksAlone = permission.level === 'act' || permission.level === 'free';
         const attachmentsToSend = composerAttachments;
         setActiveStreamSessionId(session.id);
         setSelectedWorkflowId(null);
@@ -1222,7 +1225,8 @@ export function MissionControlView({
             agentId: effectiveAgentId,
             cliId: dockCliId,
             // `execute` is what lets the engine start the valid orders without a click.
-            mode: autonomy === 'turbo' ? 'execute' : 'plan',
+            // A direct conversation opens its run by itself, and only for a plan that can start.
+            mode: worksAlone && !directStructured ? 'execute' : 'plan',
             modelId: directStructured ? answeringModelId(effectiveModelId, dockCliId, projectId) : effectiveModelId,
             routeId: effectiveRouteId,
             direct: directStructured || undefined,
@@ -2181,8 +2185,8 @@ export function MissionControlView({
       canManage={canManage}
       composerMode={composerMode}
       onChangeMode={setComposerMode}
-      autonomy={autonomy}
-      onChangeAutonomy={setAutonomy}
+      permission={permission}
+      begun={activeStreamSessionId !== null}
       selectedModelId={selectedModelId}
       onChangeModelId={(nextModelId) => {
         setSelectedModelId(nextModelId);
