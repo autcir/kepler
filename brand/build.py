@@ -32,7 +32,8 @@ def uniq(svg: str, tag: str) -> str:
 def tile_svg(mark: str, share: float, radius: int = 112) -> str:
     size = 512 * share
     off = (512 - size) / 2
-    body = f'<svg x="{off:.2f}" y="{off:.2f}" width="{size:.2f}" height="{size:.2f}" viewBox="0 0 512 512">{inner(mark)}</svg>'
+    # A group, not an <svg> inside the <svg>: the Qt desktops (the er0s bar) skip that and show an empty tile.
+    body = f'<g transform="translate({off:.2f} {off:.2f}) scale({share})">{inner(mark)}</g>'
     rect = f'<rect width="512" height="512" rx="{radius}" fill="{TILE}"/>'
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">{rect}{body}</svg>\n'
 
