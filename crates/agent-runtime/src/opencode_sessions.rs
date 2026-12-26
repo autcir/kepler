@@ -61,7 +61,14 @@ pub async fn keep_apart(
     // Without that database no key is saved there: an older OpenCode keeps them in a file both read.
     let saved = if theirs.is_file() {
         let export = ["auth", "export", "--standalone"];
-        let text = ask(program, &export, &folder, &theirs, None).await?;
+        let text = match ask(program, &export, &folder, &theirs, None).await {
+            Err(error) if error.kind() == io::ErrorKind::Other => {
+                return Err(io::Error::other(format!(
+                    "{error}. An old OpenCode does not have this command: run `opencode upgrade`, or give this agent another program"
+                )))
+            }
+            text => text?,
+        };
         serde_json::from_slice(&text).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidData,

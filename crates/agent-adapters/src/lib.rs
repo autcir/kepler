@@ -135,6 +135,20 @@ pub trait AgentAdapter: Send + Sync {
     }
 }
 
+/// The final answer in what an agent printed. A CLI that streams its events writes it inside the last
+/// `result` line; every other output is the answer as it is.
+pub fn final_answer(output: &str) -> std::borrow::Cow<'_, str> {
+    output
+        .lines()
+        .rev()
+        .filter(|line| line.trim_start().starts_with('{'))
+        .find_map(|line| match ClaudeCodeAdapter.parse_output_line(line) {
+            Some(AgentStructuredEvent::Result { summary, .. }) => summary,
+            _ => None,
+        })
+        .map_or(output.into(), Into::into)
+}
+
 pub fn adapter_for(runtime: &str) -> Result<Box<dyn AgentAdapter>, AdapterError> {
     match runtime {
         CLAUDE_CODE_RUNTIME => Ok(Box::new(ClaudeCodeAdapter)),
@@ -182,6 +196,9 @@ impl AgentAdapter for ClaudeCodeAdapter {
         args.extend([
             "-p".into(),
             req.prompt.clone(),
+            // The mail, the calendar and the other connections of the owner's account are not the
+            // agent's: it has the tool servers it was given with `--mcp-config` and no other.
+            "--strict-mcp-config".into(),
             // A headless run cannot answer a permission prompt: in `default` mode every edit is
             // refused. `acceptEdits` lets the worker write inside its working directory only.
             "--permission-mode".into(),
@@ -789,6 +806,18 @@ mod tests {
     }
 
     #[test]
+    fn the_final_answer_is_read_from_a_stream_and_plain_text_stays_as_it_is() {
+        let stream = concat!(
+            "{\"type\":\"system\",\"subtype\":\"init\"}\n",
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"FAIL a.rs:1 no\"}]}}\n",
+            "{\"type\":\"result\",\"is_error\":false,\"result\":\"SCORE: 9\\nOK\"}\n",
+        );
+        assert_eq!(final_answer(stream), "SCORE: 9\nOK");
+        assert_eq!(final_answer("SCORE: 9\nOK"), "SCORE: 9\nOK");
+        assert_eq!(final_answer("{\"a\": 1}"), "{\"a\": 1}");
+    }
+
+    #[test]
     fn claude_headless_run_can_edit_and_streams_its_events() {
         let inv = ClaudeCodeAdapter
             .build_invocation(&InvocationRequest {
@@ -809,6 +838,7 @@ mod tests {
         assert_eq!(after("--permission-mode"), "acceptEdits");
         assert_eq!(after("--output-format"), "stream-json");
         assert!(inv.args.contains(&"--verbose".to_string()));
+        assert!(inv.args.contains(&"--strict-mcp-config".to_string()));
         assert_eq!(after("--model"), "sonnet");
     }
 
