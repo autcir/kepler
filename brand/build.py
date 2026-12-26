@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BRAND = Path(__file__).resolve().parent
-TILE = "#0f131f"
+TILE = "#161728"
 FULL = (BRAND / "kepler-mark.svg").read_text()
 SMALL = (BRAND / "kepler-mark-small.svg").read_text()
 
@@ -38,16 +38,15 @@ def tile_svg(mark: str, share: float, radius: int = 112) -> str:
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">{rect}{body}</svg>\n'
 
 
-def tile_for(size: int, radius: int = 112, share_full: float = 1.0, share_small: float = 0.76) -> str:
+def tile_for(size: int, radius: int = 112, share_full: float = 0.8, share_small: float = 0.76) -> str:
     return tile_svg(FULL, share_full, radius) if size >= 192 else tile_svg(SMALL, share_small, radius)
 
 
-MONO = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs><mask id="b" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512"><rect width="512" height="512" fill="#fff"/><circle cx="256" cy="256" r="142" fill="#000"/></mask></defs>
-  <g transform="rotate(-28 256 256)" fill="none" stroke="#000" stroke-linecap="round" stroke-width="34"><path mask="url(#b)" d="M41 256A215 78 0 0 1 471 256"/></g>
-  <circle cx="256" cy="256" r="116" fill="none" stroke="#000" stroke-width="40"/>
-  <path fill="#000" d="M256 168 280 232 344 256 280 280 256 344 232 280 168 256 232 232Z"/>
-  <g transform="rotate(-28 256 256)" fill="none" stroke="#000" stroke-linecap="round" stroke-width="34"><path d="M471 256A215 78 0 0 1 41 256"/></g>
+MONO = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="512" height="512">
+  <defs><mask id="b" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="48"><rect width="48" height="48" fill="#fff"/><path d="M44.5 24A20.5 8.2 0 0 1 3.5 24" transform="rotate(-24 24 24)" fill="none" stroke="#000" stroke-width="6.4"/></mask></defs>
+  <circle cx="24" cy="24" r="15" fill="none" stroke="#000" stroke-width="3.8" mask="url(#b)"/>
+  <path d="M44.5 24A20.5 8.2 0 0 1 3.5 24" transform="rotate(-24 24 24)" fill="none" stroke="#000" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M17.800 15.800h4v7.400h-4zM26.200 15.800h4v7.400h-4z"/><circle cx="42" cy="13.200" r="4"/>
 </svg>
 """
 
@@ -84,9 +83,10 @@ def outputs() -> dict[str, bytes]:
         t(path, small_uniq)
     for path in ("desktop/src/renderer/src/assets/kepler/symbol.svg",):
         t(path, FULL)
-    t("desktop/src/renderer/src/assets/kepler/application-icon.svg", tile_svg(FULL, 1.0))
-    t("desktop/packaging/arch/kepler.svg", tile_svg(SMALL, 0.76))
-    t("brand/kepler-app-icon.svg", tile_svg(FULL, 1.0))
+    t("desktop/src/renderer/src/assets/kepler/application-icon.svg", tile_svg(FULL, 0.8))
+    # The Linux dock shows it as it is, next to er0s, Curiosity and Polaris: no tile behind.
+    t("desktop/packaging/arch/kepler.svg", SMALL)
+    t("brand/kepler-app-icon.svg", tile_svg(FULL, 0.8))
     t("brand/kepler-tray.svg", MONO)
 
     # Favicons: the reduced mark on a transparent ground.
@@ -96,7 +96,7 @@ def outputs() -> dict[str, bytes]:
     t("desktop/src/renderer/public/favicon.ico", ico([(s, fav[s]) for s in (16, 32, 48)]))
 
     # Installed-app icons: a tile with the mark. Apple and Windows round or mask them themselves.
-    flat = lambda size: tile_for(size, radius=0, share_full=0.9, share_small=0.66)
+    flat = lambda size: tile_for(size, radius=0, share_full=0.7, share_small=0.66)
     t("landing/src/apple-touch-icon.png", raster(flat(180), 180))
     t("desktop/src/renderer/public/apple-touch-icon.png", raster(flat(180), 180))
 

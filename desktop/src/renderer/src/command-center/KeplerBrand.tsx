@@ -1,44 +1,37 @@
 // Kepler brand assets: the reduced mark from brand/kepler-mark-small.svg and the supplied wordmark.
-// The detailed lattice mark is unreadable below 192 px, so interface surfaces use the reduced one.
-// Gradient ids are made per instance, since the same page draws the mark more than once.
-import { useId, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 
-function MarkShapes({ uid }: { uid: string }): ReactElement {
+/** The mark of Kepler in the er0s family: cream line, amber eyes, a ring around the head. Drawn in brand/kepler-mark-small.svg. */
+function MarkShapes(): ReactElement {
   return (
-    <>
-      <defs>
-        <linearGradient id={`${uid}g`} x1="12%" y1="12%" x2="88%" y2="88%">
-          <stop offset="0" stopColor="#38bdf8" />
-          <stop offset=".5" stopColor="#818cf8" />
-          <stop offset="1" stopColor="#c084fc" />
-        </linearGradient>
-        <linearGradient id={`${uid}s`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#fef08a" />
-          <stop offset="1" stopColor="#f59e0b" />
-        </linearGradient>
-        <mask id={`${uid}m`} maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
-          <rect width="512" height="512" fill="#fff" />
-          <circle cx="256" cy="256" r="136" fill="#000" />
-        </mask>
-      </defs>
-      <g transform="rotate(-28 256 256)" fill="none" stroke={`url(#${uid}g)`} strokeLinecap="round" strokeWidth="22">
-        <path mask={`url(#${uid}m)`} d="M41 256A215 78 0 0 1 471 256" />
+    <g transform="scale(10.66667)">
+      <g fill="none" stroke="#161728" strokeWidth="6.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3.5 24A20.500 8.200 0 0 1 44.500 24" transform="rotate(-24 24 24)" />
+      <path d="M44.500 24A20.500 8.200 0 0 1 3.500 24" transform="rotate(-24 24 24)" />
+      <circle cx="24" cy="24" r="15" />
       </g>
-      <circle cx="256" cy="256" r="118" fill="none" stroke={`url(#${uid}g)`} strokeWidth="26" />
-      <path fill={`url(#${uid}s)`} d="M256 176 276 236 336 256 276 276 256 336 236 276 176 256 236 236Z" />
-      <g transform="rotate(-28 256 256)" fill="none" stroke={`url(#${uid}g)`} strokeLinecap="round" strokeWidth="22">
-        <path d="M471 256A215 78 0 0 1 41 256" />
+      <g fill="none" stroke="#e8e2d8" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3.5 24A20.500 8.200 0 0 1 44.500 24" transform="rotate(-24 24 24)" />
       </g>
-      <circle cx="82" cy="152" r="22" fill="#38bdf8" />
-      <circle cx="436" cy="360" r="22" fill="#c084fc" />
-    </>
+      <g fill="#161728" stroke="#e8e2d8" strokeWidth="3.8" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="24" cy="24" r="15" />
+      </g>
+      <g fill="none" stroke="#161728" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M44.500 24A20.500 8.200 0 0 1 3.500 24" transform="rotate(-24 24 24)" />
+      </g>
+      <g fill="none" stroke="#e8e2d8" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M44.500 24A20.500 8.200 0 0 1 3.500 24" transform="rotate(-24 24 24)" />
+      </g>
+      <g fill="#f2b566">
+      <rect x="17.8" y="15.8" width="4" height="7.4" rx="1" />
+      <rect x="26.2" y="15.8" width="4" height="7.4" rx="1" />
+      </g>
+      <circle cx="42" cy="13.200" r="4" fill="#f2b566" stroke="#161728" strokeWidth="1.600" />
+    </g>
   );
 }
 
-const useUid = (): string => `km${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
-
 export function KeplerMark({ size = 32, className }: { size?: number; className?: string }): ReactElement {
-  const uid = useUid();
   return (
     <svg
       viewBox="0 0 512 512"
@@ -49,7 +42,7 @@ export function KeplerMark({ size = 32, className }: { size?: number; className?
       aria-label="Kepler"
       style={{ display: 'block', flexShrink: 0 }}
     >
-      <MarkShapes uid={uid} />
+      <MarkShapes />
     </svg>
   );
 }
@@ -81,7 +74,6 @@ export function KeplerWordmark({ width = 147, className }: { width?: number; cla
 
 /** Mark and wordmark on one baseline, 225 by 64 units. */
 export function KeplerLockup({ width = 225, className }: { width?: number; className?: string }): ReactElement {
-  const uid = useUid();
   return (
     <svg
       viewBox="0 0 225 64"
@@ -93,7 +85,7 @@ export function KeplerLockup({ width = 225, className }: { width?: number; class
       style={{ display: 'block', flexShrink: 0 }}
     >
       <svg viewBox="0 0 512 512" width="64" height="64">
-        <MarkShapes uid={uid} />
+        <MarkShapes />
       </svg>
       <g transform="translate(78 21.5) scale(0.2625)">
         <g transform="translate(0,80) scale(0.1,-0.1)" fill="currentColor" stroke="none">
