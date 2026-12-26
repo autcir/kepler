@@ -53,6 +53,9 @@ pub struct Order {
     /// The specialist the order asks for, such as `v02-backend`. Ignored when `agent_id` is given.
     #[serde(default)]
     pub vertical: Option<String>,
+    /// The orders of the same plan it waits for, counted from 1. It starts from their work.
+    #[serde(default)]
+    pub after: Vec<usize>,
 }
 
 /// The short rules every worker loads before its order. One file, for every runtime.
@@ -74,7 +77,11 @@ impl Order {
             out.push_str(&format!("- {check}\n"));
         }
         if let Some(verify) = &self.verify {
-            out.push_str(&format!("\nVERIFY: {verify}\n"));
+            // A runtime that asks before each command refuses this one, and the worker tried it again and
+            // again. The engine runs it closed and without network: no permission is widened for it.
+            out.push_str(&format!(
+                "\nVERIFY: {verify}\nKepler runs VERIFY by itself when you end, and sends you its output if it fails. If you may not run it, do not try again: end your work.\n"
+            ));
         }
         out
     }
@@ -131,6 +138,7 @@ pub fn parse_order(text: &str) -> Result<Order, OrderViolation> {
     let mut read: Vec<String> = Vec::new();
     let mut verify: Option<String> = None;
     let mut vertical: Option<String> = None;
+    let mut after: Vec<usize> = Vec::new();
     let mut current_key = "";
 
     for line in &lines[start + 1..end] {
@@ -142,6 +150,7 @@ pub fn parse_order(text: &str) -> Result<Order, OrderViolation> {
             match current_key {
                 "files" => files.push(strip_quotes(rest)),
                 "read" => read.push(strip_quotes(rest)),
+                "after" => after.push(waits_for(rest)?),
                 _ => {}
             }
             continue;
@@ -157,6 +166,13 @@ pub fn parse_order(text: &str) -> Result<Order, OrderViolation> {
             "kind" => kind = value,
             "verify" => verify = (!value.is_empty()).then_some(value),
             "vertical" => vertical = (!value.is_empty()).then_some(value),
+            "after" => {
+                for item in value.trim_matches(['[', ']']).split(',') {
+                    if !item.trim().is_empty() {
+                        after.push(waits_for(item)?);
+                    }
+                }
+            }
             "files" | "read" if !value.is_empty() => {
                 let list = if key == "files" {
                     &mut files
@@ -230,6 +246,22 @@ pub fn parse_order(text: &str) -> Result<Order, OrderViolation> {
         agent_id: None,
         role: None,
         vertical,
+        after,
+    })
+}
+
+/// The number of an order in its plan: `1`, `#1` or `order 1`.
+fn waits_for(text: &str) -> Result<usize, OrderViolation> {
+    let number = strip_quotes(text.trim());
+    let number = number.trim_start_matches(|c: char| !c.is_ascii_digit());
+    number.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+        OrderViolation::new(
+            "after",
+            format!(
+                "`after: {}` is not the number of an order of this plan. The first order is 1.",
+                text.trim()
+            ),
+        )
     })
 }
 
@@ -676,6 +708,19 @@ CHECK:
 
     fn rules(violations: &[OrderViolation]) -> Vec<&str> {
         violations.iter().map(|v| v.rule.as_str()).collect()
+    }
+
+    #[test]
+    fn an_order_says_which_ones_it_waits_for() {
+        let text = |line: &str| {
+            format!("---\nmodel: auto\nkind: file\n{line}\nfiles:\n- a.rs\nverify: true\n---\nGOAL: g\n1. s\nCHECK:\n- c\n")
+        };
+        let after = |line: &str| parse_order(&text(line)).map(|order| order.after);
+        assert_eq!(after("vertical: v02-backend"), Ok(vec![]));
+        assert_eq!(after("after: 1"), Ok(vec![1]));
+        assert_eq!(after("after: [1, 2]"), Ok(vec![1, 2]));
+        assert_eq!(after("after:\n- 1\n- order 2"), Ok(vec![1, 2]));
+        assert_eq!(after("after: the first").unwrap_err().rule, "after");
     }
 
     #[test]

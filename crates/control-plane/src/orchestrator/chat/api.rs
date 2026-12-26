@@ -619,6 +619,7 @@ async fn prepare_turn(
         organization_id: context.organization.id,
         project_id: payload.project_id,
         run_id: payload.run_id,
+        starts: payload.starts,
         agent_id,
         system_prompt,
         turn_context,
@@ -630,6 +631,7 @@ async fn prepare_turn(
             lead,
             model: payload.model.clone(),
             effort: payload.effort.clone(),
+            conversation: conversation_id.clone(),
         },
         conversation_id,
         owner_rules,
@@ -814,6 +816,8 @@ struct BackgroundTurn {
     organization_id: Uuid,
     project_id: Option<Uuid>,
     run_id: Option<Uuid>,
+    /// A valid plan of this answer starts, in a run made for it.
+    starts: bool,
     agent_id: Uuid,
     system_prompt: String,
     /// What went into the instructions, kept with the answer.
@@ -847,6 +851,9 @@ impl BackgroundTurn {
         self.state
             .realtime
             .changed(self.organization_id, self.project_id, "chat_answered");
+        if let (true, Some(project)) = (self.asker.lead, self.project_id) {
+            super::report::lead_answered(&self.state, self.organization_id, project).await;
+        }
     }
 
     async fn answer(&self, live: &LiveAnswer) {
@@ -991,6 +998,13 @@ impl BackgroundTurn {
         Ok((answered_by, answer))
     }
 
+    /// Lets the tools of this turn into Kepler, as the member who asked.
+    fn tools_token(&self) -> String {
+        // The turn ends within ten minutes; the rest is slack.
+        let now = chrono::Utc::now().timestamp();
+        crate::auth_delegated::mint(self.user_id, self.organization_id, now, 15 * 60)
+    }
+
     async fn open(&self) -> Result<(Tokens, AnsweredBy), String> {
         self.open_with(&self.history, false).await
     }
@@ -1014,13 +1028,7 @@ impl BackgroundTurn {
             )
             .await;
             let mcp = direct::mcp_binary().map(|binary| {
-                let token = crate::auth_delegated::mint(
-                    self.user_id,
-                    self.organization_id,
-                    chrono::Utc::now().timestamp(),
-                    // The turn ends within ten minutes; the rest is slack.
-                    15 * 60,
-                );
+                let token = self.tools_token();
                 let servers = crate::store_core::for_agents::claude_file(&servers);
                 direct::mcp_config(&binary, &direct::local_api_url(), &token, servers)
             });
@@ -1062,12 +1070,16 @@ impl BackgroundTurn {
                 ))
             }
             Backend::Claude { family, effort } => {
+                let lookup = direct::mcp_binary().map(|binary| {
+                    direct::lookup_config(&binary, &direct::local_api_url(), &self.tools_token())
+                });
                 let (stream, model) = claude::open_stream(
                     family,
                     effort.as_deref(),
                     &self.system_prompt,
                     history,
                     self.project_root.as_deref(),
+                    lookup.as_deref(),
                 )
                 .await?;
                 Ok((
@@ -1244,13 +1256,15 @@ impl BackgroundTurn {
         // A direct conversation names no run: a valid plan gets one, so the team starts by itself.
         let run_id = match self.run_id {
             Some(run_id) => run_id,
-            None if self.direct.is_some() || self.asker.lead => match self.start_run().await {
-                Ok(run_id) => run_id,
-                Err(message) => {
-                    self.fail(turn_id, message).await;
-                    return 0;
+            None if self.direct.is_some() || self.asker.lead || self.starts => {
+                match self.start_run().await {
+                    Ok(run_id) => run_id,
+                    Err(message) => {
+                        self.fail(turn_id, message).await;
+                        return 0;
+                    }
                 }
-            },
+            }
             None => return 0,
         };
 
@@ -1266,7 +1280,7 @@ impl BackgroundTurn {
                 }),
             )
             .await
-        } else if self.run_id.is_none() {
+        } else if self.direct.is_some() {
             // A run this conversation opened by itself: nobody else would bring its work home.
             super::super::dispatch::dispatch_for_lead(&self.state, run_id, orders.clone(), None)
                 .await
@@ -1351,7 +1365,9 @@ impl BackgroundTurn {
             .iter()
             .rev()
             .find(|message| message.role == "user")
-            .map_or_else(String::new, |message| message.content.clone());
+            .map_or_else(String::new, |message| {
+                super::lead::without_sender(&message.content).to_string()
+            });
         self.state
             .swarm
             .create_run(project_id, goal, Some(version.id))
@@ -1368,6 +1384,7 @@ impl BackgroundTurn {
         let run = actions.len();
         let mut screens = Vec::new();
         let mut typed = false;
+        let mut changes_wait = false;
         for (index, mut action) in actions.into_iter().enumerate() {
             // A release never hides what is not proven, whatever the lead wrote about it.
             if let (
@@ -1382,7 +1399,13 @@ impl BackgroundTurn {
                 let note = super::lead::unproven_note(&self.state.db, project_id).await;
                 *text = format!("{}\n{note}", text.trim()).trim().to_string();
             }
-            let verdict = self.level_now().await.verdict(&action);
+            let mut verdict = self.level_now().await.verdict(&action);
+            // Its project may be one of the changes that wait: the lead is told after the same yes.
+            if changes_wait && matches!(action, ServerAction::TellLead { .. }) {
+                verdict = Verdict::Wait;
+            }
+            changes_wait |=
+                verdict == Verdict::Wait && matches!(action, ServerAction::AppChanges { .. });
             if verdict == Verdict::Refuse {
                 self.note(
                     "action_done",
@@ -1557,10 +1580,16 @@ pub async fn ask_for_plan(
                 .map_err(|error| error.to_string())?,
         ),
         Backend::Claude { family, effort } => {
-            let (stream, _) =
-                claude::open_stream(family, effort.as_deref(), &system_prompt, &history, None)
-                    .await
-                    .map_err(|error| error.to_string())?;
+            let (stream, _) = claude::open_stream(
+                family,
+                effort.as_deref(),
+                &system_prompt,
+                &history,
+                None,
+                None,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
             Box::pin(stream)
         }
         Backend::Codex { model, effort } => Box::pin(

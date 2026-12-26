@@ -193,6 +193,11 @@ const UNREADABLE: &[&str] = &[
 /// What the model is told when it may read the project.
 pub const READ_ACCESS_PROMPT: &str = "# Reading the project\nYou can read this project with the tools Read, Glob and Grep, and only this project: other folders, secrets and the `.git` folder are refused. You cannot change anything and you cannot run anything; Kepler's agents do that when the owner approves your plan. Before you order work on a file, read it, so the order names real functions and real lines. Read quietly: do not describe each tool call, answer once you know. Say plainly when a file was refused or does not exist. Secrets and credentials are kept out of your reach on a best-effort basis: if you meet one anyway, do not repeat it.";
 
+const LOOKUP_PROMPT: &str = "# Looking things up\nThe `kepler` tools read Kepler itself: projects, boards, runs, goals, \
+notes of the Brain, doctrine. The state above is a summary. Look with a tool when the question needs more than it says, \
+and never say that you cannot see something before looking. They change nothing: a change is an ACTION line. Look \
+quietly, and stop as soon as you have the answer.";
+
 /// The permission rules that confine the tools to one folder, or `None` when the folder's name
 /// could change what a rule means. Rules with `//` are absolute paths.
 fn read_rules(root: &Path) -> Option<(Vec<String>, Vec<String>)> {
@@ -231,6 +236,7 @@ fn arguments(
     system_prompt_file: &str,
     project: Option<&Path>,
     with_images: bool,
+    lookup: Option<&str>,
 ) -> Vec<String> {
     let rules = project.and_then(read_rules);
     let mut arguments: Vec<String> = [
@@ -239,7 +245,6 @@ fn arguments(
         "stream-json",
         "--verbose",
         "--include-partial-messages",
-        "--safe-mode",
         "--strict-mcp-config",
         "--no-session-persistence",
         // No settings file of any folder or user: the rules below are the only ones.
@@ -259,17 +264,43 @@ fn arguments(
     .iter()
     .map(ToString::to_string)
     .collect();
+    match lookup {
+        // Safe mode turns every tool server off, this one too. What it kept out is kept out one by one: no
+        // settings file, no skills, no personal instructions and no memory of whoever runs the server.
+        Some(file) => {
+            let home = std::env::var_os("HOME").unwrap_or_default();
+            let mut settings: Value =
+                serde_json::from_str(&without_personal_instructions(Path::new(&home)))
+                    .unwrap_or_default();
+            settings["autoMemoryEnabled"] = false.into();
+            arguments.extend(
+                [
+                    "--disable-slash-commands",
+                    "--mcp-config",
+                    file,
+                    "--settings",
+                ]
+                .map(String::from),
+            );
+            arguments.push(settings.to_string());
+        }
+        None => arguments.push("--safe-mode".to_string()),
+    }
     if with_images {
         arguments.extend(["--input-format".to_string(), "stream-json".to_string()]);
     }
-    if let Some((allowed, denied)) = rules {
+    let (mut allowed, denied) = rules.unwrap_or_default();
+    allowed.extend(lookup.map(|_| "mcp__kepler".to_string()));
+    if !allowed.is_empty() {
         // `dontAsk` refuses everything the rules do not allow, instead of waiting for an answer
         // nobody can give.
         arguments.extend(["--permission-mode".to_string(), "dontAsk".to_string()]);
         arguments.push("--allowed-tools".to_string());
         arguments.extend(allowed);
-        arguments.push("--disallowed-tools".to_string());
-        arguments.extend(denied);
+        if !denied.is_empty() {
+            arguments.push("--disallowed-tools".to_string());
+            arguments.extend(denied);
+        }
     }
     if let Some(effort) = effort.filter(|effort| EFFORTS.contains(effort)) {
         arguments.extend(["--effort".to_string(), effort.to_string()]);
@@ -345,7 +376,7 @@ pub fn tool_step(item: &str) -> Option<Value> {
 }
 
 /// One short line that says what a tool call does, from its input.
-fn tool_label(name: &str, input: &Value) -> String {
+pub(crate) fn tool_label(name: &str, input: &Value) -> String {
     let pick = |keys: &[&str]| {
         keys.iter()
             .find_map(|key| input[*key].as_str())
@@ -585,6 +616,7 @@ pub async fn open_stream(
     system_prompt: &str,
     history: &[ChatMessage],
     project: Option<&Path>,
+    lookup: Option<&str>,
 ) -> Result<
     (
         impl Stream<Item = Result<String, String>>,
@@ -594,9 +626,18 @@ pub async fn open_stream(
 > {
     let binary = binary().ok_or("Claude Code is not installed on this machine.")?;
     let project = project.filter(|root| read_rules(root).is_some() && root.is_dir());
-    let system_prompt = match project {
-        Some(_) => format!("{system_prompt}\n\n{READ_ACCESS_PROMPT}"),
-        None => system_prompt.to_string(),
+    let mut system_prompt = system_prompt.to_string();
+    if project.is_some() {
+        system_prompt.push_str(&format!("\n\n{READ_ACCESS_PROMPT}"));
+    }
+    // The settings carry a token: on disk for this turn only, readable by the owner.
+    let lookup_file = match lookup {
+        Some(config) => {
+            system_prompt.push_str(&format!("\n\n{LOOKUP_PROMPT}"));
+            let file = PromptFile::write(config).await;
+            Some(file.map_err(|error| format!("the tool settings could not be written: {error}"))?)
+        }
+        None => None,
     };
     let picture_line = image_message(history);
     let prompt_file = PromptFile::write(&system_prompt)
@@ -611,12 +652,13 @@ pub async fn open_stream(
             &prompt_file.0.to_string_lossy(),
             project,
             picture_line.is_some(),
+            lookup_file.as_ref().and_then(|file| file.0.to_str()),
         ),
         // The project itself when the model may read it, else outside any project, so no
         // instruction file of a repository is picked up.
         project.map_or_else(std::env::temp_dir, Path::to_path_buf),
         picture_line.unwrap_or_else(|| transcript(history)),
-        vec![prompt_file],
+        std::iter::once(prompt_file).chain(lookup_file).collect(),
         None,
     )?;
     Ok((into_stream(turn), model))
@@ -1013,7 +1055,7 @@ mod tests {
 
     #[test]
     fn the_chat_runs_with_no_tools_and_no_customizations() {
-        let arguments = arguments("opus", Some("high"), "/tmp/prompt.md", None, false);
+        let arguments = arguments("opus", Some("high"), "/tmp/prompt.md", None, false, None);
         let after = |flag: &str| {
             let position = arguments.iter().position(|item| item == flag)?;
             arguments.get(position + 1).map(String::as_str)
@@ -1181,10 +1223,28 @@ echo '{"type":"result","is_error":false,"result":"I am here."}'
             "/tmp/prompt.md",
             None,
             false,
+            None,
         );
 
         assert!(!arguments.iter().any(|item| item == "--effort"));
         assert!(!arguments.iter().any(|item| item == "--dangerously"));
+    }
+
+    #[test]
+    fn a_chat_that_looks_things_up_has_the_tools_of_kepler_and_no_other() {
+        let with = arguments("haiku", None, "/tmp/p.md", None, false, Some("/tmp/tools"));
+        let is = |flag: &str, value: &str| {
+            let at = with.iter().position(|item| item == flag);
+            assert_eq!(at.map(|at| with[at + 1].as_str()), Some(value), "{flag}");
+        };
+        // Safe mode would turn the tool server off.
+        assert!(!with.iter().any(|item| item == "--safe-mode"));
+        is("--mcp-config", "/tmp/tools");
+        is("--tools", "");
+        is("--allowed-tools", "mcp__kepler");
+        is("--permission-mode", "dontAsk");
+        let without = arguments("haiku", None, "/tmp/p.md", None, false, None);
+        assert!(without.iter().any(|item| item == "--safe-mode"));
     }
 
     #[test]
@@ -1252,7 +1312,7 @@ echo '{"type":"result","is_error":false,"result":"I am here."}'
     #[test]
     fn a_project_folder_opens_three_read_tools_and_nothing_else() {
         let root = Path::new("/home/someone/work/demo");
-        let arguments = arguments("sonnet", None, "/tmp/p.md", Some(root), false);
+        let arguments = arguments("sonnet", None, "/tmp/p.md", Some(root), false, None);
 
         assert_eq!(after(&arguments, "--tools"), ["Read,Glob,Grep"]);
         assert_eq!(after(&arguments, "--permission-mode"), ["dontAsk"]);
@@ -1285,7 +1345,14 @@ echo '{"type":"result","is_error":false,"result":"I am here."}'
             "/work/a\nb",
             "relative/path",
         ] {
-            let arguments = arguments("sonnet", None, "/tmp/p.md", Some(Path::new(name)), false);
+            let arguments = arguments(
+                "sonnet",
+                None,
+                "/tmp/p.md",
+                Some(Path::new(name)),
+                false,
+                None,
+            );
             assert_eq!(after(&arguments, "--tools"), [""], "{name}");
             assert!(!arguments.iter().any(|item| item == "--allowed-tools"));
         }
@@ -1307,7 +1374,7 @@ echo '{"type":"result","is_error":false,"result":"I am here."}'
         assert_eq!(sent["message"]["content"][0]["source"]["data"], "AAAA");
         assert_eq!(sent["message"]["content"][1]["text"], "What does it say?");
 
-        let arguments = arguments("haiku", None, "/tmp/p.md", None, true);
+        let arguments = arguments("haiku", None, "/tmp/p.md", None, true, None);
         assert_eq!(after(&arguments, "--input-format"), ["stream-json"]);
         assert!(image_message(&[ChatMessage::text("user", "hi")]).is_none());
     }
@@ -1366,7 +1433,7 @@ echo '{"type":"result","is_error":false,"result":"I am here."}'
 
     #[test]
     fn no_settings_file_is_read() {
-        let arguments = arguments("sonnet", None, "/tmp/p.md", None, false);
+        let arguments = arguments("sonnet", None, "/tmp/p.md", None, false, None);
         assert_eq!(after(&arguments, "--setting-sources"), [""]);
     }
 }

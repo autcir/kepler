@@ -1809,50 +1809,21 @@ pub async fn stream_turn(
         })
         .collect();
 
-    // Setup phase: an execute turn with a local checkout gets a run to
-    // dispatch into; failures surface as a streamed error after turn_start.
     let started_at = chrono::Utc::now();
-    let mut run_id: Option<Uuid> = None;
-    let mut setup_error: Option<String> = None;
-    if mode_execute {
-        if let Some(project_id) = project_uuid {
-            let has_root: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM repositories \
-                 WHERE organization_id = $1 AND project_id = $2 AND local_path IS NOT NULL)",
-            )
-            .bind(org)
-            .bind(project_id)
-            .fetch_one(&state.db)
-            .await
-            .unwrap_or(false);
-            if has_root {
-                match state.teams.current_version(project_id).await {
-                    Ok(Some(version)) => {
-                        match state
-                            .swarm
-                            .create_run(project_id, prompt_raw.clone(), Some(version.id))
-                            .await
-                        {
-                            Ok(run) => run_id = Some(run.id),
-                            Err(error) => {
-                                setup_error =
-                                    Some(format!("The project could not be prepared: {error}"));
-                            }
-                        }
-                    }
-                    Ok(None) => {
-                        setup_error = Some(
-                            "The project could not be prepared: this project has no team version to pin"
-                                .to_string(),
-                        );
-                    }
-                    Err(error) => {
-                        setup_error = Some(format!("The project could not be prepared: {error}"));
-                    }
-                }
-            }
-        }
-    }
+    // An execute turn with a local checkout may start its plan. The run is made with the orders: one made
+    // here stayed queued for ever when the answer had none.
+    let starts = match project_uuid.filter(|_| mode_execute) {
+        Some(project_id) => sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM repositories \
+             WHERE organization_id = $1 AND project_id = $2 AND local_path IS NOT NULL)",
+        )
+        .bind(org)
+        .bind(project_id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(false),
+        None => false,
+    };
 
     let (tx, rx) = tokio::sync::mpsc::channel::<
         Result<axum::response::sse::Event, std::convert::Infallible>,
@@ -1871,20 +1842,6 @@ pub async fn stream_turn(
             }
         };
 
-        if let Some(error_text) = setup_error {
-            send(
-                "turn_start",
-                &json!({
-                    "userTurnId": format!("turn-{}", Uuid::new_v4().simple().to_string().chars().take(10).collect::<String>()),
-                    "assistantTurnId": format!("turn-{}", Uuid::new_v4().simple().to_string().chars().take(10).collect::<String>()),
-                    "sessionId": session_id_clone,
-                }),
-            )
-            .await;
-            send("error", &json!({ "error": error_text })).await;
-            return;
-        }
-
         let agent = match state.agents.ensure_orchestrator(org).await {
             Ok(agent) => agent,
             Err(error) => {
@@ -1900,7 +1857,7 @@ pub async fn stream_turn(
         let payload = crate::orchestrator::chat::CreateMessagePayload {
             content,
             project_id: project_uuid,
-            run_id,
+            run_id: None,
             conversation_id: Some(session_id_clone.clone()),
             model: chat_model_id(&body),
             effort: body
@@ -1911,6 +1868,7 @@ pub async fn stream_turn(
             as_agent,
             attachments: pictures,
             direct: body.get("direct").and_then(Value::as_bool).unwrap_or(false),
+            starts,
         };
         let begun =
             match crate::orchestrator::chat::api::begin_turn(&state, &headers, agent.id, payload)
@@ -2034,8 +1992,7 @@ pub async fn stream_turn(
                     let dispatched_run = payload
                         .get("run_id")
                         .and_then(Value::as_str)
-                        .map(str::to_string)
-                        .or_else(|| run_id.map(|id| id.to_string()));
+                        .map(str::to_string);
                     if let Some(started_artifact) = artifacts.iter_mut().find(|artifact| {
                         artifact.get("kind").and_then(Value::as_str) == Some("plan")
                             && artifact

@@ -527,7 +527,11 @@ impl SwarmEngine {
             OutputKind::Review => AgentKind::Review,
             _ => AgentKind::Worker,
         };
-        let mut agent = AgentAtWork::new(kind, task_label(task));
+        let known = self
+            .output_sink
+            .as_ref()
+            .and_then(|sink| sink.known_as(&task.id));
+        let mut agent = AgentAtWork::new(kind, task_label(task)).reference(known);
         if let Some((organization_id, project_id)) = self.owner {
             agent = agent.of(organization_id, Some(project_id));
         }
@@ -1145,12 +1149,7 @@ impl SwarmEngine {
         }
         report.models.push(launch.model.clone().unwrap_or_default());
         let execution = self
-            .run_agent(
-                &launch,
-                &prompt,
-                &worktree.path,
-                Some(&member_name(&task.id)),
-            )
+            .run_agent(&launch, &prompt, &worktree.path, Some(&task.id))
             .await?;
         if let Some(usage) = parse_usage(&execution.output) {
             accumulate_usage(
@@ -1497,8 +1496,10 @@ impl SwarmEngine {
         launch: &AgentLaunch,
         prompt: &str,
         directory: &Path,
-        agent: Option<&str>,
+        task: Option<&str>,
     ) -> Result<Execution, SwarmError> {
+        let agent = task.map(member_name);
+        let agent = agent.as_deref();
         let mut launch = launch.clone();
         launch
             .env
@@ -1526,6 +1527,9 @@ impl SwarmEngine {
             spawn_agent(&self.manager, &launch, prompt, directory, agent.is_some()).await?;
         if let Ok(mut sessions) = self.sessions.lock() {
             sessions.push(snapshot.id);
+        }
+        if let (Some(sink), Some(task)) = (&self.output_sink, task) {
+            sink.started(task, snapshot.id);
         }
         let limit = Duration::from_secs(launch.timeout_secs.unwrap_or(3600) + 30);
         // A compiler far away says nothing for long, and it has its own limit there.

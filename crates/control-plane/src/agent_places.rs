@@ -76,7 +76,7 @@ pub struct AgentPlaceRecord {
     pub label: String,
     #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
     pub project_id: Option<Uuid>,
-    /// The conversation or the terminal it belongs to.
+    /// The conversation or the terminal it belongs to, or the task of a worker and its reviewer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
     /// Since when it works, or waits.

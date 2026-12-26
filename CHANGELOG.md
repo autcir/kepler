@@ -12,6 +12,10 @@ heading when you cut a release (see [docs/releasing.md](docs/releasing.md)).
 
 ### Added
 
+- Chat: one sentence opens a project and starts its work, and the outcome comes back to the same conversation by itself ([decision 0058](docs/decisions/0058-one-sentence-one-whole-job.md)).
+- Orders can wait for each other with `after: 1`: the later one starts from the work of the earlier one.
+- Agents: every worker and reviewer has its own row, and opens on what it writes now, its attempts, its checks and its review, also when it has ended. "Watch" on a plan opens the same page.
+- Chat over every project: Kepler looks things up with its own tools, which there only read.
 - Agents: what is left of the plans the agents run on, and the skills they opened in seven days, beside the list. Set `KEPLER_USAGE` to the program that knows them ([decision 0059](docs/decisions/0059-what-is-left-is-on-the-agents-page.md)).
 - Projects: folders in the sidebar, with folders inside. Drag a project into one, or use "Move to folder" in its menu. Removing a folder keeps its projects ([decision 0057](docs/decisions/0057-folders-of-projects.md)).
 - Browser: on your own computer agents can use the er0s browser, signed in with the account you pick. The sites, the three levels and your yes in the Inbox stay. Set `KEPLER_ACCOUNT_BROWSER` to its program ([decision 0052](docs/decisions/0052-one-browser-with-er0s.md)).
@@ -55,6 +59,10 @@ heading when you cut a release (see [docs/releasing.md](docs/releasing.md)).
 
 ### Fixed
 
+- The verdict of a reviewer that runs on Claude Code was never read, so all the work it checked was refused.
+- Agents that run on Claude Code no longer start with the personal connections of the owner's account.
+- A question in chat no longer leaves an empty run behind, and an old run that never started no longer hides new work.
+- A project whose folder has only `main` gets its `dev` branch when it is opened, instead of stopping at its first order.
 - The app opens again after signing in: the address of a conversation was read after the sign-in screen, and React stopped every page (error 310).
 - Teams: the plugins ticked for an agent are now given to it. Before, only their names were written in its
   instructions. The skills of your library can be chosen too.

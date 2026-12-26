@@ -223,6 +223,7 @@ mod tests {
             agent_id: None,
             role: None,
             vertical: None,
+            after: Vec::new(),
         }
     }
 

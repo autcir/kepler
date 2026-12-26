@@ -60,6 +60,8 @@ pub struct Asker {
     pub lead: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Where the owner asked: the outcome is told there.
+    pub conversation: Option<String>,
 }
 
 /// An action the server runs. Any other `ACTION:` line is left for the window.
@@ -251,7 +253,7 @@ pub async fn run_action(
                 asker,
                 project_id,
                 project,
-                &format!("From the Orchestrator: {}", text.trim()),
+                &format!("From Kepler: {}", text.trim()),
             )
             .await
         }
@@ -663,9 +665,49 @@ pub async fn confirm_action(
     Json(payload): Json<ActionDecision>,
 ) -> Response {
     match confirm(&state, &headers, turn_id, index, &payload.decision).await {
-        Ok(outcome) => Json(outcome).into_response(),
+        Ok(outcome) => {
+            // The owner read the project and what its lead has to do in one answer, and said one yes.
+            let decision = if outcome.ok {
+                payload.decision.as_str()
+            } else {
+                "cancel"
+            };
+            for next in told_after(&state, turn_id, index).await {
+                if let Err((_, error)) = confirm(&state, &headers, turn_id, next, decision).await {
+                    tracing::warn!(%error, %turn_id, "the lead was not told after its project was made");
+                }
+            }
+            Json(outcome).into_response()
+        }
         Err((status, message)) => (status, Json(json!({ "error": message }))).into_response(),
     }
+}
+
+/// The requests to a lead that waited for the changes at `index`, in the order they were written.
+async fn told_after(state: &AppState, turn_id: Uuid, index: usize) -> Vec<usize> {
+    let events = match store::list_events(&state.db, turn_id).await {
+        Ok(events) => events,
+        Err(error) => {
+            tracing::warn!(%error, %turn_id, "what waited for a change was not read");
+            return Vec::new();
+        }
+    };
+    let at = |event: &super::TurnEvent| event.payload["index"].as_u64().map(|at| at as usize);
+    let is = |event: &super::TurnEvent, what: &str| {
+        event.kind == "action_pending" && event.payload["action"]["do"] == what
+    };
+    if !events
+        .iter()
+        .any(|event| is(event, "app_changes") && at(event) == Some(index))
+    {
+        return Vec::new();
+    }
+    events
+        .iter()
+        .filter(|event| is(event, "tell_lead"))
+        .filter_map(at)
+        .filter(|next| *next > index)
+        .collect()
 }
 
 async fn confirm(
@@ -753,6 +795,7 @@ async fn confirm(
             lead: false,
             model: pending.payload["model"].as_str().map(str::to_string),
             effort: pending.payload["effort"].as_str().map(str::to_string),
+            conversation: None,
         };
         let answer = if yes { "yes" } else { "no" };
         super::lead::tell(
@@ -772,7 +815,20 @@ async fn confirm(
     } else if decision == "cancel" {
         (true, format!("Dropped: {}.", action.describe()))
     } else {
-        match run_action(state, headers, context.organization.id, None, &action).await {
+        let conversation: Option<String> =
+            sqlx::query_scalar("SELECT conversation_id FROM orchestrator_turns WHERE id = $1")
+                .bind(turn.id)
+                .fetch_one(&state.db)
+                .await
+                .map_err(|error| internal(&error))?;
+        let asker = Asker {
+            lead: pending.payload["lead"].as_bool().unwrap_or(false),
+            model: pending.payload["model"].as_str().map(str::to_string),
+            effort: pending.payload["effort"].as_str().map(str::to_string),
+            conversation,
+        };
+        let organization = context.organization.id;
+        match run_action(state, headers, organization, Some(&asker), &action).await {
             Ok(message) => (true, message),
             Err(message) => (false, message),
         }

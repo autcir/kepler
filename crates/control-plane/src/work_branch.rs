@@ -2,7 +2,8 @@
 //! pushed. It is a setting of the project. Without one it is `dev`, and never the branch that happens
 //! to be open or the default one of the remote: that can be the branch of the releases.
 //!
-//! Kepler never makes this branch on the remote. A project whose branch is missing does not start,
+//! Kepler never makes this branch on the remote. In a folder with no remote it makes it here, where the
+//! owner opened it ([`make_here`]). A project whose branch is missing does not start,
 //! so nobody finds out in the evening, when the work is already done.
 
 use std::path::Path;
@@ -89,6 +90,44 @@ pub async fn ready(root: &Path, branch: &str) -> Result<(), String> {
     }
 }
 
+/// Makes the working branch in a folder that lives only on this computer, and opens it. Files that are
+/// not saved stay as they are. `false` when there was nothing to make: the branch is there, the folder
+/// has a remote, or it has no saved work to start from.
+pub async fn make_here(root: &Path, branch: &str) -> Result<bool, String> {
+    let there = |reference: String| async move {
+        let args = ["rev-parse", "--verify", "--quiet", reference.as_str()];
+        git_output(root, &args, LOCAL).await.is_ok()
+    };
+    let remotes = git_output(root, &["remote"], LOCAL).await;
+    if !remotes.is_ok_and(|names| names.trim().is_empty())
+        || !there("HEAD^{commit}".into()).await
+        || there(format!("refs/heads/{branch}")).await
+    {
+        return Ok(false);
+    }
+    git_output(root, &["switch", "-c", branch], LOCAL).await?;
+    Ok(true)
+}
+
+/// Opens the working branch in the folder of the project, when the owner names it. A folder with files
+/// that are not saved is left where it is.
+pub async fn switch_here(root: &Path, branch: &str) -> Result<(), String> {
+    let current = git_output(root, &["symbolic-ref", "--short", "-q", "HEAD"], LOCAL).await;
+    if current.is_ok_and(|current| current.trim() == branch) {
+        return Ok(());
+    }
+    let unsaved = git_output(root, &["status", "--porcelain"], LOCAL).await?;
+    if !unsaved.trim().is_empty() {
+        return Err(format!(
+            "The folder of the project has files that are not saved, so it was not moved to {branch}."
+        ));
+    }
+    git_output(root, &["switch", branch], LOCAL)
+        .await
+        .map(|_| ())
+        .map_err(|_| missing(branch))
+}
+
 /// Whether the answer of `git ls-remote` has this branch.
 pub fn has_branch(heads: &str, branch: &str) -> bool {
     let reference = format!("refs/heads/{branch}");
@@ -100,7 +139,7 @@ pub fn has_branch(heads: &str, branch: &str) -> bool {
 
 pub fn missing(branch: &str) -> String {
     format!(
-        "The working branch of the project is {branch}, and its repository has no branch with that name. Kepler does not create it: write the one to use in Settings, Projects."
+        "The working branch of the project is {branch}, and its repository has no branch with that name. Kepler does not create it there: tell Kepler which branch to use, or write it in Settings, Projects."
     )
 }
 
@@ -167,5 +206,43 @@ mod tests {
         let refused = ready(&repo, "harness").await.unwrap_err();
         assert!(refused.contains("did not answer"), "{refused}");
         std::fs::remove_dir_all(&tmp).expect("clean up");
+    }
+
+    #[tokio::test]
+    async fn a_folder_with_only_main_gets_its_working_branch_and_a_remote_never_does() {
+        let dir = std::env::temp_dir().join(format!("kepler-branch-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        git(&dir, &["init", "-q", "-b", "main"]);
+        assert_eq!(
+            make_here(&dir, "dev").await,
+            Ok(false),
+            "nothing is saved yet"
+        );
+        std::fs::write(dir.join("a"), "one").expect("file");
+        git(&dir, &["add", "a"]);
+        git(&dir, &["commit", "-qm", "one"]);
+        assert!(ready(&dir, "dev").await.is_err());
+
+        std::fs::write(dir.join("a"), "two").expect("file");
+        assert_eq!(make_here(&dir, "dev").await, Ok(true));
+        assert_eq!(std::fs::read_to_string(dir.join("a")).expect("file"), "two");
+        assert_eq!(ready(&dir, "dev").await, Ok(()));
+        assert_eq!(make_here(&dir, "dev").await, Ok(false));
+
+        git(&dir, &["branch", "next"]);
+        assert!(
+            switch_here(&dir, "next").await.is_err(),
+            "a file is not saved"
+        );
+        git(&dir, &["commit", "-qam", "two"]);
+        assert_eq!(switch_here(&dir, "next").await, Ok(()));
+        assert_eq!(ready(&dir, "next").await, Ok(()));
+
+        git(
+            &dir,
+            &["remote", "add", "origin", "https://example.invalid/a.git"],
+        );
+        assert_eq!(make_here(&dir, "other").await, Ok(false));
+        std::fs::remove_dir_all(&dir).expect("clean");
     }
 }

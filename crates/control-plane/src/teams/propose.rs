@@ -342,7 +342,7 @@ fn from_files(facts: &Facts, offers: &Offers) -> Option<TeamProposal> {
 }
 
 /// The folder, when this server may read it: never the whole home, which is not a project.
-fn readable(folder: &str) -> Result<Option<PathBuf>, ApiError> {
+pub(crate) fn readable(folder: &str) -> Result<Option<PathBuf>, ApiError> {
     if folder.trim().is_empty() {
         return Ok(None);
     }

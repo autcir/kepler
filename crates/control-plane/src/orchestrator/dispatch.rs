@@ -423,7 +423,7 @@ pub fn plan_for_orders_with_launches(
             id: names[index].clone(),
             prompt: order.mandate(),
             owned_paths: order.files.clone(),
-            depends_on: Vec::new(),
+            depends_on: waits_for(index, order, &names)?,
             launch: Some(launch),
             verify: order.verify.clone(),
             // A report order changes nothing: the engine then counts "no changes" as success.
@@ -436,6 +436,30 @@ pub fn plan_for_orders_with_launches(
     };
     plan.waves().map_err(|error| error.to_string())?;
     Ok(plan)
+}
+
+/// The tasks an order waits for. Its number is where it stands in the plan the owner reads.
+fn waits_for(index: usize, order: &Order, names: &[String]) -> Result<Vec<String>, String> {
+    let mut waits: Vec<String> = Vec::new();
+    for number in &order.after {
+        let name = names.get(number.wrapping_sub(1)).ok_or_else(|| {
+            format!(
+                "Order {} waits for order {number}, and this plan has {}.",
+                index + 1,
+                names.len()
+            )
+        })?;
+        if *number > index {
+            return Err(format!(
+                "Order {} waits for order {number}: write first the one that goes first.",
+                index + 1
+            ));
+        }
+        if !waits.contains(name) {
+            waits.push(name.clone());
+        }
+    }
+    Ok(waits)
 }
 
 /// Branch prefixes are scoped to the run. A flat `work/<name>` collides with the branch a previous
@@ -842,15 +866,19 @@ async fn dispatch(
 
     let plan_ids: Vec<String> = plan.tasks.iter().map(|task| task.id.clone()).collect();
     let mut spawned = Vec::with_capacity(orders.len());
-    let mut assignments = Vec::with_capacity(orders.len());
+    let mut assignments: Vec<Assignment> = Vec::with_capacity(orders.len());
     for (index, order) in orders.iter().enumerate() {
+        let waits = &plan.tasks[index].depends_on;
+        let waits = assignments
+            .iter()
+            .filter(|earlier| waits.contains(&earlier.plan_id));
         let task = state
             .swarm
             .create_task(
                 run_id,
                 order.model.clone(),
                 order.goal.clone(),
-                Vec::new(),
+                waits.map(|earlier| earlier.dispatched.task_id).collect(),
                 order.check.join("\n"),
             )
             .await
@@ -991,14 +1019,15 @@ async fn run_workers(
             Some(("unreadable, try again".to_string(), 0.0))
         }
     };
-    let output_sink = Arc::new(ControlPlaneOutputSink::new(
+    let output_sink = ControlPlaneOutputSink::new(
         state.tool_outputs.clone(),
         organization,
         project_id,
         run_id,
         task_ids,
         None,
-    ));
+    );
+    let output_sink = Arc::new(output_sink.with_screens(state.screens.clone()));
     let engine = SwarmEngine::new(
         state.runtime.clone(),
         WorktreeManager::new(&root, &worktrees).with_flat_prefix(run_branch_prefix("work", run_id)),
@@ -1180,8 +1209,14 @@ async fn run_workers(
         .await;
     }
     finish_run(&state, run_id, failed, unproven, spent_usd).await;
-    if let Some(caller) = caller.filter(|_| save && failed) {
-        super::chat::lead::hear_failures(&state, caller, organization, project_id, run_id).await;
+    let sent_back = match caller.filter(|_| save && failed) {
+        Some(caller) => {
+            super::chat::lead::hear_failures(&state, caller, organization, project_id, run_id).await
+        }
+        None => false,
+    };
+    if !sent_back {
+        super::chat::report::work_ended(&state, organization, project_id).await;
     }
 }
 
@@ -1895,14 +1930,15 @@ async fn ask_reviewer(
         read_only: true,
     };
     let review_task_ids = BTreeMap::from([(task.id.clone(), task_id)]);
-    let review_sink = Arc::new(ControlPlaneOutputSink::new(
+    let review_sink = ControlPlaneOutputSink::new(
         state.tool_outputs.clone(),
         organization,
         project_id,
         run_id,
         review_task_ids,
         Some(task_id),
-    ));
+    );
+    let review_sink = Arc::new(review_sink.with_screens(state.screens.clone()));
     let engine = SwarmEngine::new(
         state.runtime.clone(),
         WorktreeManager::new(repo, worktrees).with_flat_prefix(run_branch_prefix("review", run_id)),
@@ -1958,7 +1994,7 @@ async fn ask_reviewer(
                         .unwrap_or_else(|| review.worker_output.clone()),
                     None => review.worker_output.clone(),
                 };
-                match parse_verdict(&full_output) {
+                match parse_verdict(&kepler_agent_adapters::final_answer(&full_output)) {
                     Some(verdict) => Ok(ReviewOutcome {
                         verdict,
                         reviewer: name,
@@ -2089,20 +2125,8 @@ const REPORT_MARK: &str = "; report: ";
 /// summary stays a summary.
 fn report_answer(worker_output: &str) -> String {
     const LIMIT: usize = 1500;
-    let mut clean = String::with_capacity(worker_output.len());
-    let mut chars = worker_output.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' && chars.peek() == Some(&'[') {
-            for next in chars.by_ref() {
-                if next.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else {
-            clean.push(c);
-        }
-    }
-    let text = clean
+    let answer = kepler_agent_adapters::final_answer(worker_output);
+    let text = super::screen::without_colours(&answer)
         .lines()
         .filter(|line| !line.trim_start().starts_with("[output "))
         .collect::<Vec<_>>()
@@ -2456,6 +2480,7 @@ mod tests {
             agent_id: None,
             role: None,
             vertical: None,
+            after: Vec::new(),
         }
     }
 
@@ -2681,6 +2706,23 @@ mod tests {
         .expect("they own different files");
         let names: Vec<&str> = plan.tasks.iter().map(|task| task.id.as_str()).collect();
         assert_eq!(names, ["index", "index-2", "index-3"]);
+    }
+
+    #[test]
+    fn an_order_waits_for_the_ones_it_names() {
+        let first = order("opencode/a", &["src/a.rs"]);
+        let mut second = order("opencode/a", &["src/a.rs"]);
+        second.after = vec![1, 1];
+        let plan = plan_for_orders("goal", &[first.clone(), second.clone()]).expect("a chain");
+        assert_eq!(plan.tasks[1].depends_on, [plan.tasks[0].id.clone()]);
+        assert_eq!(plan.waves().expect("waves").len(), 2);
+
+        second.after = vec![3];
+        let error = plan_for_orders("goal", &[first.clone(), second.clone()]).unwrap_err();
+        assert!(error.contains("this plan has 2"), "{error}");
+        second.after = vec![2];
+        let error = plan_for_orders("goal", &[first, second]).unwrap_err();
+        assert!(error.contains("write first"), "{error}");
     }
 
     #[test]

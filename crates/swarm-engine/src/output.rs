@@ -59,7 +59,16 @@ pub type OutputSinkFuture<'a> =
 /// Receives full outputs from the engine. The control plane writes them to PostgreSQL before the
 /// engine builds a preview or a retry feedback prompt.
 pub trait OutputSink: fmt::Debug + Send + Sync {
+    /// The name by which others know this task. The list of who is at work carries it, so a row there
+    /// opens the agent it is about.
+    fn known_as(&self, _task_id: &str) -> Option<String> {
+        None
+    }
+
     fn store<'a>(&'a self, record: OutputRecord) -> OutputSinkFuture<'a>;
+
+    /// An agent has started on a task: its session can be looked at while it works.
+    fn started(&self, _task_id: &str, _session: uuid::Uuid) {}
 }
 
 /// The line appended to previews and evidence summaries. It is the only long-output text a prompt

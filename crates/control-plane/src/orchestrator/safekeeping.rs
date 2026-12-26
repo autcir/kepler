@@ -65,7 +65,15 @@ async fn push_with(root: &Path, branch: &str, working: &str, scanner: &str) -> R
     scan(root, &range, scanner).await?;
     // The commit that was scanned, by name: a later one on the branch waits for its own scan.
     let what = format!("{commit}:{reference}");
-    git_output(root, &["push", "-q", "origin", &what], NETWORK)
+    let mut args = vec!["push", "-q"];
+    // A project that lives only here: the remote of a chat's copy is the owner's folder, where the branch
+    // is open. The folder moves with it, and git refuses when a file there is not saved.
+    let origin = git_output(root, &["remote", "get-url", "origin"], LOCAL).await;
+    if origin.is_ok_and(|url| Path::new(url.trim()).is_absolute()) {
+        args.push("--receive-pack=git -c receive.denyCurrentBranch=updateInstead receive-pack");
+    }
+    args.extend(["origin", &what]);
+    git_output(root, &args, NETWORK)
         .await
         .map(|_| ())
         .map_err(|error| said("The remote refused the push", &error))
@@ -332,6 +340,25 @@ mod tests {
         commit(&repo, "first");
         let remote = tmp.join("remote.git");
         (tmp, repo, remote)
+    }
+
+    #[tokio::test]
+    async fn the_work_of_a_chat_reaches_the_folder_where_the_branch_is_open() {
+        let (tmp, repo, _) = project();
+        let clean = scanner(&tmp, 0);
+        let from = repo.display().to_string();
+        git(&tmp, &["clone", "-q", "-b", "dev", &from, "chat"]);
+        let chat = tmp.join("chat");
+        commit(&chat, "cart");
+        push_with(&chat, "dev", "dev", &clean).await.expect("saved");
+        assert!(repo.join("cart").exists(), "the folder has the file");
+
+        commit(&chat, "second");
+        std::fs::write(repo.join("cart"), "of the owner").expect("file");
+        assert!(push_with(&chat, "dev", "dev", &clean).await.is_err());
+        let kept = std::fs::read_to_string(repo.join("cart")).expect("file");
+        assert_eq!(kept, "of the owner");
+        std::fs::remove_dir_all(&tmp).expect("clean");
     }
 
     #[tokio::test]

@@ -21,6 +21,7 @@ use uuid::Uuid;
 use super::actions::{check, project_by_name};
 use crate::agents::models::{AgentRegistration, ORCHESTRATOR_SLUG, VERTICAL_AGENTS};
 use crate::state::AppState;
+use crate::work_branch;
 
 /// What a new member of a team may spend, as the first team of a project gets it.
 const DEFAULT_BUDGET_CENTS: i64 = 5000;
@@ -361,6 +362,14 @@ impl Desk<'_> {
                     payload(body)?,
                 );
                 check(answer.await).await?;
+                if let Some(branch) = said(branch) {
+                    let folder =
+                        super::attached_folder(&self.state.db, self.organization_id, id).await;
+                    if let Some(folder) = folder {
+                        work_branch::make_here(&folder, branch).await?;
+                        work_branch::switch_here(&folder, branch).await?;
+                    }
+                }
                 Ok(format!("{} is changed.", change.describe()))
             }
             Change::AddNote {
@@ -476,6 +485,10 @@ impl Desk<'_> {
         if taken {
             return Err(format!("The project {name} already exists."));
         }
+        // A folder nobody can work in is said now: later there would be a project with half of it missing.
+        if let Some(path) = folder.filter(|folder| folder.starts_with('/')) {
+            crate::teams::propose::readable(path).map_err(|error| error.message.to_string())?;
+        }
         let made = crate::api::projects::create_project(
             self.state(),
             self.headers(),
@@ -489,6 +502,7 @@ impl Desk<'_> {
 
         // The project stands from here on: what does not follow is said, with the project in place.
         let mut missing = Vec::new();
+        let mut branch = "";
         let team = if agents.is_empty() {
             self.choose_team(id, name, purpose, folder).await
         } else {
@@ -500,10 +514,21 @@ impl Desk<'_> {
         if let Some(folder) = folder {
             if let Err(error) = self.give_folder(id, folder).await {
                 missing.push(format!("Its folder is not attached: {error}"));
+            } else if folder.starts_with('/') {
+                match work_branch::make_here(std::path::Path::new(folder), work_branch::DEFAULT)
+                    .await
+                {
+                    Ok(true) => {
+                        branch =
+                            " It had no working branch: I made dev here, and main stays as it is."
+                    }
+                    Ok(false) => {}
+                    Err(error) => missing.push(format!("Its working branch is not made: {error}")),
+                }
             }
         }
         if missing.is_empty() {
-            Ok(format!("The project {name} is ready."))
+            Ok(format!("The project {name} is ready.{branch}"))
         } else {
             Err(format!("{name} exists. {}", missing.join(" ")))
         }

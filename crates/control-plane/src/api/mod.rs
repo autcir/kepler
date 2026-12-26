@@ -201,6 +201,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(creative::router())
         .merge(automations::router())
         .merge(orchestrator::api::router())
+        .merge(orchestrator::screen::router())
         .merge(crate::boards::router())
         .merge(crate::teamswarm::router())
         .merge(agents::api::router())

@@ -61,6 +61,26 @@ pub fn mcp_config(
     config.to_string()
 }
 
+/// The settings for a chat that works in no folder: the same tools, only those that change nothing. A change is
+/// an action of its answer, at the level the owner chose.
+pub fn lookup_config(binary: &Path, api_url: &str, token: &str) -> String {
+    serde_json::json!({
+        "mcpServers": {
+            "kepler": {
+                "command": binary,
+                "args": [],
+                "env": {
+                    "KEPLER_API_URL": api_url,
+                    "KEPLER_API_TOKEN": token,
+                    "KEPLER_MCP_READ_ONLY": "1",
+                    "KEPLER_MCP_TAGS": "runs,tasks,projects,brain,scoped-brain,doctrine,goals,boards,swarm-boards,evidence,memories"
+                }
+            }
+        }
+    })
+    .to_string()
+}
+
 /// The tool server to start: `KEPLER_MCP_BIN`, else the one next to this server, else the path.
 pub fn mcp_binary() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("KEPLER_MCP_BIN").map(PathBuf::from) {
@@ -183,6 +203,15 @@ fn earlier_worktree(base: &Path, conversation: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_without_a_folder_gets_only_tools_that_change_nothing() {
+        let config = lookup_config(Path::new("/opt/kepler-mcp"), "http://127.0.0.1:1", "t");
+        let config: serde_json::Value = serde_json::from_str(&config).expect("json");
+        let env = &config["mcpServers"]["kepler"]["env"];
+        assert_eq!(env["KEPLER_MCP_READ_ONLY"], "1");
+        assert_eq!(env["KEPLER_API_TOKEN"], "t");
+    }
 
     #[test]
     fn a_conversation_keeps_one_session_and_the_first_turn_opens_it() {

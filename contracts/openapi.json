@@ -25000,6 +25000,58 @@
         }
       }
     },
+    "/api/v1/tasks/{task_id}/screen": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "operationId": "task_screen",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "The task an agent works on",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the agent of this task writes now, and what it wrote before",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskScreen"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/team/members": {
       "get": {
         "tags": [
@@ -30222,7 +30274,7 @@
               "string",
               "null"
             ],
-            "description": "The conversation or the terminal it belongs to."
+            "description": "The conversation or the terminal it belongs to, or the task of a worker and its reviewer."
           },
           "since": {
             "type": "string",
@@ -48154,6 +48206,28 @@
           }
         }
       },
+      "ScreenStep": {
+        "type": "object",
+        "description": "One thing that ended: an attempt of the worker, a check or a review.",
+        "required": [
+          "kind",
+          "text",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`worker`, `verify`, `review` or `other`."
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "SearchMemoryParams": {
         "type": "object",
         "properties": {
@@ -50062,6 +50136,67 @@
           "verdict": {
             "type": "string",
             "description": "`ok` or `fail`."
+          }
+        }
+      },
+      "TaskScreen": {
+        "type": "object",
+        "description": "An agent of Kepler and its task.",
+        "required": [
+          "task_id",
+          "run_id",
+          "project_id",
+          "title",
+          "agent",
+          "status",
+          "live",
+          "steps"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "live": {
+            "type": "boolean",
+            "description": "Somebody works on it at this moment, and `now` is what they write."
+          },
+          "now": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the task ended with, in Kepler's words."
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScreenStep"
+            },
+            "description": "What has ended, oldest first."
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
