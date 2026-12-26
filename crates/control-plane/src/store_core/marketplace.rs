@@ -1212,8 +1212,8 @@ pub async fn install_marketplace_skill(
         Ok(dto) => dto,
         Err(error) => return ApiError::internal(error).into_response(),
     };
-    // The conflict update in `upsert_skill` does not touch review status
-    // or enabled, so approval is applied explicitly (also covers a
+    // The conflict update in `upsert_skill` keeps the review status of an unchanged
+    // text and never touches enabled, so approval is applied explicitly (also covers a
     // reinstall of a previously imported skill, as Node approves it).
     match state
         .skills
