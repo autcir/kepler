@@ -118,6 +118,9 @@ export interface KeplerLeftSidebarProps {
   onSidebarFilterChange: (value: string) => void;
   onNavigateView: (view: string, tab?: string) => void;
   onSetCenterMode: (mode: 'agent_thread' | 'workflows' | 'automations' | 'plugins' | 'board') => void;
+  /** The open chat is the one with Kepler, over every project. */
+  overAll?: boolean;
+  onOpenKepler?: () => void;
   onStartNewMission: (projectId?: string, repositoryId?: string) => void;
   onOpenMission: (kind: 'workflow' | 'plan' | 'chat', id: string) => void;
   onFocusSession: (session: HerdrSession) => void;
@@ -181,6 +184,8 @@ export function KeplerLeftSidebar({
   onSidebarFilterChange,
   onNavigateView,
   onSetCenterMode,
+  overAll,
+  onOpenKepler,
   onStartNewMission,
   onOpenMission,
   onFocusSession,
@@ -463,10 +468,21 @@ export function KeplerLeftSidebar({
         </div>
 
         <nav className="kp-nav-primary" aria-label="Primary destinations">
+          {onOpenKepler && (
+            <button
+              type="button"
+              className={`kp-nav-item ${overAll && isNavActive('mission_control') ? 'active' : ''}`}
+              onClick={onOpenKepler}
+              aria-label="Kepler"
+              title="Kepler: one chat over every project"
+            >
+              <KeplerMarkSmall size={16} />
+            </button>
+          )}
           <button
             type="button"
             className="kp-nav-item"
-            onClick={() => onStartNewMission(focusedProjectId ?? undefined)}
+            onClick={() => onStartNewMission(overAll ? undefined : (focusedProjectId ?? undefined))}
             aria-label="New chat"
             title="New chat"
           >
@@ -900,12 +916,25 @@ export function KeplerLeftSidebar({
           </div>
         )}
 
-        {/* Two things at the top: start talking, and see what waits for you. Everything else is below. */}
+        {/* First who you talk to, then a new chat and what waits for you. Everything else is below. */}
         <nav className="kp-nav-primary kp-ag-nav-clean" aria-label="Primary navigation">
+          {onOpenKepler && (
+            <button
+              type="button"
+              className={`kp-ag-nav-row ${overAll && isNavActive('mission_control') ? 'active' : ''}`}
+              onClick={onOpenKepler}
+              title="Kepler: one chat over every project"
+            >
+              <span className="kp-ag-nav-row-left">
+                <KeplerMarkSmall size={15} />
+                <span className="kp-ag-nav-row-label">Kepler</span>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="kp-ag-nav-row kp-ag-nav-new"
-            onClick={() => onStartNewMission(focusedProjectId ?? undefined)}
+            onClick={() => onStartNewMission(overAll ? undefined : (focusedProjectId ?? undefined))}
             title="New chat"
           >
             <span className="kp-ag-nav-row-left">
@@ -1025,7 +1054,7 @@ export function KeplerLeftSidebar({
 
         {flatConversations.length > 0 && (
           <details className="kp-past-chats">
-            <summary>Chats without a project ({flatConversations.length})</summary>
+            <summary>Chats with Kepler ({flatConversations.length})</summary>
             <div className="kp-ag-tree">{flatConversations.slice(0, 30).map((item) => renderConversationRow(item, 'list'))}</div>
           </details>
         )}

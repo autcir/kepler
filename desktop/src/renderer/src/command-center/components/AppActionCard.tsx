@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Check, TriangleAlert } from 'lucide-react';
 import type { EngineeringVertical, Project } from '../../../../shared/commandCenter';
+import type { PermissionLevel } from '../../../../shared/permission';
 import { api } from '../apiClient';
 import { actionDetail, needsConfirmation, runAction, summarizeAction, whatStarts, type AppAction } from '../appActions';
 
@@ -11,6 +12,8 @@ interface AppActionCardProps {
   skipped?: number;
   /** False for an answer from an earlier session: the changes wait for a click instead of running when it is opened. */
   autoRun?: boolean;
+  /** The level of the conversation. Only one that works alone makes changes without a click, and one that watches makes none. */
+  level?: PermissionLevel | null;
   /** Already made, from this window or from another device. */
   made?: boolean;
   projects: Project[];
@@ -28,13 +31,14 @@ const readDone = (): string[] => {
   }
 };
 
-/** Changes the Orchestrator was asked for in chat: they run directly. Human-first automations, installs, deletions and a tool server given to an agent wait for Confirm. */
-export function AppActionCard({ turnId, actions, skipped = 0, autoRun: mayRun = true, made = false, projects, verticals, onDone }: AppActionCardProps): ReactElement {
+/** Changes Kepler was asked for in chat: they run directly where it works alone. Human-first automations, installs, deletions and a tool server given to an agent wait for Confirm. */
+export function AppActionCard({ turnId, actions, skipped = 0, autoRun: mayRun = true, level = null, made = false, projects, verticals, onDone }: AppActionCardProps): ReactElement {
   const [ran, setDone] = useState(() => readDone().includes(turnId));
   const done = made || ran;
   /** Another window took them at the same moment. */
   const [elsewhere, setElsewhere] = useState(false);
-  const runsItself = mayRun && !elsewhere;
+  const watches = level === 'watch';
+  const runsItself = mayRun && !elsewhere && (level === 'act' || level === 'free');
   const [busy, setBusy] = useState(false);
   const [finished, setFinished] = useState(0);
   const [error, setError] = useState('');
@@ -52,7 +56,7 @@ export function AppActionCard({ turnId, actions, skipped = 0, autoRun: mayRun = 
   const asks = (index: number): boolean => needsConfirmation(actions[index]!) || (starts?.[index]?.length ?? 0) > 0;
 
   async function run(throughConfirm: boolean): Promise<void> {
-    if (busy || done) return;
+    if (busy || done || watches) return;
     setBusy(true);
     setError('');
     try {
@@ -97,7 +101,7 @@ export function AppActionCard({ turnId, actions, skipped = 0, autoRun: mayRun = 
     });
   }, [done, busy, error, next, waitingForOwner, starts]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const showButton = !done && !!starts && (waitingForOwner || !!error || !runsItself);
+  const showButton = !done && !watches && !!starts && (waitingForOwner || !!error || !runsItself);
   return (
     <div className="kp-act" role="group" aria-label="Changes to the app">
       <p className="kp-act-head">
@@ -124,6 +128,11 @@ export function AppActionCard({ turnId, actions, skipped = 0, autoRun: mayRun = 
           );
         })}
       </ul>
+      {watches && !done && (
+        <p role="status" className="kp-act-note">
+          Not made: in this conversation Kepler only watches.
+        </p>
+      )}
       {skipped > 0 && (
         <p role="status" className="kp-act-note">
           {skipped} more {skipped === 1 ? 'change was' : 'changes were'} left out because one answer may make at most 40. Ask again for the rest.

@@ -42,7 +42,7 @@ test('only a human-first automation asks the owner for a click', () => {
   expect(human).toMatchObject({ do: 'add_automation', human_first: true });
   expect(needsConfirmation(human!)).toBe(true);
   expect(needsConfirmation(readAction('{"do":"draw","project":"shop","shapes":[{"kind":"box","text":"A"}]}')!)).toBe(false);
-  expect(describeAction(normal!)).toContain('runs through the Orchestrator');
+  expect(describeAction(normal!)).toContain('Kepler checks each run');
   expect(describeAction(human!)).toContain('human-first');
 });
 

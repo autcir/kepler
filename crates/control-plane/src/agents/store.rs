@@ -782,6 +782,10 @@ mod tests {
     fn the_orchestrator_prompt_names_its_job() {
         let prompt = ORCHESTRATOR_SYSTEM_PROMPT;
         assert!(
+            prompt.starts_with("You are Kepler.") && !prompt.contains("You are the Orchestrator"),
+            "the owner talks to Kepler, not to a part of it"
+        );
+        assert!(
             prompt.contains("plan"),
             "the prompt says the turn becomes a plan"
         );

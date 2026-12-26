@@ -222,7 +222,7 @@ function Overview({ scene, runId, onRead, onMembers }: { scene: SwarmScene; runI
       )}
       {scene.live && <StopButton runId={runId} />}
       <h3 className="kp-sw-h">Orders</h3>
-      {total === 0 && <p className="kp-sw-none">{scene.live ? 'The Orchestrator is writing the orders.' : 'No order was sent.'}</p>}
+      {total === 0 && <p className="kp-sw-none">{scene.live ? 'Kepler is writing the orders.' : 'No order was sent.'}</p>}
       {scene.orders.map((order) => <OrderCard key={order.name} order={order} onRead={onRead} />)}
       <h3 className="kp-sw-h">The team</h3>
       <button type="button" className="kp-sw-card kp-sw-team" onClick={onMembers} aria-label="See the members">
@@ -232,7 +232,7 @@ function Overview({ scene, runId, onRead, onMembers }: { scene: SwarmScene; runI
           return (
             <span key={role}>
               <span className="kp-sw-faces">{group.slice(0, 3).map((member) => <SwarmFace key={member.name} name={member.name} tile size={role === 'Coordinator' ? 56 : 40} status={member.state === 'working' ? 'running' : undefined} />)}</span>
-              <span><strong>{role === 'Coordinator' ? 'Orchestrator' : group.length === 1 ? role : `${role}s`}</strong><small className="cc-num">{group.length}</small></span>
+              <span><strong>{role === 'Coordinator' ? 'Kepler' : group.length === 1 ? role : `${role}s`}</strong><small className="cc-num">{group.length}</small></span>
             </span>
           );
         })}

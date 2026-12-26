@@ -23,7 +23,7 @@ const SAID: usize = 400;
 
 /// What a lead is told on top of the Orchestrator's own instructions.
 pub const LEAD_PROMPT: &str = "# You are the lead of this project\n\
-This is the one conversation of the lead of this project. The owner writes here, and so does the \
+Here you are Kepler at work on this one project. This is the one conversation of its lead. The owner may write here, and so does the \
 Orchestrator, whose messages begin with \"From the Orchestrator:\", and so does Kepler, with \"From Kepler:\", \
 when orders of yours did not pass. Plan the work of this project, give \
 it to the team as orders and check what comes back. Clear coding work goes to the team. The valid orders you write start by \

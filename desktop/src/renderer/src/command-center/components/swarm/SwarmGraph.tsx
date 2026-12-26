@@ -142,7 +142,7 @@ function Hive({ scene, zoom, onRead }: { scene: SwarmScene; zoom: number; onRead
       </svg>
       <div className="kp-sw-cell is-middle" style={{ left: middle.x, top: middle.y }}>
         <SwarmFace name={COORDINATOR} size={56} status={scene.live ? 'running' : undefined} />
-        <strong>Orchestrator</strong>
+        <strong>Kepler</strong>
         <small className="cc-num">{accepted} of {scene.orders.length} done</small>
       </div>
       <>

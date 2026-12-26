@@ -144,7 +144,7 @@ describe('composer pills', () => {
   it('say their current value in the accessible name, so a screen reader hears what is chosen', () => {
     mount();
     const names = [...host.querySelectorAll('.kp-composer-context .kp-pill')].map((b) => b.getAttribute('aria-label'));
-    expect(names).toEqual(['Where it runs: This Computer', 'Project: No project']);
+    expect(names).toEqual(['Where it runs: This Computer', 'Project: All projects']);
     for (const pill of host.querySelectorAll('.kp-pill')) {
       expect(pill.getAttribute('aria-label')).toContain(pill.textContent?.trim() ?? '');
     }

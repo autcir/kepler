@@ -182,7 +182,7 @@ export function agentRows(
   for (const run of live.runs) {
     const found = runState(run);
     if (!found || shown.has(run.id) || !run.projectId || !projects.some((p) => p.id === run.projectId)) continue;
-    const who = live.agents.find((agent) => agent.id === run.agentId)?.name ?? 'Orchestrator';
+    const who = live.agents.find((agent) => agent.id === run.agentId)?.name ?? 'Kepler';
     const at = run.events.at(-1)?.timestamp ?? run.startedAt;
     rows.push({ key: `run:${run.id}`, ...found, name: who, faceId: run.agentId || run.id, projectId: run.projectId, at });
   }

@@ -48,6 +48,7 @@ import {
   type ArtifactComment,
 } from '../agentManagerHelpers';
 import { composerProjectId } from '../composerProject';
+import { keplerConversation, messageProject } from '../keplerChat';
 import { hashOf, showAddress } from '../place';
 import { useReopenedConversation, useTabState } from '../tabMemory';
 import { useConversationProject } from '../useConversationProject';
@@ -589,6 +590,8 @@ export function MissionControlView({
   const [composerMode, setComposerMode] = useState<ComposerMode>('planning');
   const [dockProjectId, setDockProjectId] = useState(() => focusedProjectId ?? layoutPrefs.focusedProjectId ?? '');
   const [dockRepoId, setDockRepoId] = useState<string>('');
+  /** The owner talks to Kepler over every project. It is where the app opens; choosing a project leaves it. */
+  const [overAll, setOverAll] = useState(true);
   const archivedProjectIds = useMemo(
     () => new Set(projects.filter((project) => project.status === 'archived').map((project) => project.id)),
     [projects],
@@ -1078,7 +1081,7 @@ export function MissionControlView({
     }
 
     const activeRepo = repositories.find((r) => r.id === dockRepoId);
-    const activeProjectId = activePlan?.projectId ?? activeRepo?.projectId ?? (dockProjectId || projects[0]?.id);
+    const activeProjectId = messageProject(overAll && !activePlan, activePlan?.projectId, activeRepo?.projectId, dockProjectId, projects[0]?.id);
 
     // Native /browser command handling (mirrors Antigravity's /browser + live Chrome MCP / DOM Production Verifier)
     const browserCmdMatch = /^\/browser(?:\s+(\S+))?(?:\s+([\s\S]+))?$/i.exec(promptText);
@@ -1155,7 +1158,7 @@ export function MissionControlView({
       // Claude Code answers in the chat itself, with its own tools in a worktree of this conversation,
       // and a big request becomes orders that Kepler runs with its team. The owner picks no mode.
       const directStructured = dockCliId === 'claude-code' && Boolean(projectId) && !overrides && !isSwarmTurn;
-      if (composerMode === 'planning' || overrides || isSwarmTurn || directStructured) {
+      if (overAll || composerMode === 'planning' || overrides || isSwarmTurn || directStructured) {
         const existingSessionId = activeStreamSessionId ?? activePlan?.sessionId ?? null;
         const existing = existingSessionId
           ? brainSessions.find((session) => session.id === existingSessionId)
@@ -1220,14 +1223,14 @@ export function MissionControlView({
             sessionId: session.id,
             prompt: effectivePrompt,
             projectId,
-            repositoryId: repo?.id,
+            repositoryId: overAll ? undefined : repo?.id,
             verticalId: effectiveVerticalId || undefined,
             agentId: effectiveAgentId,
             cliId: dockCliId,
             // `execute` is what lets the engine start the valid orders without a click.
             // A direct conversation opens its run by itself, and only for a plan that can start.
             mode: worksAlone && !directStructured ? 'execute' : 'plan',
-            modelId: directStructured ? answeringModelId(effectiveModelId, dockCliId, projectId) : effectiveModelId,
+            modelId: directStructured || overAll ? answeringModelId(effectiveModelId, dockCliId, projectId ?? 'all') : effectiveModelId,
             routeId: effectiveRouteId,
             direct: directStructured || undefined,
             effort: layoutPrefs.effort ?? 'high',
@@ -2423,9 +2426,10 @@ export function MissionControlView({
   // The composer, the thread and its plan cards act on one project: the one the composer shows. The thread
   // read only the sidebar's current project, so a plan launched before pressing a project in the sidebar
   // (always the case on a phone, where the sidebar is closed) was refused with "Choose a project".
-  const chatProjectId = composerProjectId([activePlan?.projectId, repositories.find((r) => r.id === dockRepoId)?.projectId, dockProjectId, adaptiveContext.currentProject?.id, effectiveFocusedProjectId, activeProjects[0]?.id]);
+  const chatProjectId = overAll && !activePlan ? '' : composerProjectId([activePlan?.projectId, repositories.find((r) => r.id === dockRepoId)?.projectId, dockProjectId, adaptiveContext.currentProject?.id, effectiveFocusedProjectId, activeProjects[0]?.id]);
 
   const handleSelectProjectContext = (projectId: string | null) => {
+    setOverAll(!projectId);
     onSelectProject(projectId);
     setDockProjectId(projectId ?? '');
     setDockRepoId(
@@ -2436,6 +2440,27 @@ export function MissionControlView({
     setLayoutPrefs((prev) => ({ ...prev, focusedProjectId: projectId }));
   };
   useConversationProject(activeStreamSessionId, brainSessions, handleSelectProjectContext);
+  // A conversation without a project is the one with Kepler, however it was opened.
+  const openHasNoProject = Boolean(openConversation && !openConversation.projectId);
+  useEffect(() => {
+    if (openHasNoProject) setOverAll(true);
+  }, [openConversation?.id, openHasNoProject]);
+
+  /** Goes on with Kepler where the owner left, or begins. */
+  const openKepler = () => {
+    setOverAll(true);
+    const last = keplerConversation(brainSessions);
+    if (last) {
+      openMissionItem('chat', last.id);
+    } else {
+      resetStreamConversation();
+      setSelectedWorkflowId(null);
+      setSelectedPlanId(null);
+      onNavigate('mission_control');
+    }
+    setCenterMode('agent_thread');
+    if (leftIsOverlay()) setSidebarOpen(false);
+  };
   useReopenedConversation(currentUser.id, activeStreamSessionId, (id) => void loadPersistedThreadTurns(id));
 
   // A task card or the sidebar can ask for a terminal session from any screen: open the Agents workspace on it.
@@ -2615,6 +2640,8 @@ export function MissionControlView({
           }
           if (leftIsOverlay()) setSidebarOpen(false);
         }}
+        overAll={overAll && centerMode === 'agent_thread'}
+        onOpenKepler={openKepler}
         onStartNewMission={(projectId, repoId) => {
           if (projectId !== undefined) handleSelectProjectContext(projectId || null);
           if (repoId !== undefined) setDockRepoId(repoId);
@@ -3054,12 +3081,14 @@ export function MissionControlView({
                         liveDispatch={live.dispatch}
                         streamError={streamError}
                         projectId={chatProjectId || undefined}
+                        permissionLevel={permission.level}
                         agents={agents.length > 0 ? agents : herdrAgents}
                         verticals={verticals}
                         modelRoutes={modelRoutes}
                         projects={projects}
                         onAppChanged={(projectId) => {
-                          if (projectId) handleSelectProjectContext(projectId);
+                          // Kepler made it from the chat over every project: the owner stays in that chat.
+                          if (projectId && !overAll) handleSelectProjectContext(projectId);
                           void Promise.all([loadData(), onRefresh(), refreshStoreData()]);
                         }}
                         onRepromptTurn={handleRepromptTurn}

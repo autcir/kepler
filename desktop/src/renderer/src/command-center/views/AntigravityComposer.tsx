@@ -115,7 +115,8 @@ interface Props {
   onChangeMachineId: (machineId: string) => void;
   projects: Project[];
   projectId: string;
-  onSelectProject: (projectId: string) => void;
+  /** `null` is every project: the chat with Kepler. */
+  onSelectProject: (projectId: string | null) => void;
   onOpenFolder?: (path: string) => void;
   selectedVerticalId: string;
   onChangeVerticalId: (verticalId: string) => void;
@@ -890,6 +891,7 @@ export function AntigravityComposer({
             </div>
           ) : (
             <div className="kp-cm-scroll">
+              <MenuItem icon={<LayoutGrid size={ICON_MD} />} label="All projects" checked={!projectId} onClick={() => { onSelectProject(null); closeMenu(); }} />
               {[...projects].sort((a, b) => a.name.localeCompare(b.name)).map((p) => (
                 <MenuItem key={p.id} icon={<Folder size={ICON_MD} />} label={p.name} checked={p.id === projectId} onClick={() => { onSelectProject(p.id); closeMenu(); }} />
               ))}
@@ -943,9 +945,9 @@ export function AntigravityComposer({
           <span>{single && machine ? machine.label : 'This Computer'}</span>
           <ChevronDown size={ICON_SM} aria-hidden="true" />
         </button>
-        <button {...pill('project')} className="kp-pill" aria-label={`Project: ${project?.name ?? 'No project'}`}>
+        <button {...pill('project')} className="kp-pill" aria-label={`Project: ${project?.name ?? 'All projects'}`}>
           <Folder size={ICON_MD} aria-hidden="true" />
-          <span>{project?.name ?? 'No project'}</span>
+          <span>{project?.name ?? 'All projects'}</span>
           <ChevronDown size={ICON_SM} aria-hidden="true" />
         </button>
       </div>

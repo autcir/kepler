@@ -290,7 +290,7 @@ export function describeAction(action: AppAction): string {
       return `Open ${action.page[0]!.toUpperCase()}${action.page.slice(1)}${action.search ? `, searching “${action.search}”` : ''}`;
     case 'add_automation': {
       const when = action.daily ? `every day at ${action.daily}` : action.every_minutes ? `every ${action.every_minutes} minutes` : 'when you press Run';
-      return `Add the automation ${action.name} to ${action.project}, ${when}${action.human_first ? ' (human-first, waits for your confirmation)' : ' (runs through the Orchestrator)'}: ${action.prompt}`;
+      return `Add the automation ${action.name} to ${action.project}, ${when}${action.human_first ? ' (human-first, waits for your confirmation)' : ' (Kepler checks each run)'}: ${action.prompt}`;
     }
   }
 }

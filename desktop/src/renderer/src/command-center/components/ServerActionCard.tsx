@@ -51,7 +51,7 @@ export function ServerActionCard({
 
   const Icon = state === 'done' ? Check : state === 'pending' ? Hourglass : state === 'failed' ? CircleAlert : X;
   return (
-    <section className="kp-action-card" data-state={state} aria-label="Change made by the Orchestrator">
+    <section className="kp-action-card" data-state={state} aria-label="Change made by Kepler">
       <div className="kp-action-head">
         <Icon size={14} aria-hidden="true" />
         <b>{artifact.title}</b>

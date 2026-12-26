@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 describe('AppActionCard', () => {
-  const page = { turnId: 'shared', actions: [{ do: 'set_theme' as const, theme: 'light' as const }], projects: [], verticals: [], onDone: vi.fn() };
+  const page = { level: 'act' as const, turnId: 'shared', actions: [{ do: 'set_theme' as const, theme: 'light' as const }], projects: [], verticals: [], onDone: vi.fn() };
 
   it('leaves the changes to the window that took them first', async () => {
     reportAppChanges.mockResolvedValueOnce({ first: false });
@@ -69,6 +69,7 @@ describe('AppActionCard', () => {
     act(() =>
       root.render(
         createElement(AppActionCard, {
+          level: 'act',
           turnId: 't1',
           actions: [{ do: 'create_project', name: 'shop', agents: ['Frontend Engineering'] }],
           projects: [],
@@ -84,13 +85,13 @@ describe('AppActionCard', () => {
     expect(localStorage.getItem('kepler.actions.done')).toContain('t1');
   });
 
-  it('runs ordinary automations through the Orchestrator and waits only for human-first ones', async () => {
+  it('runs ordinary automations and waits only for human-first ones', async () => {
     const onDone = vi.fn();
     const actions = [
       { do: 'add_automation' as const, project: 'shop', name: 'Sweep', prompt: 'look', human_first: false },
       { do: 'add_automation' as const, project: 'shop', name: 'Check', prompt: 'look', human_first: true },
     ];
-    act(() => root.render(createElement(AppActionCard, { turnId: 't2', actions, projects: [], verticals: [], onDone })));
+    act(() => root.render(createElement(AppActionCard, { level: 'act', turnId: 't2', actions, projects: [], verticals: [], onDone })));
     await settle();
     expect(runAction).toHaveBeenCalledTimes(1);
     expect(runAction).toHaveBeenCalledWith(actions[0], [], []);
@@ -126,6 +127,20 @@ describe('AppActionCard', () => {
     await settle();
     expect(runAction).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain('1 change made');
+  });
+
+  it('makes nothing by itself where Kepler asks or the level is not known, and nothing at all where it watches', async () => {
+    for (const level of ['ask', null] as const) {
+      act(() => root.render(createElement(AppActionCard, { ...page, key: String(level), turnId: `level-${level}`, level })));
+      await settle();
+      expect(runAction).not.toHaveBeenCalled();
+      expect(host.querySelector('button')?.textContent).toBe('Make these changes');
+    }
+    act(() => root.render(createElement(AppActionCard, { ...page, key: 'watch', turnId: 'level-watch', level: 'watch' })));
+    await settle();
+    expect(runAction).not.toHaveBeenCalled();
+    expect(host.querySelector('button')).toBeNull();
+    expect(host.textContent).toContain('Kepler only watches');
   });
 
   it('says how many changes were left out by the limit', async () => {

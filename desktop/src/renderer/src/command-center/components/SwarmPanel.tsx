@@ -60,7 +60,7 @@ export function SwarmPanel({ rows, projects, onOpenAgents, onOpenBoard, onOpenRu
       {rows.length === 0 ? (
         <div className="kp-sp-empty">
           <p>Nobody is working.</p>
-          <p>Ask the Orchestrator for a change and press Launch workers: they show up here.</p>
+          <p>Ask Kepler for a change and press Launch workers: they show up here.</p>
           <button type="button" className="kp-ag-see-all" onClick={onOpenBoard}>
             Open the board
           </button>

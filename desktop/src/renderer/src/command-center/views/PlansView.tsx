@@ -148,7 +148,7 @@ export function PlansView({ projects, runs, verticals, onOpenConversation, onAsk
           <h2>{trash ? 'Nothing deleted' : needle ? 'Nothing found' : 'No plans yet'}</h2>
           {!trash && !needle && (
             <>
-              <p>Ask the Orchestrator for a piece of work. The plan it writes waits here until you start it.</p>
+              <p>Ask Kepler for a piece of work. The plan it writes waits here until you start it.</p>
               <button type="button" className="cc-btn cc-btn-primary cc-btn-sm" onClick={onAsk}>Ask for a plan</button>
             </>
           )}

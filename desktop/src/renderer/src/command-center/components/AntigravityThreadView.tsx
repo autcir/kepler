@@ -64,6 +64,7 @@ import { ThinkingOrb } from 'thinking-orbs';
 import { useCommandCenterMode } from '../../affectui';
 import { splitChoices } from '../choices';
 import { isFreshTurn, splitActions } from '../appActions';
+import type { PermissionLevel } from '../../../../shared/permission';
 import { AppActionCard } from './AppActionCard';
 import './choices.css';
 
@@ -73,6 +74,8 @@ export interface AntigravityThreadViewProps {
   checkpoints?: ClientBrainCheckpoint[];
   sessionId?: string;
   streaming: boolean;
+  /** How much Kepler does alone in this conversation; null until the server says. */
+  permissionLevel?: PermissionLevel | null;
   /** How many wait before this answer for a free agent; absent or negative when it is at work. */
   inLine?: number;
   liveThinking: string;
@@ -1608,6 +1611,7 @@ export function AntigravityThreadView({
   sessionId,
   streaming,
   inLine = -1,
+  permissionLevel = null,
   liveThinking,
   liveTools,
   liveDelta,
@@ -1756,8 +1760,7 @@ export function AntigravityThreadView({
               <div className="kp-ag-assistant-msg">
                 <div className="kp-ag-assistant-head">
                   <Bot size={13} style={{ color: 'var(--cc-accent)' }} />
-                  {/* A control plane turn is the Orchestrator: its thread lives in Postgres, not in the interface server. */}
-                  <span>{turn.state || turn.metrics?.provider === 'control-plane' ? 'Orchestrator' : 'Kepler Central Brain'}</span>
+                  <span>Kepler</span>
                   {turn.model && <span className="cc-mono kp-ag-sec-pill" title={turn.model}>{turn.model.split('/').pop()}</span>}
                   {turn.metrics?.durationMs && (
                     <span className="cc-mono kp-ag-thought-ms">
@@ -1791,6 +1794,7 @@ export function AntigravityThreadView({
                     actions={splitActions(turn.content).actions.filter((action) => action.do !== 'launch')}
                     skipped={splitActions(turn.content).skipped}
                     autoRun={!turn.appChanges && isFreshTurn(turn.createdAt)}
+                    level={permissionLevel}
                     made={turn.appChanges === 'done'}
                     projects={projects}
                     verticals={verticals}
@@ -1866,7 +1870,7 @@ export function AntigravityThreadView({
           <div className="kp-ag-assistant-msg">
             <div className="kp-ag-assistant-head">
               <Loader2 size={13} className="kp-spin" style={{ color: 'var(--cc-accent)' }} />
-              <span>Orchestrator</span>
+              <span>Kepler</span>
               <span className="cc-mono kp-ag-badge live">{inLine >= 0 ? 'In line' : 'Streaming'}</span>
             </div>
             {inLine >= 0 && (

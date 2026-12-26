@@ -543,7 +543,7 @@ export function HyperBoard({ tasks, projects, agents, members, repositories = []
       ) : view === 'live' ? (
         <div className="kp-hb-station">
           {running.length + waiting.length === 0 && (
-            <p className="kp-hb-empty">Nothing is running and nothing waits for you. Launch a plan from the Orchestrator or move a card to In progress, and it shows here.</p>
+            <p className="kp-hb-empty">Nothing is running and nothing waits for you. Launch a plan from the chat with Kepler or move a card to In progress, and it shows here.</p>
           )}
           {running.length > 0 && (
             <section className="kp-hb-room" aria-label="Working now">
@@ -620,7 +620,7 @@ export function HyperBoard({ tasks, projects, agents, members, repositories = []
                 ? `Nothing in ${focusNode ? focusNode.task.title : projectName(project)} matches.`
                 : focusNode
                   ? 'This task has no sub-tasks yet. Add one with the + of a column, and it lands here.'
-                  : `A fresh board. Add a card with the + of any column, or ask the Orchestrator for a plan and its cards land here. Open a card to edit or delete it.`}
+                  : `A fresh board. Add a card with the + of any column, or ask Kepler for a plan and its cards land here. Open a card to edit or delete it.`}
             </p>
           )}
           <div className="kp-hb-head">
