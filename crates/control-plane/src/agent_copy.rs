@@ -500,7 +500,7 @@ mod tests {
     /// What an agent could leave behind for the git that Kepler runs outside the fence.
     #[tokio::test]
     async fn a_copy_with_other_settings_for_git_is_not_used() {
-        let (base, _, project) = fixture(true);
+        let (base, project, _) = fixture(true);
         assert_eq!(unchanged(&project).await, Ok(()));
 
         std::fs::write(project.join(".git/commondir"), "/elsewhere\n").unwrap();

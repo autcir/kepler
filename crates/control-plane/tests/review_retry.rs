@@ -400,6 +400,14 @@ async fn the_review_goes_on_with_another_model_and_unbuilt_rust_stays_here() {
     );
     program(&bin.join("claude"), &claude);
     std::env::set_var("KEPLER_CLAUDE_BIN", bin.join("claude"));
+    // Only who set the server up starts from here, and in this database it can be another account.
+    let level = kepler
+        .http
+        .put(format!("{}/api/v1/orchestrator/permission", kepler.url));
+    let level = level
+        .bearer_auth(&kepler.token)
+        .json(&json!({ "level": "act" }));
+    assert!(level.send().await.expect("level").status().is_success());
     let body = json!({
         "prompt": "Write it now", "sessionId": Uuid::new_v4().simple().to_string(),
         "projectId": project, "modelId": "claude:haiku", "direct": true
