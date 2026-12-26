@@ -419,6 +419,15 @@ async fn server_owner(
     Ok(row.unwrap_or_default())
 }
 
+/// Whether this person, in this organization, set the server up.
+pub(crate) async fn set_up_by(
+    db: impl sqlx::PgExecutor<'_>,
+    organization: uuid::Uuid,
+    user: uuid::Uuid,
+) -> Result<bool, sqlx::Error> {
+    Ok(server_owner(db).await? == (Some(organization), Some(user)))
+}
+
 /// The library, for the organization that set this Kepler up: the ones that sign up later have none.
 pub(crate) async fn of(
     pool: &sqlx::PgPool,

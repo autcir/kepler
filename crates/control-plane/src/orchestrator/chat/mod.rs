@@ -20,6 +20,7 @@ pub mod model;
 pub mod opencode;
 pub mod options;
 mod owner;
+pub mod permission;
 pub mod plans;
 mod roster;
 pub mod store;

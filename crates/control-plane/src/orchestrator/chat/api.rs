@@ -31,6 +31,7 @@ use super::codex;
 use super::live::LiveAnswer;
 use super::model::{self, ModelConfig};
 use super::opencode;
+use super::permission::{Level, Verdict};
 use super::store;
 use super::{claude, direct};
 use super::{
@@ -82,6 +83,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/orchestrator/pending-actions",
             get(super::actions::list_pending_actions),
+        )
+        .route(
+            "/api/v1/orchestrator/permission",
+            get(super::permission::read_permission).put(super::permission::change_permission),
         )
         .route("/api/v1/orchestrator/plans", get(super::plans::list_plans))
         .route(
@@ -449,6 +454,13 @@ async fn prepare_turn(
         _ => None,
     };
 
+    // What a lead or an agent sends starts by itself: nobody is there to watch it.
+    let by_itself = lead || crate::api::auth::is_agent(headers);
+    let (level, level_since) =
+        super::permission::of(&state.db, &context, conversation_id.as_deref(), by_itself)
+            .await
+            .map_err(ApiError::internal)?;
+
     let mut instructions = super::why::Instructions::default();
     instructions.add("Agent instructions", Some(agent.system_prompt));
     // Theirs alone: not for a member, an agent or a model that answers from somewhere else than Claude, and not
@@ -551,7 +563,8 @@ async fn prepare_turn(
         ));
     }
     let attached = match payload.project_id {
-        Some(project_id) if payload.direct || (lead && claude) => {
+        // Below this level it answers without its own tools: it reads, and a change is a plan that waits.
+        Some(project_id) if level.works_alone() && (payload.direct || (lead && claude)) => {
             direct::repository_root(&state.db, context.organization.id, project_id).await
         }
         _ => None,
@@ -576,10 +589,16 @@ async fn prepare_turn(
             Some(direct::DIRECT_PROMPT.to_string()),
         );
         let session = cli_session.as_deref().unwrap_or(conversation);
-        Some((folder, direct::session_for(session, resume)))
+        // A new session when the level changes: the one before did not see what was said in between.
+        let session = match level_since {
+            Some(since) => format!("{session}:{}", since.timestamp_micros()),
+            None => session.to_string(),
+        };
+        Some((folder, direct::session_for(&session, resume)))
     } else {
         None
     };
+    instructions.add("Permission level", Some(level.told().to_string()));
     // Last, since it changes with every request: what comes before stays in the cache of the provider.
     if host {
         let decisions = super::owner::decisions(content).await;
@@ -616,6 +635,8 @@ async fn prepare_turn(
         owner_rules,
         user_turn_id: user_turn.id,
         user_id: context.user.id,
+        level,
+        by_itself,
         headers: headers.clone(),
         tx,
     };
@@ -729,7 +750,7 @@ impl Backend {
 }
 
 /// A conversation name the database may keep: short and without control characters.
-fn conversation_id(value: Option<&str>) -> Option<String> {
+pub(super) fn conversation_id(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
         .filter(|value| !value.is_empty() && value.len() <= 80)
@@ -810,6 +831,9 @@ struct BackgroundTurn {
     owner_rules: bool,
     user_turn_id: Uuid,
     user_id: Uuid,
+    /// How much it does alone, as it was when the message arrived.
+    level: Level,
+    by_itself: bool,
     /// Who sent the turn: the actions of the answer run with these permissions.
     headers: HeaderMap,
     tx: mpsc::Sender<(String, Value)>,
@@ -1211,6 +1235,9 @@ impl BackgroundTurn {
             }
             return 0;
         }
+        if !self.level_now().await.works_alone() {
+            return 0;
+        }
         // A direct conversation names no run: a valid plan gets one, so the team starts by itself.
         let run_id = match self.run_id {
             Some(run_id) => run_id,
@@ -1264,6 +1291,22 @@ impl BackgroundTurn {
         }
     }
 
+    /// A lower level holds from the next step, a higher one from the next message. When it cannot be read,
+    /// every change waits.
+    async fn level_now(&self) -> Level {
+        let Ok(context) = guards::require_auth_context(&self.state, &self.headers).await else {
+            return self.level.min(Level::Ask);
+        };
+        let conversation = self.conversation_id.as_deref();
+        match super::permission::of(&self.state.db, &context, conversation, self.by_itself).await {
+            Ok((now, _)) => self.level.min(now),
+            Err(error) => {
+                tracing::warn!(%error, "the permission level could not be read");
+                self.level.min(Level::Ask)
+            }
+        }
+    }
+
     /// A run for the request of this turn, pinned to the project's current team, so its orders have
     /// somewhere to go.
     async fn start_run(&self) -> Result<Uuid, String> {
@@ -1313,7 +1356,22 @@ impl BackgroundTurn {
                 let note = super::lead::unproven_note(&self.state.db, project_id).await;
                 *text = format!("{}\n{note}", text.trim()).trim().to_string();
             }
-            if action.needs_confirmation() {
+            let verdict = self.level_now().await.verdict(&action);
+            if verdict == Verdict::Refuse {
+                self.note(
+                    "action_done",
+                    json!({
+                        "turn_id": turn_id,
+                        "index": index,
+                        "action": action.describe(),
+                        "ok": false,
+                        "message": "Not done: in this conversation Kepler only watches.",
+                    }),
+                )
+                .await;
+                continue;
+            }
+            if verdict == Verdict::Wait {
                 self.note(
                     "action_pending",
                     json!({
