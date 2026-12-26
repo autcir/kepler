@@ -12,6 +12,7 @@ heading when you cut a release (see [docs/releasing.md](docs/releasing.md)).
 
 ### Added
 
+- Projects: folders in the sidebar, with folders inside. Drag a project into one, or use "Move to folder" in its menu. Removing a folder keeps its projects ([decision 0057](docs/decisions/0057-folders-of-projects.md)).
 - Browser: on your own computer agents can use the er0s browser, signed in with the account you pick. The sites, the three levels and your yes in the Inbox stay. Set `KEPLER_ACCOUNT_BROWSER` to its program ([decision 0052](docs/decisions/0052-one-browser-with-er0s.md)).
 - Task board: an order that lost its server no longer reads "in progress". Its card says that it stopped and in which folder its work is. Kepler looks every minute, not only when it starts.
 - Task board: an agent started in a terminal from a project has a card, which stops when the terminal is gone or still for fifteen minutes, and goes on when the agent does. What stopped is in "to do" and no longer counts as in progress ([decision 0053](docs/decisions/0053-in-progress-means-somebody-is-at-work.md)).

@@ -101,6 +101,7 @@ import { needsYouEntries } from '../needsYou';
 import { useReadAloud } from '../useReadAloud';
 import { ContextBar } from '../components/ContextBar';
 import { deleteProjectPrompt, type ContextTarget } from '../contextMenu';
+import { useProjectFolders } from '../useProjectFolders';
 import { lazyPage } from '../lazyPage';
 import { isLead, chatRows, isUnfinished, refreshQueue, settledTurns, upsert, useLiveTurns } from '../liveTurns';
 import { ConfirmDialog, StepStateBadge, ViewSkeleton } from '../components/UiStates';
@@ -1957,6 +1958,8 @@ export function MissionControlView({
     [focusedProjectId, onRefresh, onToast, onSelectProject],
   );
 
+  const { folders: projectFolders, actions: folderActions } = useProjectFolders(onToast, projects);
+
   const handleDeleteProject = useCallback(
     async (projectId: string) => {
       const project = projects.find((item) => item.id === projectId);
@@ -2679,6 +2682,8 @@ export function MissionControlView({
         onRenameProject={handleRenameProject}
         onArchiveProject={handleArchiveProject}
         onDeleteProject={handleDeleteProject}
+        projectFolders={projectFolders}
+        folderActions={canManage ? folderActions : undefined}
         onSelectVertical={(verticalId) => {
           setSelectedVerticalId(verticalId);
           onNavigate('mission_control');

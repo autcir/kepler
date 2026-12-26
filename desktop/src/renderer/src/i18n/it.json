@@ -5022,6 +5022,18 @@
   "browser-account": "browser-account",
   "Agents open the sites below as this account.": "Gli agenti aprono i siti qui sotto con questo account.",
   "An empty browser, signed out.": "Un browser vuoto, scollegato.",
-  "Opens as {0}": "Si apre come {0}"
+  "Opens as {0}": "Si apre come {0}",
+  "New folder": "Nuova cartella",
+  "Folder name": "Nome della cartella",
+  "Move to folder": "Sposta in una cartella",
+  "Take out of the folder": "Togli dalla cartella",
+  "{0} projects": "{0} progetti",
+  "Folder actions for {0}": "Azioni sulla cartella {0}",
+  "New folder inside": "Nuova cartella qui dentro",
+  "Move up": "Sposta su",
+  "Move down": "Sposta giù",
+  "Remove folder, keep the projects": "Togli la cartella, tieni i progetti",
+  "Drag a project here": "Trascina qui un progetto",
+  "The folder was not changed": "La cartella non è stata cambiata"
  }
 }

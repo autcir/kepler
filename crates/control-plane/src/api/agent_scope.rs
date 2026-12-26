@@ -12,7 +12,7 @@ use axum::{
 use crate::error::ApiError;
 
 /// What it reads: the work and what is known about it.
-const READS: [&str; 27] = [
+const READS: [&str; 28] = [
     "agent-catalog",
     "agent-places",
     "agents",
@@ -32,6 +32,7 @@ const READS: [&str; 27] = [
     "model-routes",
     "orchestrator",
     "plan",
+    "project-folders",
     "projects",
     "repositories",
     "roadmap",
@@ -44,7 +45,7 @@ const READS: [&str; 27] = [
 
 /// What it writes: notes, lessons, cards, goals and proofs. `*` is one part of the path. Nothing here deletes,
 /// merges, decides for a person, opens a program or writes to one.
-const WRITES: [(&str, &str); 26] = [
+const WRITES: [(&str, &str); 28] = [
     ("POST", "goals"),
     ("PATCH", "goals/*"),
     ("POST", "brain/entries"),
@@ -55,6 +56,8 @@ const WRITES: [(&str, &str); 26] = [
     ("POST", "memory"),
     ("POST", "memory/recall"),
     ("POST", "model-routes/resolve"),
+    ("POST", "project-folders"),
+    ("PUT", "project-folders/place"),
     ("POST", "projects/*/brain-notes"),
     ("PATCH", "projects/*/brain-notes/*"),
     ("POST", "projects/*/lessons"),
@@ -124,6 +127,7 @@ mod tests {
             (Method::POST, "tasks".into()),
             (Method::PATCH, format!("tasks/{id}")),
             (Method::POST, format!("projects/{id}/lessons")),
+            (Method::PUT, "project-folders/place".into()),
             (Method::GET, "roadmap".into()),
             (Method::POST, format!("roadmap/{id}/take")),
             (Method::POST, format!("roadmap/{id}/close")),
@@ -146,6 +150,7 @@ mod tests {
             (Method::GET, "integrations".into()),
             (Method::DELETE, format!("projects/{id}")),
             (Method::DELETE, format!("tasks/{id}")),
+            (Method::DELETE, format!("project-folders/{id}")),
             (Method::DELETE, "workspace/worktrees".into()),
             (Method::POST, "workspace/worktrees/merge".into()),
             (Method::POST, "workspace/pty/sessions".into()),

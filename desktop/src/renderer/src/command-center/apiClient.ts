@@ -1,3 +1,4 @@
+import type { ProjectFolder } from '../../../shared/projectFolders';
 import { keepWhatPeopleWrote } from '../i18n/language';
 import type { Lesson } from '../../../shared/lessons';
 import type { PushDevice, PushPreferences } from '../../../shared/push';
@@ -763,6 +764,15 @@ export const api = {
     }),
   deleteProject: (id: string) =>
     request<{ ok: boolean }>(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getProjectFolders: () => request<{ folders: ProjectFolder[] }>('/project-folders'),
+  createProjectFolder: (name: string, parentId?: string) =>
+    request<{ folders: ProjectFolder[] }>('/project-folders', { method: 'POST', body: JSON.stringify({ name, parentId }) }),
+  updateProjectFolder: (id: string, body: { name?: string; position?: number }) =>
+    request<{ folders: ProjectFolder[] }>(`/project-folders/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteProjectFolder: (id: string) =>
+    request<{ folders: ProjectFolder[] }>(`/project-folders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  placeProjects: (projectIds: string[], folderId: string | null) =>
+    request<{ folders: ProjectFolder[] }>('/project-folders/place', { method: 'PUT', body: JSON.stringify({ projectIds, folderId }) }),
 
   getRepositories: () => request<{ repositories: Repository[] }>('/repositories'),
   connectRepository: (body: { fullName: string; projectId: string }) =>

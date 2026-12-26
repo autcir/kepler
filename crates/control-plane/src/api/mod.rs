@@ -238,6 +238,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(crate::visual_workflows::router())
         .merge(crate::realtime::router())
         .merge(crate::agent_places::router())
+        .merge(crate::project_folders::router())
         .merge(auth::router())
         .route("/api/v1/billing", get(crate::billing::get_billing))
         .route(

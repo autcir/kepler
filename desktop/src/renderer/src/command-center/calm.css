@@ -1061,6 +1061,19 @@
   font-size: var(--cc-fs-sm);
 }
 
+/* Folders of projects: a quiet line, what is inside a step to the right. */
+.kp-folder { border-radius: var(--cc-radius-sm); }
+.cc-root .kp-folder-row { color: var(--cc-text-2); }
+.cc-root .kp-folder-row .kp-ag-ws-trigger { font-weight: 600; }
+.kp-folder-count { margin-left: auto; font-size: var(--cc-fs-xs); font-weight: 400; color: var(--cc-text-3); }
+.kp-folder-inside { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin-left: 12px; padding-left: 4px; border-left: 1px solid var(--cc-border); }
+.kp-folder-empty { margin: 0; padding: 4px 8px; font-size: var(--cc-fs-xs); color: var(--cc-text-3); }
+.cc-root input.kp-folder-name { width: 100%; }
+.kp-folder[data-drop], .kp-ag-tree[data-drop] { background: var(--cc-accent-subtle); outline: 1px solid var(--cc-accent); outline-offset: -1px; }
+.kp-folder-choices { display: grid; max-height: 220px; overflow-y: auto; padding-left: 12px; border-left: 1px solid var(--cc-border); margin-left: 12px; }
+.kp-conv-popover .kp-folder-choices button[aria-checked='true'] { color: var(--cc-accent); font-weight: 600; }
+.kp-conv-popover button[aria-expanded] > svg:last-child { margin-left: auto; }
+
 /* They lie over the end of the row, so the state dot keeps its place under the times of the chats. */
 .cc-root .kp-ag-ws-actions {
   position: absolute;
@@ -1084,6 +1097,7 @@
 @media (hover: hover) {
   .cc-root .kp-ag-ws-row:is(:hover, :focus-within) .kp-ag-ws-trigger,
   .cc-root .kp-ag-ws-node.menu-open .kp-ag-ws-trigger { padding-right: 72px; }
+  .cc-root .kp-folder-row:is(:hover, :focus-within) .kp-ag-ws-trigger { padding-right: 32px; }
 }
 
 /* A finger cannot hover: there the actions sit beside the dot, always in view. */

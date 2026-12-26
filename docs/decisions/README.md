@@ -60,6 +60,7 @@ decision that is replaced keeps its file and gains a `Superseded by` line.
 | [0054](0054-a-request-is-closed-with-a-proof.md) | Proposed | The owner's requests are cards of the board; an agent closes one only with what it saw, where and on which machine |
 | [0055](0055-the-level-decides-and-the-fence-holds.md) | Proposed | Four permission levels kept by the server; a conversation that works alone is in a fence, with an internet that Kepler filters and no key of its owner |
 | [0056](0056-the-owner-talks-to-kepler.md) | Accepted | The owner talks to Kepler, and Kepler runs the rest |
+| [0057](0057-folders-of-projects.md) | Accepted | The list of projects has folders, two levels deep; a folder never holds the life of a project |
 
 
 Template:

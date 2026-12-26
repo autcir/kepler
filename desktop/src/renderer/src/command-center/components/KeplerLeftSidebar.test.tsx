@@ -158,4 +158,22 @@ describe('left sidebar', () => {
     expect(html).toContain('kp-places');
     expect(render({ ...over, agentPlaces: { limit: 3, busy: 0, working: [], waiting: [] } })).not.toContain('kp-places');
   });
+
+  it('shows a project inside its folder, and every project when folders are not there', () => {
+    const project = (id: string, name: string) => ({ id, name, status: 'active' });
+    const group = (id: string, name: string) => ({ id: `project:${id}`, name, projectId: id, missions: [] });
+    const over = {
+      projects: [project('p1', 'Alpha'), project('p2', 'Beta')],
+      workspaceGroups: [group('p1', 'Alpha'), group('p2', 'Beta')],
+      projectFolders: [{ id: 'f1', name: 'Games', parentId: null, position: 0, projectIds: ['p2'] }],
+    } as unknown as Partial<KeplerLeftSidebarProps>;
+    const html = render({ ...over, folderActions: {} as KeplerLeftSidebarProps['folderActions'] });
+    const at = (word: string): number => html.indexOf(`>${word}<`);
+    expect(at('Games')).toBeGreaterThan(0);
+    expect(at('Beta')).toBeGreaterThan(at('Games'));
+    expect(at('Alpha')).toBeGreaterThan(at('Beta'));
+    const without = render(over);
+    expect(without).not.toContain('>Games<');
+    expect(without).toContain('>Beta<');
+  });
 });

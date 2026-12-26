@@ -45,6 +45,7 @@ mod processes;
 pub mod production;
 pub mod project_cards;
 pub mod project_checks;
+pub mod project_folders;
 pub mod project_goals;
 pub mod project_messages;
 pub mod push;

@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Folder,
   FolderOpen,
+  FolderPlus,
   Inbox,
   GitFork,
   LayoutGrid,
@@ -64,6 +65,10 @@ import { attentionLabel, projectState, type AgentRow } from '../agentStatus';
 import { projectColor } from '../projectColor';
 import { isLead } from '../liveTurns';
 import type { PluginPage } from '../ownPlugins';
+import type { ProjectFolder } from '../../../../shared/projectFolders';
+import { folderTree } from '../projectFolderTree';
+import type { ProjectFolderActions } from '../useProjectFolders';
+import { dragProject, dropZone, FolderRow, keepClosed, MoveToFolder, NameLine, readClosed } from './ProjectFolders';
 
 export interface KeplerLeftSidebarProps {
   open: boolean;
@@ -131,6 +136,8 @@ export interface KeplerLeftSidebarProps {
   onRenameProject?: (projectId: string, name: string) => Promise<void>;
   onArchiveProject?: (projectId: string, archived: boolean) => Promise<void>;
   onDeleteProject?: (projectId: string) => Promise<void>;
+  projectFolders?: ProjectFolder[];
+  folderActions?: ProjectFolderActions;
   onSelectVertical: (verticalId: string) => void;
   onBindVerticalCli: (verticalId: string, cliId: string) => void;
   onQuickLaunchVertical: (vertical: EngineeringVertical) => void;
@@ -196,6 +203,8 @@ export function KeplerLeftSidebar({
   onRenameProject,
   onArchiveProject,
   onDeleteProject,
+  projectFolders = [],
+  folderActions,
   onOpenWorkspaceOnboarding,
   pinnedSessionIds,
   onRenameConversation,
@@ -218,6 +227,9 @@ export function KeplerLeftSidebar({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [allChats, setAllChats] = useState<Record<string, boolean>>({});
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
+  const [closedFolders, setClosedFolders] = useState(readClosed);
+  /** The line for a new folder is open; with a project, the project goes in it. */
+  const [newFolder, setNewFolder] = useState<{ projectId?: string } | null>(null);
 
 
   // Deduplicated pinned conversations
@@ -271,6 +283,14 @@ export function KeplerLeftSidebar({
     archivedProjectIds,
     focusedProjectId,
   );
+
+  const tree = folderTree(projectFolders, activeProjectGroups);
+  const toggleFolder = (id: string): void => {
+    const next = new Set(closedFolders);
+    if (!next.delete(id)) next.add(id);
+    setClosedFolders(next);
+    keepClosed(next);
+  };
 
   const isNavActive = (id: string): boolean => isLeftNavActive(id, { activeView, centerMode, orchestratorOpen, inboxOpen });
 
@@ -641,7 +661,11 @@ export function KeplerLeftSidebar({
 
     return (
       <div key={group.id} className={`kp-ag-ws-node${menuOpen ? ' menu-open' : ''}`}>
-        <div className={`kp-ag-ws-row ${isFocused ? 'focused' : ''}`}>
+        <div
+          className={`kp-ag-ws-row ${isFocused ? 'focused' : ''}`}
+          draggable={Boolean(folderActions && group.projectId && !isRenaming)}
+          onDragStart={(event) => group.projectId && dragProject(event, group.projectId)}
+        >
           {isRenaming ? (
             <input
               className="kp-ag-ws-rename cc-input"
@@ -803,6 +827,18 @@ export function KeplerLeftSidebar({
                 <Pencil size={13} aria-hidden="true" />
                 <span>Rename</span>
               </button>
+            )}
+            {folderActions && !isArchived && (
+              <MoveToFolder
+                folders={projectFolders}
+                projectId={group.projectId}
+                actions={folderActions}
+                onDone={() => setOpenMenuId(null)}
+                onNew={() => {
+                  setOpenMenuId(null);
+                  setNewFolder({ projectId: group.projectId });
+                }}
+              />
             )}
             {onArchiveProject && (
               <button
@@ -1009,6 +1045,20 @@ export function KeplerLeftSidebar({
                 <ChevronDown size={12} aria-hidden="true" />
               )}
             </button>
+            {folderActions && (
+              <button
+                type="button"
+                className="kp-ag-head-icon"
+                title="New folder"
+                aria-label="New folder"
+                onClick={() => {
+                  if (collapsedGroups.workspace) onToggleGroup('workspace');
+                  setNewFolder({});
+                }}
+              >
+                <FolderPlus size={14} aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               className="kp-ag-head-icon"
@@ -1021,7 +1071,31 @@ export function KeplerLeftSidebar({
           </div>
 
           {!collapsedGroups.workspace && (
-            <div className="kp-ag-tree">
+            <div className="kp-ag-tree" {...(folderActions && dropZone((id) => void folderActions.place([id], null)))}>
+              {newFolder && folderActions && (
+                <NameLine
+                  label="Folder name"
+                  onDone={(name) => {
+                    setNewFolder(null);
+                    if (name) void folderActions.create(name, undefined, newFolder.projectId);
+                  }}
+                />
+              )}
+              {folderActions && tree.folders.map((node, index) => (
+                <FolderRow
+                  key={node.folder.id}
+                  node={node}
+                  beside={tree.folders.length}
+                  at={index}
+                  actions={folderActions}
+                  closed={closedFolders}
+                  onToggle={toggleFolder}
+                  menu={openMenuId}
+                  onMenu={setOpenMenuId}
+                  renderGroup={renderProjectGroup}
+                  forceOpen={sidebarFilter.trim() !== ''}
+                />
+              ))}
               {activeProjectGroups.length === 0 && archivedProjectGroups.length === 0 ? (
                 // The + above already adds a project; this row is only for a workspace with none.
                 <button
@@ -1035,7 +1109,7 @@ export function KeplerLeftSidebar({
                   </span>
                 </button>
               ) : (
-                activeProjectGroups.map(renderProjectGroup)
+                (folderActions ? tree.loose : activeProjectGroups).map(renderProjectGroup)
               )}
               {archivedProjectGroups.length > 0 && (
                 // With no active project the archived ones are the only projects there are: show them.
