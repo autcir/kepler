@@ -1,3 +1,4 @@
+mod agent_scope;
 pub mod auth;
 pub mod fallback;
 pub mod guards;
@@ -264,6 +265,7 @@ pub fn router(state: AppState) -> Router<AppState> {
             state.clone(),
             viewers_read_only,
         ))
+        .layer(middleware::from_fn(agent_scope::agent_scope))
         // After the viewer check in request order: the cookie becomes a bearer header first.
         .layer(middleware::from_fn(session_cookie::session_cookie))
         // Outside the cookie layer, so it counts what the sign-in handlers really answered.

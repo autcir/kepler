@@ -576,7 +576,7 @@ async fn prepare_turn(
                 .map_err(ApiError::validation)?,
             None => None,
         };
-        let folder = direct::working_copy(root, conversation, branch.as_deref())
+        let (folder, branch) = direct::working_copy(root, conversation, branch.as_deref())
             .await
             .map_err(ApiError::validation)?;
         let resume = history
@@ -594,7 +594,7 @@ async fn prepare_turn(
             Some(since) => format!("{session}:{}", since.timestamp_micros()),
             None => session.to_string(),
         };
-        Some((folder, direct::session_for(&session, resume)))
+        Some((folder, direct::session_for(&session, resume), branch))
     } else {
         None
     };
@@ -823,7 +823,7 @@ struct BackgroundTurn {
     /// The folder the model may read, when it is Claude and the project has one here.
     project_root: Option<std::path::PathBuf>,
     /// A direct conversation: the worktree the CLI works in and the CLI session it keeps.
-    direct: Option<(std::path::PathBuf, claude::Session)>,
+    direct: Option<(std::path::PathBuf, claude::Session, Option<String>)>,
     /// Who writes the answer, for the actions in it.
     asker: super::actions::Asker,
     conversation_id: Option<String>,
@@ -914,6 +914,7 @@ impl BackgroundTurn {
             }
         };
         self.finish(turn_id, &answer).await;
+        self.push(turn_id, &answer).await;
 
         let screens = self.run_actions(turn_id, &answer).await;
         self.tell_what_it_shows(turn_id, &answer, &screens).await;
@@ -1000,7 +1001,7 @@ impl BackgroundTurn {
         history: &[ChatMessage],
         again: bool,
     ) -> Result<(Tokens, AnsweredBy), String> {
-        if let (Some((folder, session)), Backend::Claude { family, effort }) =
+        if let (Some((folder, session, _)), Backend::Claude { family, effort }) =
             (&self.direct, &self.backend)
         {
             // Made now and not when the message arrived: the turn may have waited in line.
@@ -1029,6 +1030,7 @@ impl BackgroundTurn {
                     "kepler-mcp was not found: set KEPLER_MCP_BIN, or put it beside this server"
                 );
             }
+            let closed = super::closed::open(folder).await?;
             let (stream, model) = claude::open_direct(
                 family,
                 effort.as_deref(),
@@ -1040,6 +1042,7 @@ impl BackgroundTurn {
                     resume: session.resume || again,
                 },
                 mcp.as_deref(),
+                closed,
             )
             .await?;
             return Ok((
@@ -1289,6 +1292,29 @@ impl BackgroundTurn {
                 0
             }
         }
+    }
+
+    /// What the answer committed goes to the working branch, and the answer says whether it did.
+    async fn push(&self, turn_id: Uuid, answer: &str) {
+        let Some((copy, _, Some(branch))) = &self.direct else {
+            return;
+        };
+        let Some(pushed) = direct::push(copy, branch).await else {
+            return;
+        };
+        let actions = super::actions::read_actions(answer).len();
+        let fenced = super::actions::fenced_actions(answer).len();
+        self.note(
+            "action_done",
+            json!({
+                "turn_id": turn_id,
+                "index": actions + fenced,
+                "action": format!("Push the commits to {branch}"),
+                "ok": pushed.is_ok(),
+                "message": pushed.err().unwrap_or_else(|| "No secret was found in them.".to_string()),
+            }),
+        )
+        .await;
     }
 
     /// A lower level holds from the next step, a higher one from the next message. When it cannot be read,

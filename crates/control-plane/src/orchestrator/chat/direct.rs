@@ -2,6 +2,7 @@
 //! CLI session per conversation, so a later message resumes where the last one stopped, and works in
 //! Claude Code's copy of the project, so nothing it edits lands in the owner's own checkout.
 
+use kepler_swarm_engine::fence::ChatFence;
 use std::path::{Path, PathBuf};
 
 use sqlx::PgPool;
@@ -15,9 +16,10 @@ You are working inside Kepler, in your own copy of the project, on its working b
 you are on now), and you have your own tools there. The owner never picks a \
 mode: you decide for each request.\n\
 - A small job (one change, a fix, an answer that needs the code): do it yourself here. Edit, run the \
-checks, commit only the files you changed, then `git pull --rebase` and push to the working branch at \
-once; never make a branch, and push to no other. If you are on `main` or `master`, do not push: \
-commit, and say that the project has no working branch chosen. Say in plain words what you changed. This overrides \"you do not write \
+checks, commit only the files you changed. Do not push and never make a branch: when your answer ends \
+Kepler looks for secrets in your commits, pushes them to the working branch, and adds under your answer \
+whether it could. You see only this copy, without the keys and the other files of the owner, and the \
+internet. When something needs more than that, say what and leave it to them. Say in plain words what you changed. This overrides \"you do not write \
 code\" above.\n\
 - A big job, or one with parts that can go in parallel: do not do it yourself. Write the orders in the \
 plan format above. Kepler makes the team, runs each order in its own copy, reviews and keeps the \
@@ -129,15 +131,43 @@ pub async fn working_copy(
     repository: &Path,
     conversation: &str,
     branch: Option<&str>,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, Option<String>), String> {
+    // A worktree keeps its git in the project of the owner, which a closed chat cannot write.
     let earlier = super::super::dispatch::worktree_base()
+        .filter(|_| super::closed::fence() == ChatFence::Open)
         .and_then(|base| earlier_worktree(&base, conversation));
     if let Some(folder) = earlier {
-        return Ok(folder);
+        return Ok((folder, None));
     }
     crate::agent_copy::agent_copy(repository, "claude-code", branch)
         .await
-        .map(|copy| copy.path)
+        .map(|copy| (copy.path, Some(copy.branch)))
+}
+
+/// Pushes what an answer committed, by the server: the chat has no key for it. `None` when there is nothing new.
+pub async fn push(copy: &Path, branch: &str) -> Option<Result<(), String>> {
+    if let Err(error) = crate::agent_copy::unchanged(copy) {
+        return Some(Err(error));
+    }
+    let git = |args: Vec<String>| async move {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        crate::workspace::git_output(copy, &args, 10).await
+    };
+    let range = format!("refs/remotes/origin/{branch}..HEAD");
+    let new = git(vec!["rev-list".into(), "--count".into(), range]).await;
+    if new.is_ok_and(|count| count.trim() == "0") {
+        return None;
+    }
+    if ["main", "master"].contains(&branch) {
+        return Some(Err(format!(
+            "The project has no working branch chosen, and {branch} is left to a person."
+        )));
+    }
+    let current = git(vec!["branch".into(), "--show-current".into()]).await;
+    if current.as_deref().map(str::trim) != Ok(branch) {
+        return Some(Err(format!("The work is not on the branch {branch}.")));
+    }
+    Some(crate::orchestrator::safekeeping::push(copy, branch, branch).await)
 }
 
 fn earlier_worktree(base: &Path, conversation: &str) -> Option<PathBuf> {

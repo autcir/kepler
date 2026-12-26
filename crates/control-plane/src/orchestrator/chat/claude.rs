@@ -21,6 +21,7 @@ use tokio::time::Instant;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::closed::Closed;
 use super::ChatMessage;
 use crate::processes::ProcessTree;
 use kepler_terminal_engine::unit::in_unit;
@@ -506,6 +507,8 @@ struct Turn {
     wrote_text: bool,
     done: bool,
     files: Vec<PromptFile>,
+    /// The fence around the CLI, open as long as the turn.
+    closed: Option<Closed>,
     /// How to start again when the CLI or its session is not what Kepler expected.
     other_ways: Vec<OtherWay>,
 }
@@ -549,7 +552,15 @@ impl Turn {
             }
         }
         let files = std::mem::take(&mut self.files);
-        match spawn_turn(other.binary, other.args, other.cwd, other.prompt, files) {
+        let closed = self.closed.take();
+        match spawn_turn(
+            other.binary,
+            other.args,
+            other.cwd,
+            other.prompt,
+            files,
+            closed,
+        ) {
             Ok((turn, _)) => {
                 *self = Turn {
                     deadline: self.deadline,
@@ -606,6 +617,7 @@ pub async fn open_stream(
         project.map_or_else(std::env::temp_dir, Path::to_path_buf),
         picture_line.unwrap_or_else(|| transcript(history)),
         vec![prompt_file],
+        None,
     )?;
     Ok((into_stream(turn), model))
 }
@@ -722,6 +734,7 @@ pub async fn open_direct(
     folder: &Path,
     session: Session,
     mcp_config: Option<&str>,
+    closed: Option<Closed>,
 ) -> Result<
     (
         impl Stream<Item = Result<String, String>>,
@@ -739,6 +752,7 @@ pub async fn open_direct(
         folder,
         session,
         mcp_config,
+        closed,
     )
     .await
     .map(|(turn, model)| (into_stream(turn), model))
@@ -754,6 +768,7 @@ async fn direct_turn(
     folder: &Path,
     session: Session,
     mcp_config: Option<&str>,
+    closed: Option<Closed>,
 ) -> Result<(Turn, Arc<OnceLock<String>>), String> {
     let prompt_file = PromptFile::write(system_prompt)
         .await
@@ -768,8 +783,19 @@ async fn direct_turn(
         )),
         None => None,
     };
+    let reads: Vec<&Path> = std::iter::once(prompt_file.0.as_path())
+        .chain(mcp_file.as_ref().map(|(file, _)| file.0.as_path()))
+        .collect();
+    let around = closed
+        .as_ref()
+        .map(|closed| closed.around(&binary, folder, &reads));
+    let binary = if around.is_some() {
+        PathBuf::from("bwrap")
+    } else {
+        binary
+    };
     let args = |session| {
-        direct_arguments(
+        let own = direct_arguments(
             family,
             effort,
             &prompt_file.0.to_string_lossy(),
@@ -777,7 +803,14 @@ async fn direct_turn(
             mcp_file
                 .as_ref()
                 .map(|(file, servers)| (file.0.to_str().unwrap_or_default(), servers.as_str())),
-        )
+        );
+        let mut args = around.clone().unwrap_or_default();
+        args.extend(own);
+        if around.is_some() {
+            // Its own process holds the login, and this tool runs in it.
+            args.extend(["--disallowed-tools", "Read(//proc/**)"].map(String::from));
+        }
+        args
     };
     // A resumed session already holds the earlier turns: only the new message goes in.
     let prompt = |session: Session| match (session.resume, history.last()) {
@@ -815,6 +848,7 @@ async fn direct_turn(
         std::iter::once(prompt_file)
             .chain(mcp_file.map(|(file, _)| file))
             .collect(),
+        closed,
     )?;
     turn.other_ways = vec![other_session, older_cli];
     Ok((turn, model))
@@ -827,6 +861,7 @@ fn spawn_turn(
     cwd: PathBuf,
     prompt: String,
     files: Vec<PromptFile>,
+    closed: Option<Closed>,
 ) -> Result<(Turn, Arc<OnceLock<String>>), String> {
     let (program, args) = in_unit(binary.to_string_lossy().into_owned(), args);
     let mut command = Command::new(program);
@@ -842,6 +877,9 @@ fn spawn_turn(
     command.env_clear();
     for (name, value) in child_environment(std::env::vars()) {
         command.env(name, value);
+    }
+    if let Some(closed) = &closed {
+        command.envs(closed.environment());
     }
     let mut child = command
         .spawn()
@@ -864,6 +902,7 @@ fn spawn_turn(
         wrote_text: false,
         done: false,
         files,
+        closed,
         other_ways: Vec::new(),
     };
     Ok((turn, model))
@@ -1020,7 +1059,9 @@ echo '{"type":"result","is_error":false,"result":"I am here."}'
             };
             let (cli, folder, history) = (cli.clone(), &folder, &history);
             async move {
-                let turn = direct_turn(cli, "sonnet", None, "", history, folder, session, None);
+                let turn = direct_turn(
+                    cli, "sonnet", None, "", history, folder, session, None, None,
+                );
                 let (turn, _) = turn.await.expect("turn");
                 into_stream(turn).collect::<Vec<_>>().await
             }

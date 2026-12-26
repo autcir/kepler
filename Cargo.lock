@@ -1298,6 +1298,7 @@ version = "0.8.0"
 dependencies = [
  "anyhow",
  "axum",
+ "kepler-swarm-engine",
  "reqwest",
  "serde_json",
  "tokio",

@@ -56,6 +56,20 @@ pub fn is_agent_copy(path: &Path) -> bool {
     real.starts_with(&root) && real != root
 }
 
+/// An agent writes in the folder of git too. Its settings are closed to it, and this is the other way to give
+/// git different ones: a file that sends it to read them somewhere else.
+pub fn unchanged(copy: &Path) -> Result<(), String> {
+    let git = copy.join(".git");
+    let real = std::fs::symlink_metadata(&git).is_ok_and(|found| found.is_dir());
+    if real && std::fs::symlink_metadata(git.join("commondir")).is_err() {
+        return Ok(());
+    }
+    Err(format!(
+        "The git folder of this copy was changed, so Kepler does not use it: {}",
+        copy.display()
+    ))
+}
+
 /// Letters, digits and dashes only, at most 48 characters.
 fn slug(text: &str) -> String {
     let mut out = String::new();
@@ -210,6 +224,7 @@ pub async fn agent_copy_in(
     if !folder.join(".git").exists() {
         make_copy(&repository, &folder).await?;
     }
+    unchanged(&folder)?;
 
     // A failed fetch (offline, no credentials) leaves the copy as it was: the agent can still work.
     if let Err(error) = git(

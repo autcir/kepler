@@ -15,6 +15,11 @@ async fn main() -> anyhow::Result<()> {
         println!("{}", include_str!("../README.md"));
         return Ok(());
     }
+    #[cfg(unix)]
+    if std::env::args().nth(1).as_deref() == Some("--fenced") {
+        let code = kepler_mcp::fenced::run(std::env::args().skip(2).collect()).await?;
+        std::process::exit(code);
+    }
     let config = Config::from_env()?;
     eprintln!("kepler-mcp: API {} with {:?}", config.base_url, config.auth);
     let server = Server::new(Client::new(config)?)?;

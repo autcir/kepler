@@ -188,6 +188,104 @@ pub(crate) fn around(
     args
 }
 
+/// How a chat that works alone can be closed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatFence {
+    Closed,
+    /// Whoever runs this server set `KEPLER_WORKER_FENCE=off`.
+    Open,
+    /// This machine cannot close it, so the chat does not work alone here.
+    Missing,
+}
+
+pub fn for_chat() -> ChatFence {
+    match std::env::var(SETTING).unwrap_or_default().trim() {
+        "off" => ChatFence::Open,
+        _ if works() => ChatFence::Closed,
+        _ => ChatFence::Missing,
+    }
+}
+
+/// Where the folder of the turn is seen from inside: the socket of the network and the shell.
+pub const TURN: &str = "/run/kepler";
+/// The shell of the turn. Its commands do not see the other processes, whose environment holds the login.
+pub const SHELL: &str = "#!/bin/sh\nexec bwrap --dev-bind / / --unshare-pid --proc /proc --die-with-parent -- /usr/bin/bash \"$@\"\n";
+
+/// What the CLI of a chat can reach.
+pub struct ChatRoom<'a> {
+    /// The copy it works in: the only folder of the project it can write.
+    pub copy: &'a Path,
+    /// Its settings and sessions, apart from those of whoever runs this server.
+    pub settings: &'a Path,
+    /// The folder of this turn: `net.sock`, `bash` and an `empty` folder.
+    pub turn: &'a Path,
+    /// Programs and files it reads.
+    pub reads: &'a [PathBuf],
+}
+
+/// Folders at the root that a program needs. Every other one is hidden: other disks and shares hold the work
+/// of other people.
+const SYSTEM: [&str; 15] = [
+    "bin", "boot", "dev", "etc", "home", "lib", "lib32", "lib64", "nix", "opt", "proc", "root",
+    "sbin", "sys", "usr",
+];
+
+/// The `bwrap` arguments around the CLI of a chat, up to its program. No network of its own: the only way out is
+/// the socket in the folder of the turn, where the server decides who is on the other side.
+pub fn around_chat(room: &ChatRoom) -> Vec<String> {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+    let mut args = crate::engine::hidden_host(&home);
+    let mut push = |values: &[&str]| args.extend(values.iter().map(|value| value.to_string()));
+    for entry in std::fs::read_dir("/").into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // `/run` and `/tmp` are hidden already.
+        let known = SYSTEM.contains(&name.as_str()) || name == "run" || name == "tmp";
+        if !known && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            push(&["--tmpfs", &format!("/{name}")]);
+        }
+    }
+    // Some systems keep the certificates here.
+    push(&[
+        "--ro-bind-try",
+        "/var/lib/ca-certificates",
+        "/var/lib/ca-certificates",
+    ]);
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let state = std::env::var("XDG_STATE_HOME").unwrap_or_else(|_| format!("{home}/.local/state"));
+    let compiler = format!("{state}/kepler/no-rustc");
+    push(&["--ro-bind-try", &compiler, &compiler]);
+    for file in room.reads {
+        push(&["--ro-bind", &text(file), &text(file)]);
+    }
+    let (copy, settings) = (text(room.copy), text(room.settings));
+    push(&["--bind", &settings, &settings, "--bind", &copy, &copy]);
+    // Git runs later in this copy, outside: nothing written here may decide what it runs. Each of these is a
+    // mount of its own, so it cannot be moved away either.
+    let git = format!("{copy}/.git");
+    push(&["--bind", &git, &git]);
+    for name in ["config", "hooks"] {
+        let path = format!("{git}/{name}");
+        push(&["--ro-bind", &path, &path]);
+    }
+    // The settings of the CLI in the project can start programs that see the login.
+    let (own, empty) = (format!("{copy}/.claude"), text(&room.turn.join("empty")));
+    let shown = if Path::new(&own).is_dir() {
+        &own
+    } else {
+        &empty
+    };
+    push(&["--ro-bind", shown, &own]);
+    push(&["--ro-bind", &text(room.turn), TURN]);
+    push(&[
+        "--unsetenv",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "--unsetenv",
+        "SSH_AUTH_SOCK",
+    ]);
+    push(&["--new-session", "--chdir", &copy]);
+    args
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

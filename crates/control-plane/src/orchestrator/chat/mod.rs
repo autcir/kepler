@@ -9,11 +9,14 @@ pub mod api;
 mod app;
 mod board;
 pub mod claude;
+mod closed;
 pub mod codex;
 pub mod context;
 mod direct;
 pub(crate) use direct::repository_root as attached_folder;
 mod examples;
+#[cfg(unix)]
+mod gate;
 pub mod lead;
 pub mod live;
 pub mod model;

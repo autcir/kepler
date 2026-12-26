@@ -4,6 +4,8 @@
 
 pub mod catalog;
 pub mod client;
+#[cfg(unix)]
+pub mod fenced;
 pub mod http;
 pub mod server;
 

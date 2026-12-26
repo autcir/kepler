@@ -10,7 +10,6 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use utoipa::{IntoParams, ToSchema};
-use uuid::Uuid;
 
 use super::actions::ServerAction;
 use crate::api::{auth::require_auth, guards};
@@ -83,20 +82,11 @@ impl Level {
             (A::MergeBranch { .. }, _) => Verdict::Wait,
             // To stop is always safe. A lead that gets a message has a level of its own.
             (A::StopWorkers { .. } | A::TellLead { .. }, _) => Verdict::Run,
-            (
-                A::SessionStart { .. }
-                | A::SessionSend { .. }
-                | A::SessionKey { .. }
-                | A::SessionStop { .. },
-                Self::Ask,
-            ) => Verdict::Wait,
-            (
-                A::SessionStart { .. }
-                | A::SessionSend { .. }
-                | A::SessionKey { .. }
-                | A::SessionStop { .. },
-                Self::Act | Self::Free,
-            ) => Verdict::Run,
+            // A CLI in a terminal is not closed in, and asks there before it touches the files of the owner:
+            // what is written to it can be the yes, and only a person says that.
+            (A::SessionSend { .. } | A::SessionKey { .. }, _) => Verdict::Wait,
+            (A::SessionStart { .. } | A::SessionStop { .. }, Self::Ask) => Verdict::Wait,
+            (A::SessionStart { .. } | A::SessionStop { .. }, _) => Verdict::Run,
         }
     }
 
@@ -134,27 +124,34 @@ impl Kept {
     }
 }
 
-/// The highest level this person may choose.
-fn ceiling(role: Role) -> Level {
-    match role {
+/// The highest level this person may choose, on a machine that can close a chat in (`fenced`) or not.
+fn ceiling(role: Role, fenced: bool) -> Level {
+    let most = match role {
         Role::Owner => Level::Free,
         Role::Admin | Role::Member => Level::Act,
         Role::Viewer => Level::Watch,
-    }
+    };
+    most.min(if fenced { Level::Free } else { Level::Ask })
+}
+
+/// Without the fence the limits on keys, money and other files would be only words, so a chat that would work
+/// alone asks. Whoever runs the server can say otherwise, with `KEPLER_WORKER_FENCE=off`.
+fn fenced() -> bool {
+    super::closed::fence() != kepler_swarm_engine::fence::ChatFence::Missing
 }
 
 /// The level that holds now: the one of the conversation, else the one the person starts from, and never above
-/// what the role allows. What starts by itself never has `free`.
+/// `most`, what the role and the machine allow. What starts by itself never has `free`.
 fn holds(
     conversation: Option<&Kept>,
     starting: Level,
-    role: Role,
+    most: Level,
     by_itself: bool,
     now: DateTime<Utc>,
 ) -> Level {
     let chosen = conversation.map_or(starting, |kept| kept.at(now));
-    let most = if by_itself { Level::Act } else { Level::Free };
-    chosen.min(ceiling(role)).min(most)
+    let alone = if by_itself { Level::Act } else { Level::Free };
+    chosen.min(most).min(alone)
 }
 
 async fn kept(
@@ -194,7 +191,8 @@ pub async fn of(
         None => None,
     };
     let starting = starting(pool, context).await?;
-    let level = holds(kept.as_ref(), starting, context.role, by_itself, Utc::now());
+    let most = ceiling(context.role, fenced());
+    let level = holds(kept.as_ref(), starting, most, by_itself, Utc::now());
     Ok((level, kept.map(|kept| kept.set_at)))
 }
 
@@ -227,6 +225,8 @@ pub struct Permission {
     pub starting: Level,
     /// What this person may choose here.
     pub choices: Vec<Level>,
+    /// This machine cannot close a chat in, so none works alone here.
+    pub no_fence: bool,
 }
 
 fn conversation_name(value: Option<&str>) -> Result<Option<String>, ApiError> {
@@ -250,7 +250,7 @@ async fn answer(
         }
         _ => None,
     };
-    let most = ceiling(context.role);
+    let most = ceiling(context.role, fenced());
     let choices = LEVELS
         .into_iter()
         .filter(|level| *level <= most && (*level != Level::Free || conversation.is_some()))
@@ -260,6 +260,7 @@ async fn answer(
         free_until,
         starting: starting(pool, context).await?.min(most),
         choices,
+        no_fence: !fenced(),
     })
 }
 
@@ -313,9 +314,15 @@ pub async fn change_permission(
     }
     let level = Level::named(change.level.trim())
         .ok_or_else(|| ApiError::validation("Choose watch, ask, act or free."))?;
-    if level > ceiling(context.role) {
+    if level > ceiling(context.role, true) {
         return Err(ApiError::forbidden(
             "Your role does not allow this permission level.",
+        ));
+    }
+    let most = ceiling(context.role, fenced());
+    if level > most {
+        return Err(ApiError::conflict(
+            "This machine cannot close a chat in, so none works alone here. On Linux, install bubblewrap.",
         ));
     }
     let conversation = conversation_name(change.conversation_id.as_deref())?;
@@ -344,7 +351,7 @@ pub async fn change_permission(
     let starting = starting(&state.db, &context)
         .await
         .map_err(ApiError::internal)?;
-    let from = holds(held.as_ref(), starting, context.role, false, now);
+    let from = holds(held.as_ref(), starting, most, false, now);
     let (before, until) = if level == Level::Free {
         // Chosen again while it holds: it goes back to where it was before the first time.
         let before = match &held {
@@ -465,7 +472,7 @@ mod tests {
         );
         let at = |hours, seconds| {
             let now = start + Duration::hours(hours) + Duration::seconds(seconds);
-            holds(Some(&kept), Level::Act, Role::Owner, false, now)
+            holds(Some(&kept), Level::Act, Level::Free, false, now)
         };
         assert_eq!(at(7, 3599), Level::Free);
         assert_eq!(at(8, 0), Level::Ask);
@@ -485,14 +492,22 @@ mod tests {
     fn nobody_goes_above_the_role_and_nothing_that_starts_by_itself_is_free() {
         let now = Utc::now();
         let free = row("free", Some("act"), Some(now + Duration::hours(1)));
-        let level = |role, by_itself| holds(Some(&free), Level::Act, role, by_itself, now);
+        let level =
+            |role, by_itself| holds(Some(&free), Level::Act, ceiling(role, true), by_itself, now);
         assert_eq!(level(Role::Owner, false), Level::Free);
         assert_eq!(level(Role::Owner, true), Level::Act);
         assert_eq!(level(Role::Admin, false), Level::Act);
         assert_eq!(level(Role::Member, false), Level::Act);
         assert_eq!(level(Role::Viewer, false), Level::Watch);
         // Without a choice of its own the conversation follows the person.
-        assert_eq!(holds(None, Level::Ask, Role::Owner, false, now), Level::Ask);
+        assert_eq!(holds(None, Level::Ask, Level::Free, false, now), Level::Ask);
+    }
+
+    #[test]
+    fn a_chat_that_cannot_be_closed_in_asks() {
+        assert_eq!(ceiling(Role::Owner, false), Level::Ask);
+        assert_eq!(ceiling(Role::Viewer, false), Level::Watch);
+        assert!(!ceiling(Role::Owner, false).works_alone());
     }
 
     #[test]
@@ -504,6 +519,8 @@ mod tests {
                     | ServerAction::DiscardBranch { .. }
                     | ServerAction::Approve { .. }
                     | ServerAction::Reject { .. }
+                    | ServerAction::SessionSend { .. }
+                    | ServerAction::SessionKey { .. }
             );
             let expected = if limit { Verdict::Wait } else { Verdict::Run };
             assert_eq!(Level::Free.verdict(&action), expected, "{action:?}");
@@ -529,10 +546,11 @@ mod tests {
     }
 
     #[test]
-    fn act_waits_where_the_chat_waited_before_the_levels() {
+    fn act_merges_only_after_a_yes_and_free_does_not_ask_for_it() {
         for action in all_actions() {
-            let waits = Level::Act.verdict(&action) == Verdict::Wait;
-            assert_eq!(waits, action.needs_confirmation(), "{action:?}");
+            let merge = matches!(action, ServerAction::MergeBranch { .. });
+            let same = Level::Act.verdict(&action) == Level::Free.verdict(&action);
+            assert_eq!(same, !merge, "{action:?}");
         }
     }
 }
