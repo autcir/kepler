@@ -14,7 +14,7 @@ use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
     response::sse::{Event, KeepAlive, Sse},
-    routing::{get, post},
+    routing::{get, patch, post},
     Json, Router,
 };
 use futures::stream::{Stream, StreamExt};
@@ -31,6 +31,7 @@ use super::codex;
 use super::live::LiveAnswer;
 use super::model::{self, ModelConfig};
 use super::opencode;
+use super::permission::{Level, Verdict};
 use super::store;
 use super::{claude, direct};
 use super::{
@@ -49,7 +50,8 @@ use crate::state::AppState;
 const ASK_WHEN_AMBIGUOUS: &str = "If the request can reasonably mean two different pieces of work, \
 do not write orders. Ask one short question, then list two to four answers, one per line, each line \
 starting with `CHOICE: `. When the request is clear, never ask. \
-Write your own words and the choices in the language of the request; orders stay in English.";
+Write your own words, the choices and the `GOAL:` line of an order, which the owner reads, in the \
+language of the request; the rest of an order stays in English.";
 
 /// How many earlier turns the model sees. Enough for a working thread, small enough that the
 /// request stays predictable.
@@ -81,6 +83,15 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/orchestrator/pending-actions",
             get(super::actions::list_pending_actions),
+        )
+        .route(
+            "/api/v1/orchestrator/permission",
+            get(super::permission::read_permission).put(super::permission::change_permission),
+        )
+        .route("/api/v1/orchestrator/plans", get(super::plans::list_plans))
+        .route(
+            "/api/v1/orchestrator/plans/{turn_id}",
+            patch(super::plans::update_plan),
         )
 }
 
@@ -119,7 +130,8 @@ pub async fn list_messages(
     }
 
     let limit = params.limit.unwrap_or(50).clamp(1, 200);
-    let turns = store::list_turns(
+    let visible = crate::api::guards::visible_projects(&state, &context).await?;
+    let mut turns = store::list_turns(
         &state.db,
         context.organization.id,
         agent_id,
@@ -129,6 +141,7 @@ pub async fn list_messages(
     .await
     .map_err(ApiError::internal)?;
 
+    turns.retain(|turn| visible.sees(turn.project_id));
     Ok(Json(turns))
 }
 
@@ -241,6 +254,7 @@ async fn keep_refusal(
         "assistant",
         "",
         chrono::Utc::now(),
+        false,
     )
     .await?;
     if let Some(conversation) = &received.conversation_id {
@@ -273,6 +287,12 @@ async fn prepare_turn(
     }
     if let Some(run_id) = payload.run_id {
         guards::ensure_run_access(state, headers, run_id).await?;
+    }
+    // Its history goes to the model with the message.
+    if let Some(conversation) = conversation_id(payload.conversation_id.as_deref()) {
+        if !guards::conversation_open(state, &context, &conversation).await? {
+            return Err(ApiError::validation("Conversation not found"));
+        }
     }
     if let (Some(project_id), Some(run_id)) = (payload.project_id, payload.run_id) {
         let run_project_id: Option<Uuid> =
@@ -325,6 +345,7 @@ async fn prepare_turn(
         "user",
         content,
         chrono::Utc::now(),
+        false,
     )
     .await
     .map_err(ApiError::internal)?;
@@ -402,6 +423,15 @@ async fn prepare_turn(
         _ => None,
     };
     let ids: Vec<Uuid> = turns.iter().map(|turn| turn.id).collect();
+    let on_claude = matches!(backend, Backend::Claude { .. });
+    let mut owner_rules = store::hold_owner_rules(&state.db, &ids)
+        .await
+        .map_err(ApiError::internal)?;
+    if owner_rules && !on_claude {
+        return Err(ApiError::conflict(
+            "Your rules were used in this conversation, so only Claude goes on with it. Choose a Claude model, or start a new conversation.",
+        ));
+    }
     let reports = store::action_reports(&state.db, &ids).await;
     let mut reports = reports.map_err(ApiError::internal)?;
     let mut history: Vec<ChatMessage> = turns
@@ -424,8 +454,32 @@ async fn prepare_turn(
         _ => None,
     };
 
+    // What a lead or an agent sends starts by itself: nobody is there to watch it.
+    let by_itself = lead || crate::api::auth::is_agent(headers);
+    let (level, level_since) =
+        super::permission::of(&state.db, &context, conversation_id.as_deref(), by_itself)
+            .await
+            .map_err(ApiError::internal)?;
+
     let mut instructions = super::why::Instructions::default();
     instructions.add("Agent instructions", Some(agent.system_prompt));
+    // Theirs alone: not for a member, an agent or a model that answers from somewhere else than Claude, and not
+    // where another person reads the answer.
+    let host = on_claude
+        && crate::library::hosts(state, headers).await
+        && crate::library::has_one_reader(&state.db, context.organization.id)
+            .await
+            .map_err(ApiError::internal)?;
+    if host {
+        let rules = super::owner::rules();
+        owner_rules |= rules.is_some();
+        instructions.add("Rules of the owner", rules);
+    }
+    let skills = state.skills.for_prompts(context.organization.id).await;
+    instructions.add(
+        "Skill asked for",
+        crate::skills::worker::called(&skills, content),
+    );
     if let Some(project_id) = payload.project_id {
         // The model is told what is in the project, or it invents the paths of its orders.
         instructions.add(
@@ -437,12 +491,7 @@ async fn prepare_turn(
             "Project team",
             super::roster::load(&state.db, project_id).await,
         );
-        instructions.add(
-            "Skills",
-            crate::skills::worker::listing(
-                &state.skills.for_prompts(context.organization.id).await,
-            ),
-        );
+        instructions.add("Skills", crate::skills::worker::listing(&skills, content));
         // What is on the board now, so the plan neither repeats a card nor ignores a failed run.
         instructions.add("Board", super::board::load(&state.db, project_id).await);
         // Plans of this project that already worked, so the choice of agents and the size of the orders follow them.
@@ -456,7 +505,8 @@ async fn prepare_turn(
             crate::brain::prompt::load_traced(&state.db, project_id, Some(speaker)).await,
         );
     }
-    let app = super::app::load(state, context.organization.id).await;
+    let visible = crate::api::guards::visible_projects(state, &context).await?;
+    let app = super::app::load(state, context.organization.id, Some(&visible)).await;
     instructions.add(
         "Kepler itself",
         Some(format!("{app}\n\n{ASK_WHEN_AMBIGUOUS}")),
@@ -468,14 +518,14 @@ async fn prepare_turn(
         );
         if let Some(project_id) = payload.project_id {
             instructions.add(
-                "Orders cut off by a restart",
+                "Orders cut off",
                 super::lead::cut_off_note(&state.db, project_id).await,
             );
         }
     } else {
         instructions.add(
             "Projects and their leads",
-            super::lead::projects_block(state, &context).await,
+            super::lead::projects_block(state, &context, host && owner_rules).await,
         );
     }
     if let Some(persona) = &persona {
@@ -513,7 +563,8 @@ async fn prepare_turn(
         ));
     }
     let attached = match payload.project_id {
-        Some(project_id) if payload.direct || (lead && claude) => {
+        // Below this level it answers without its own tools: it reads, and a change is a plan that waits.
+        Some(project_id) if level.works_alone() && (payload.direct || (lead && claude)) => {
             direct::repository_root(&state.db, context.organization.id, project_id).await
         }
         _ => None,
@@ -525,7 +576,7 @@ async fn prepare_turn(
                 .map_err(ApiError::validation)?,
             None => None,
         };
-        let folder = direct::working_copy(root, conversation, branch.as_deref())
+        let (folder, branch) = direct::working_copy(root, conversation, branch.as_deref())
             .await
             .map_err(ApiError::validation)?;
         let resume = history
@@ -538,10 +589,27 @@ async fn prepare_turn(
             Some(direct::DIRECT_PROMPT.to_string()),
         );
         let session = cli_session.as_deref().unwrap_or(conversation);
-        Some((folder, direct::session_for(session, resume)))
+        // A new session when the level changes: the one before did not see what was said in between.
+        let session = match level_since {
+            Some(since) => format!("{session}:{}", since.timestamp_micros()),
+            None => session.to_string(),
+        };
+        Some((folder, direct::session_for(&session, resume), branch))
     } else {
         None
     };
+    instructions.add("Permission level", Some(level.told().to_string()));
+    // Last, since it changes with every request: what comes before stays in the cache of the provider.
+    if host {
+        let decisions = super::owner::decisions(content).await;
+        owner_rules |= decisions.is_some();
+        instructions.add("Decisions of the owner", decisions);
+    }
+    if owner_rules {
+        store::mark_owner_rules(&state.db, user_turn.id)
+            .await
+            .map_err(ApiError::internal)?;
+    }
     // The last message of the history is the one being answered.
     let (system_prompt, turn_context) = instructions.finish(history.len().saturating_sub(1));
 
@@ -551,6 +619,7 @@ async fn prepare_turn(
         organization_id: context.organization.id,
         project_id: payload.project_id,
         run_id: payload.run_id,
+        starts: payload.starts,
         agent_id,
         system_prompt,
         turn_context,
@@ -562,10 +631,14 @@ async fn prepare_turn(
             lead,
             model: payload.model.clone(),
             effort: payload.effort.clone(),
+            conversation: conversation_id.clone(),
         },
         conversation_id,
+        owner_rules,
         user_turn_id: user_turn.id,
         user_id: context.user.id,
+        level,
+        by_itself,
         headers: headers.clone(),
         tx,
     };
@@ -679,7 +752,7 @@ impl Backend {
 }
 
 /// A conversation name the database may keep: short and without control characters.
-fn conversation_id(value: Option<&str>) -> Option<String> {
+pub(super) fn conversation_id(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
         .filter(|value| !value.is_empty() && value.len() <= 80)
@@ -743,6 +816,8 @@ struct BackgroundTurn {
     organization_id: Uuid,
     project_id: Option<Uuid>,
     run_id: Option<Uuid>,
+    /// A valid plan of this answer starts, in a run made for it.
+    starts: bool,
     agent_id: Uuid,
     system_prompt: String,
     /// What went into the instructions, kept with the answer.
@@ -752,12 +827,17 @@ struct BackgroundTurn {
     /// The folder the model may read, when it is Claude and the project has one here.
     project_root: Option<std::path::PathBuf>,
     /// A direct conversation: the worktree the CLI works in and the CLI session it keeps.
-    direct: Option<(std::path::PathBuf, claude::Session)>,
+    direct: Option<(std::path::PathBuf, claude::Session, Option<String>)>,
     /// Who writes the answer, for the actions in it.
     asker: super::actions::Asker,
     conversation_id: Option<String>,
+    /// The owner's rules are in front of this answer, or of what it goes on from.
+    owner_rules: bool,
     user_turn_id: Uuid,
     user_id: Uuid,
+    /// How much it does alone, as it was when the message arrived.
+    level: Level,
+    by_itself: bool,
     /// Who sent the turn: the actions of the answer run with these permissions.
     headers: HeaderMap,
     tx: mpsc::Sender<(String, Value)>,
@@ -771,6 +851,9 @@ impl BackgroundTurn {
         self.state
             .realtime
             .changed(self.organization_id, self.project_id, "chat_answered");
+        if let (true, Some(project)) = (self.asker.lead, self.project_id) {
+            super::report::lead_answered(&self.state, self.organization_id, project).await;
+        }
     }
 
     async fn answer(&self, live: &LiveAnswer) {
@@ -784,6 +867,7 @@ impl BackgroundTurn {
             "assistant",
             "",
             chrono::Utc::now(),
+            self.owner_rules,
         )
         .await
         {
@@ -837,6 +921,7 @@ impl BackgroundTurn {
             }
         };
         self.finish(turn_id, &answer).await;
+        self.push(turn_id, &answer).await;
 
         let screens = self.run_actions(turn_id, &answer).await;
         self.tell_what_it_shows(turn_id, &answer, &screens).await;
@@ -913,6 +998,13 @@ impl BackgroundTurn {
         Ok((answered_by, answer))
     }
 
+    /// Lets the tools of this turn into Kepler, as the member who asked.
+    fn tools_token(&self) -> String {
+        // The turn ends within ten minutes; the rest is slack.
+        let now = chrono::Utc::now().timestamp();
+        crate::auth_delegated::mint(self.user_id, self.organization_id, now, 15 * 60)
+    }
+
     async fn open(&self) -> Result<(Tokens, AnsweredBy), String> {
         self.open_with(&self.history, false).await
     }
@@ -923,7 +1015,7 @@ impl BackgroundTurn {
         history: &[ChatMessage],
         again: bool,
     ) -> Result<(Tokens, AnsweredBy), String> {
-        if let (Some((folder, session)), Backend::Claude { family, effort }) =
+        if let (Some((folder, session, _)), Backend::Claude { family, effort }) =
             (&self.direct, &self.backend)
         {
             // Made now and not when the message arrived: the turn may have waited in line.
@@ -936,16 +1028,17 @@ impl BackgroundTurn {
             )
             .await;
             let mcp = direct::mcp_binary().map(|binary| {
-                let token = crate::auth_delegated::mint(
-                    self.user_id,
-                    self.organization_id,
-                    chrono::Utc::now().timestamp(),
-                    // The turn ends within ten minutes; the rest is slack.
-                    15 * 60,
-                );
+                let token = self.tools_token();
                 let servers = crate::store_core::for_agents::claude_file(&servers);
                 direct::mcp_config(&binary, &direct::local_api_url(), &token, servers)
             });
+            if mcp.is_none() {
+                // Without it the chat reads no board, lesson or doctrine, and nothing on the page shows it.
+                tracing::warn!(
+                    "kepler-mcp was not found: set KEPLER_MCP_BIN, or put it beside this server"
+                );
+            }
+            let closed = super::closed::open(folder).await?;
             let (stream, model) = claude::open_direct(
                 family,
                 effort.as_deref(),
@@ -957,6 +1050,7 @@ impl BackgroundTurn {
                     resume: session.resume || again,
                 },
                 mcp.as_deref(),
+                closed,
             )
             .await?;
             return Ok((
@@ -976,12 +1070,16 @@ impl BackgroundTurn {
                 ))
             }
             Backend::Claude { family, effort } => {
+                let lookup = direct::mcp_binary().map(|binary| {
+                    direct::lookup_config(&binary, &direct::local_api_url(), &self.tools_token())
+                });
                 let (stream, model) = claude::open_stream(
                     family,
                     effort.as_deref(),
                     &self.system_prompt,
                     history,
                     self.project_root.as_deref(),
+                    lookup.as_deref(),
                 )
                 .await?;
                 Ok((
@@ -1101,27 +1199,9 @@ impl BackgroundTurn {
         let mut planned = Vec::with_capacity(texts.len());
         let mut orders = Vec::new();
         for (index, text) in texts.into_iter().enumerate() {
-            match validate_order(&text) {
-                Ok(order) => {
-                    planned.push(PlannedOrder {
-                        index: index + 1,
-                        text,
-                        valid: true,
-                        goal: order.goal.clone(),
-                        files: order.files.clone(),
-                        violations: Vec::new(),
-                    });
-                    orders.push(order);
-                }
-                Err(violations) => planned.push(PlannedOrder {
-                    index: index + 1,
-                    text,
-                    valid: false,
-                    goal: String::new(),
-                    files: Vec::new(),
-                    violations: violations.into_iter().map(ViolationSummary::from).collect(),
-                }),
-            }
+            let (shown, order) = super::plans::read_order(index + 1, text);
+            planned.push(shown);
+            orders.extend(order);
         }
 
         // One order that nobody can read stops the plan: starting only the others would lose it in
@@ -1170,16 +1250,21 @@ impl BackgroundTurn {
             }
             return 0;
         }
+        if !self.level_now().await.works_alone() {
+            return 0;
+        }
         // A direct conversation names no run: a valid plan gets one, so the team starts by itself.
         let run_id = match self.run_id {
             Some(run_id) => run_id,
-            None if self.direct.is_some() || self.asker.lead => match self.start_run().await {
-                Ok(run_id) => run_id,
-                Err(message) => {
-                    self.fail(turn_id, message).await;
-                    return 0;
+            None if self.direct.is_some() || self.asker.lead || self.starts => {
+                match self.start_run().await {
+                    Ok(run_id) => run_id,
+                    Err(message) => {
+                        self.fail(turn_id, message).await;
+                        return 0;
+                    }
                 }
-            },
+            }
             None => return 0,
         };
 
@@ -1195,6 +1280,10 @@ impl BackgroundTurn {
                 }),
             )
             .await
+        } else if self.direct.is_some() {
+            // A run this conversation opened by itself: nobody else would bring its work home.
+            super::super::dispatch::dispatch_for_lead(&self.state, run_id, orders.clone(), None)
+                .await
         } else {
             super::super::dispatch::dispatch_run(&self.state, run_id, orders.clone()).await
         };
@@ -1219,6 +1308,45 @@ impl BackgroundTurn {
         }
     }
 
+    /// What the answer committed goes to the working branch, and the answer says whether it did.
+    async fn push(&self, turn_id: Uuid, answer: &str) {
+        let Some((copy, _, Some(branch))) = &self.direct else {
+            return;
+        };
+        let Some(pushed) = direct::push(copy, branch).await else {
+            return;
+        };
+        let actions = super::actions::read_actions(answer).len();
+        let fenced = super::actions::fenced_actions(answer).len();
+        self.note(
+            "action_done",
+            json!({
+                "turn_id": turn_id,
+                "index": actions + fenced,
+                "action": format!("Push the commits to {branch}"),
+                "ok": pushed.is_ok(),
+                "message": pushed.err().unwrap_or_else(|| "No secret was found in them.".to_string()),
+            }),
+        )
+        .await;
+    }
+
+    /// A lower level holds from the next step, a higher one from the next message. When it cannot be read,
+    /// every change waits.
+    async fn level_now(&self) -> Level {
+        let Ok(context) = guards::require_auth_context(&self.state, &self.headers).await else {
+            return self.level.min(Level::Ask);
+        };
+        let conversation = self.conversation_id.as_deref();
+        match super::permission::of(&self.state.db, &context, conversation, self.by_itself).await {
+            Ok((now, _)) => self.level.min(now),
+            Err(error) => {
+                tracing::warn!(%error, "the permission level could not be read");
+                self.level.min(Level::Ask)
+            }
+        }
+    }
+
     /// A run for the request of this turn, pinned to the project's current team, so its orders have
     /// somewhere to go.
     async fn start_run(&self) -> Result<Uuid, String> {
@@ -1237,7 +1365,9 @@ impl BackgroundTurn {
             .iter()
             .rev()
             .find(|message| message.role == "user")
-            .map_or_else(String::new, |message| message.content.clone());
+            .map_or_else(String::new, |message| {
+                super::lead::without_sender(&message.content).to_string()
+            });
         self.state
             .swarm
             .create_run(project_id, goal, Some(version.id))
@@ -1254,6 +1384,7 @@ impl BackgroundTurn {
         let run = actions.len();
         let mut screens = Vec::new();
         let mut typed = false;
+        let mut changes_wait = false;
         for (index, mut action) in actions.into_iter().enumerate() {
             // A release never hides what is not proven, whatever the lead wrote about it.
             if let (
@@ -1268,7 +1399,28 @@ impl BackgroundTurn {
                 let note = super::lead::unproven_note(&self.state.db, project_id).await;
                 *text = format!("{}\n{note}", text.trim()).trim().to_string();
             }
-            if action.needs_confirmation() {
+            let mut verdict = self.level_now().await.verdict(&action);
+            // Its project may be one of the changes that wait: the lead is told after the same yes.
+            if changes_wait && matches!(action, ServerAction::TellLead { .. }) {
+                verdict = Verdict::Wait;
+            }
+            changes_wait |=
+                verdict == Verdict::Wait && matches!(action, ServerAction::AppChanges { .. });
+            if verdict == Verdict::Refuse {
+                self.note(
+                    "action_done",
+                    json!({
+                        "turn_id": turn_id,
+                        "index": index,
+                        "action": action.describe(),
+                        "ok": false,
+                        "message": "Not done: in this conversation Kepler only watches.",
+                    }),
+                )
+                .await;
+                continue;
+            }
+            if verdict == Verdict::Wait {
                 self.note(
                     "action_pending",
                     json!({
@@ -1276,6 +1428,7 @@ impl BackgroundTurn {
                         "index": index,
                         "action": action,
                         "description": action.describe(),
+                        "detail": action.detail(),
                         "lead": self.asker.lead,
                         "model": self.asker.model,
                         "effort": self.asker.effort,
@@ -1401,7 +1554,7 @@ pub async fn ask_for_plan(
         system_prompt = format!("{system_prompt}\n\n{team}");
     }
     let skills = state.skills.for_prompts(organization_id).await;
-    if let Some(skills) = crate::skills::worker::listing(&skills) {
+    if let Some(skills) = crate::skills::worker::listing(&skills, prompt) {
         system_prompt = format!("{system_prompt}\n\n{skills}");
     }
     if let Some(examples) = super::examples::load(&state.db, project_id, prompt).await {
@@ -1410,7 +1563,7 @@ pub async fn ask_for_plan(
     if let Some(notes) = crate::brain::prompt::load(&state.db, project_id, Some(agent.id)).await {
         system_prompt = format!("{system_prompt}\n\n{notes}");
     }
-    let app = super::app::load(state, organization_id).await;
+    let app = super::app::load(state, organization_id, None).await;
     system_prompt = format!("{system_prompt}\n\n{app}\n\n{ASK_WHEN_AMBIGUOUS}");
 
     let history = vec![ChatMessage::text("user", prompt)];
@@ -1427,10 +1580,16 @@ pub async fn ask_for_plan(
                 .map_err(|error| error.to_string())?,
         ),
         Backend::Claude { family, effort } => {
-            let (stream, _) =
-                claude::open_stream(family, effort.as_deref(), &system_prompt, &history, None)
-                    .await
-                    .map_err(|error| error.to_string())?;
+            let (stream, _) = claude::open_stream(
+                family,
+                effort.as_deref(),
+                &system_prompt,
+                &history,
+                None,
+                None,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
             Box::pin(stream)
         }
         Backend::Codex { model, effort } => Box::pin(

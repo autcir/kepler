@@ -37,7 +37,7 @@ pub struct AgentAtWork {
     pub label: String,
     pub organization_id: Option<Uuid>,
     pub project_id: Option<Uuid>,
-    /// The conversation or the terminal it belongs to.
+    /// The conversation or the terminal it belongs to, or the task of a worker and its reviewer.
     pub reference: Option<String>,
     /// Since when it works, or waits.
     pub since: DateTime<Utc>,

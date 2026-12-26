@@ -743,3 +743,92 @@ async fn engine_persists_the_full_output_before_the_preview_tail_and_verify_refe
     let _ = std::fs::remove_dir_all(&repo);
     let _ = std::fs::remove_dir_all(&worktrees);
 }
+
+/// An agent at work is not a line that says "working": the owner opens it, sees what it writes, and finds the
+/// same page when it has ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_sees_an_agent_while_it_works_and_afterwards() {
+    let Some(server) = server().await else {
+        return;
+    };
+    let owner = server.register().await;
+    let stranger = server.register().await;
+    let work = server.work(&owner).await;
+    let repo = init_repo();
+    let gate = unique_dir("gate").join("go");
+    let script = format!(
+        "echo x > a.txt; echo READING-THE-CART; while [ ! -e '{}' ]; do sleep 0.1; done; echo CART-DONE",
+        gate.display()
+    );
+    let task = PlannedTask {
+        id: "a".to_string(),
+        prompt: script,
+        owned_paths: vec!["a.txt".to_string()],
+        depends_on: Vec::new(),
+        launch: None,
+        verify: None,
+        read_only: false,
+    };
+    let mut config = SwarmConfig::new(AgentLaunch {
+        runtime: GENERIC_CLI_RUNTIME.to_string(),
+        command: "sh".to_string(),
+        base_args: vec!["-c".to_string()],
+        model: None,
+        fallbacks: Vec::new(),
+        timeout_secs: Some(30),
+        env: BTreeMap::new(),
+    });
+    config.inject_guidance = false;
+    config.max_retries = 0;
+    config.verify_sandbox = false;
+    let sink = ControlPlaneOutputSink::new(
+        server.state.tool_outputs.clone(),
+        owner.organization_id,
+        work.project,
+        work.run,
+        BTreeMap::from([("a".to_string(), work.task)]),
+        None,
+    )
+    .with_screens(server.state.screens.clone());
+    let engine = SwarmEngine::new(
+        server.state.runtime.clone(),
+        WorktreeManager::new(&repo, unique_dir("screens")),
+        config,
+    )
+    .with_output_sink(std::sync::Arc::new(sink));
+    let plan = SwarmPlan {
+        goal: "the cart".to_string(),
+        tasks: vec![task],
+    };
+    let running = tokio::spawn(async move { engine.run(plan).await.expect("swarm runs") });
+
+    let path = format!("/api/v1/tasks/{}/screen", work.task);
+    let mut seen = Value::Null;
+    for _ in 0..100 {
+        let (status, screen) = server.get(&path, &owner).await;
+        assert_eq!(status, StatusCode::OK, "{screen}");
+        seen = screen;
+        if seen["now"]
+            .as_str()
+            .is_some_and(|now| now.contains("READING-THE-CART"))
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(seen["live"], true, "{seen}");
+    assert!(text(&seen["now"]).contains("READING-THE-CART"), "{seen}");
+    let (refused, _) = server.get(&path, &stranger).await;
+    assert_ne!(refused, StatusCode::OK, "another organization looks in");
+
+    std::fs::write(&gate, "").expect("gate");
+    let report = running.await.expect("joined");
+    assert_eq!(report.tasks[0].outcome, TaskOutcome::Succeeded);
+    let (_, ended) = server.get(&path, &owner).await;
+    assert_eq!(ended["live"], false, "{ended}");
+    assert_eq!(ended["steps"][0]["kind"], "worker", "{ended}");
+    assert!(
+        text(&ended["steps"][0]["text"]).contains("CART-DONE"),
+        "{ended}"
+    );
+}

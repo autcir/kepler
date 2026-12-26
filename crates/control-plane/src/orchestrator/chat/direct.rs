@@ -2,6 +2,7 @@
 //! CLI session per conversation, so a later message resumes where the last one stopped, and works in
 //! Claude Code's copy of the project, so nothing it edits lands in the owner's own checkout.
 
+use kepler_swarm_engine::fence::ChatFence;
 use std::path::{Path, PathBuf};
 
 use sqlx::PgPool;
@@ -15,15 +16,19 @@ You are working inside Kepler, in your own copy of the project, on its working b
 you are on now), and you have your own tools there. The owner never picks a \
 mode: you decide for each request.\n\
 - A small job (one change, a fix, an answer that needs the code): do it yourself here. Edit, run the \
-checks, commit only the files you changed, then `git pull --rebase` and push to the working branch at \
-once; never make a branch, and push to no other. If you are on `main` or `master`, do not push: \
-commit, and say that the project has no working branch chosen. Say in plain words what you changed. This overrides \"you do not write \
+checks, commit only the files you changed. Do not push and never make a branch: when your answer ends \
+Kepler looks for secrets in your commits, pushes them to the working branch, and adds under your answer \
+whether it could. You see only this copy, without the keys and the other files of the owner, and the \
+internet. When something needs more than that, say what and leave it to them. Say in plain words what you changed. This overrides \"you do not write \
 code\" above.\n\
 - A big job, or one with parts that can go in parallel: do not do it yourself. Write the orders in the \
 plan format above. Kepler makes the team, runs each order in its own copy, reviews and keeps the \
 results. Say in one or two sentences what you split and why.\n\
 Never do the same work yourself and also write orders for it. The owner reads you as a chat \
-message: write prose and keep tool output out of it. The `kepler` tools are there to look things up, \
+message: write prose and keep tool output out of it. They also see every line you write between one \
+step and the next: write those too in the language of their message, never in another. Put the answer \
+first. A question asked in one line gets at most three sentences, without the list of the places you \
+looked in: they ask when they want more. Look where the answer is kept, and stop as soon as you have it. The `kepler` tools are there to look things up, \
 such as the board and the lessons of this project. Before you change something, call `kepler_read_doctrine` with \
 a word or two about the work: it holds the rules every agent here follows.";
 
@@ -54,6 +59,26 @@ pub fn mcp_config(
         servers.extend(of_the_agent);
     }
     config.to_string()
+}
+
+/// The settings for a chat that works in no folder: the same tools, only those that change nothing. A change is
+/// an action of its answer, at the level the owner chose.
+pub fn lookup_config(binary: &Path, api_url: &str, token: &str) -> String {
+    serde_json::json!({
+        "mcpServers": {
+            "kepler": {
+                "command": binary,
+                "args": [],
+                "env": {
+                    "KEPLER_API_URL": api_url,
+                    "KEPLER_API_TOKEN": token,
+                    "KEPLER_MCP_READ_ONLY": "1",
+                    "KEPLER_MCP_TAGS": "runs,tasks,projects,brain,scoped-brain,doctrine,goals,boards,swarm-boards,evidence,memories"
+                }
+            }
+        }
+    })
+    .to_string()
 }
 
 /// The tool server to start: `KEPLER_MCP_BIN`, else the one next to this server, else the path.
@@ -126,15 +151,43 @@ pub async fn working_copy(
     repository: &Path,
     conversation: &str,
     branch: Option<&str>,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, Option<String>), String> {
+    // A worktree keeps its git in the project of the owner, which a closed chat cannot write.
     let earlier = super::super::dispatch::worktree_base()
+        .filter(|_| super::closed::fence() == ChatFence::Open)
         .and_then(|base| earlier_worktree(&base, conversation));
     if let Some(folder) = earlier {
-        return Ok(folder);
+        return Ok((folder, None));
     }
     crate::agent_copy::agent_copy(repository, "claude-code", branch)
         .await
-        .map(|copy| copy.path)
+        .map(|copy| (copy.path, Some(copy.branch)))
+}
+
+/// Pushes what an answer committed, by the server: the chat has no key for it. `None` when there is nothing new.
+pub async fn push(copy: &Path, branch: &str) -> Option<Result<(), String>> {
+    if let Err(error) = crate::agent_copy::unchanged(copy).await {
+        return Some(Err(error));
+    }
+    let git = |args: Vec<String>| async move {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        crate::workspace::git_output(copy, &args, 10).await
+    };
+    let range = format!("refs/remotes/origin/{branch}..HEAD");
+    let new = git(vec!["rev-list".into(), "--count".into(), range]).await;
+    if new.is_ok_and(|count| count.trim() == "0") {
+        return None;
+    }
+    if ["main", "master"].contains(&branch) {
+        return Some(Err(format!(
+            "The project has no working branch chosen, and {branch} is left to a person."
+        )));
+    }
+    let current = git(vec!["branch".into(), "--show-current".into()]).await;
+    if current.as_deref().map(str::trim) != Ok(branch) {
+        return Some(Err(format!("The work is not on the branch {branch}.")));
+    }
+    Some(crate::orchestrator::safekeeping::push(copy, branch, branch).await)
 }
 
 fn earlier_worktree(base: &Path, conversation: &str) -> Option<PathBuf> {
@@ -150,6 +203,15 @@ fn earlier_worktree(base: &Path, conversation: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_without_a_folder_gets_only_tools_that_change_nothing() {
+        let config = lookup_config(Path::new("/opt/kepler-mcp"), "http://127.0.0.1:1", "t");
+        let config: serde_json::Value = serde_json::from_str(&config).expect("json");
+        let env = &config["mcpServers"]["kepler"]["env"];
+        assert_eq!(env["KEPLER_MCP_READ_ONLY"], "1");
+        assert_eq!(env["KEPLER_API_TOKEN"], "t");
+    }
 
     #[test]
     fn a_conversation_keeps_one_session_and_the_first_turn_opens_it() {

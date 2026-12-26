@@ -21,10 +21,13 @@ export function ServerActionCard({
   artifact,
   turnId,
   onToast,
+  onDone,
 }: {
   artifact: ClientBrainArtifact;
   turnId?: string;
   onToast?: (message: string) => void;
+  /** The server made it: what the page shows of the projects is old. */
+  onDone?: (projectId: string) => void;
 }): ReactElement {
   const [answer, setAnswer] = useState<{ state: State; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,6 +45,7 @@ export function ServerActionCard({
     try {
       const result = await api.confirmChatAction(turnId, index, decision);
       setAnswer({ state: decision === 'cancel' ? 'dropped' : result.ok ? 'done' : 'failed', message: result.message });
+      if (decision === 'confirm') onDone?.('');
     } catch (error) {
       onToast?.(error instanceof Error ? error.message : 'The server did not answer.');
     } finally {
@@ -51,7 +55,7 @@ export function ServerActionCard({
 
   const Icon = state === 'done' ? Check : state === 'pending' ? Hourglass : state === 'failed' ? CircleAlert : X;
   return (
-    <section className="kp-action-card" data-state={state} aria-label="Change made by the Orchestrator">
+    <section className="kp-action-card" data-state={state} aria-label="Change made by Kepler">
       <div className="kp-action-head">
         <Icon size={14} aria-hidden="true" />
         <b>{artifact.title}</b>

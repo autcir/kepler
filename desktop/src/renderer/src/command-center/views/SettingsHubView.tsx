@@ -15,8 +15,11 @@ import type {
   UserPublic,
 } from '../../../../shared/commandCenter';
 import { AccountEnd } from '../components/AccountEnd';
+import { PushNotifications } from '../components/PushNotifications';
+import { LanguageSetting } from '../components/LanguageSetting';
 import { StatePill, Surface, SurfaceRow } from '../components/Surface';
 import type { MissionRuntimeBridge } from '../missionRuntimeTypes';
+import { PermissionSetting } from '../components/PermissionSetting';
 import { Advanced, AutonomyGate, ModelTools } from './ModelTools';
 import { useModelNow } from '../components/ChatModelNow';
 import { describeDaemon, describeRealtime, describeRoutes, type Diagnosis } from '../runtimeDiagnostics';
@@ -123,7 +126,13 @@ export function SettingsHubView({
             )}
           />
 
+          <LanguageSetting />
+
+          <PermissionSetting onToast={onToast} />
+
           <ThemeStudioView activeThemeId={themeId} onSelectTheme={onSelectTheme} />
+
+          {!desktop && <PushNotifications onToast={onToast} />}
 
           <WorkspaceToolsView desktop={desktop} section="updates" hideHeader />
 

@@ -8,17 +8,25 @@ pub mod actions;
 pub mod api;
 mod app;
 mod board;
+mod changes;
 pub mod claude;
+mod closed;
 pub mod codex;
 pub mod context;
 mod direct;
 pub(crate) use direct::repository_root as attached_folder;
 mod examples;
+#[cfg(unix)]
+mod gate;
 pub mod lead;
 pub mod live;
 pub mod model;
 pub mod opencode;
 pub mod options;
+mod owner;
+pub mod permission;
+pub mod plans;
+pub(crate) mod report;
 mod roster;
 pub mod store;
 mod terminal;
@@ -78,6 +86,11 @@ pub struct CreateMessagePayload {
     /// Orchestrator's prompt and plan reading stay out of the way. Only Claude Code answers so for now.
     #[serde(default)]
     pub direct: bool,
+    /// The plan of the answer may start: the run is made then, never for an answer without orders. Set by the
+    /// server, not by who sends the message.
+    #[serde(skip)]
+    #[schema(ignore)]
+    pub starts: bool,
 }
 
 /// The image formats a model can be shown, and how many one message may carry.

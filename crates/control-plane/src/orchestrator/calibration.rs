@@ -52,6 +52,7 @@ pub fn known_works() -> [KnownWork; 2] {
             agent_id: None,
             role: None,
             vertical: None,
+            after: Vec::new(),
         };
         let diff = format!(
             "diff --git a/calc.py b/calc.py\n--- a/calc.py\n+++ b/calc.py\n@@ -1,2 +1,6 @@\n def double(n):\n     return n * 2\n+\n+\n{body}"

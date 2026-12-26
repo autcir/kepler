@@ -10,7 +10,8 @@ vi.mock('../appActions', async (orig) => {
 });
 
 const reportAppChanges = vi.hoisted(() => vi.fn(async (_turn: string, _state: string) => ({ first: true })));
-vi.mock('../apiClient', () => ({ api: { reportAppChanges } }));
+const getStoreMcpServers = vi.hoisted(() => vi.fn(async () => ({ servers: [{ slug: 'db', name: 'Database', transport: 'stdio', command: 'npx db-mcp' }] })));
+vi.mock('../apiClient', () => ({ api: { reportAppChanges, getStoreMcpServers, getStorePlugins: async () => ({ plugins: [] }) } }));
 
 const { AppActionCard } = await import('./AppActionCard');
 
@@ -41,7 +42,7 @@ afterEach(() => {
 });
 
 describe('AppActionCard', () => {
-  const page = { turnId: 'shared', actions: [{ do: 'set_theme' as const, theme: 'light' as const }], projects: [], verticals: [], onDone: vi.fn() };
+  const page = { level: 'act' as const, turnId: 'shared', actions: [{ do: 'set_theme' as const, theme: 'light' as const }], projects: [], onDone: vi.fn() };
 
   it('leaves the changes to the window that took them first', async () => {
     reportAppChanges.mockResolvedValueOnce({ first: false });
@@ -68,31 +69,31 @@ describe('AppActionCard', () => {
     act(() =>
       root.render(
         createElement(AppActionCard, {
+          level: 'act',
           turnId: 't1',
-          actions: [{ do: 'create_project', name: 'shop', agents: ['Frontend Engineering'] }],
+          actions: [{ do: 'set_automation', project: 'shop', name: 'Sweep', paused: true }],
           projects: [],
-          verticals: [],
           onDone,
         }),
       ),
     );
     await settle();
-    expect(runAction).toHaveBeenCalledWith({ do: 'create_project', name: 'shop', agents: ['Frontend Engineering'] }, [], []);
+    expect(runAction).toHaveBeenCalledWith({ do: 'set_automation', project: 'shop', name: 'Sweep', paused: true }, []);
     expect(onDone).toHaveBeenCalledWith('p1');
     expect(host.querySelector('button')).toBeNull();
     expect(localStorage.getItem('kepler.actions.done')).toContain('t1');
   });
 
-  it('runs ordinary automations through the Orchestrator and waits only for human-first ones', async () => {
+  it('runs ordinary automations and waits only for human-first ones', async () => {
     const onDone = vi.fn();
     const actions = [
       { do: 'add_automation' as const, project: 'shop', name: 'Sweep', prompt: 'look', human_first: false },
       { do: 'add_automation' as const, project: 'shop', name: 'Check', prompt: 'look', human_first: true },
     ];
-    act(() => root.render(createElement(AppActionCard, { turnId: 't2', actions, projects: [], verticals: [], onDone })));
+    act(() => root.render(createElement(AppActionCard, { level: 'act', turnId: 't2', actions, projects: [], onDone })));
     await settle();
     expect(runAction).toHaveBeenCalledTimes(1);
-    expect(runAction).toHaveBeenCalledWith(actions[0], [], []);
+    expect(runAction).toHaveBeenCalledWith(actions[0], []);
     const button = host.querySelector('button');
     expect(button?.textContent).toBe('Confirm');
     act(() => button!.click());
@@ -108,9 +109,8 @@ describe('AppActionCard', () => {
         createElement(AppActionCard, {
           turnId: 'old',
           autoRun: false,
-          actions: [{ do: 'add_note', project: 'shop', for: 'project', title: 'A', text: 'text of A' }],
+          actions: [{ do: 'set_automation', project: 'shop', name: 'A', paused: true }],
           projects: [],
-          verticals: [],
           onDone: vi.fn(),
         }),
       ),
@@ -118,13 +118,26 @@ describe('AppActionCard', () => {
     await settle();
     expect(runAction).not.toHaveBeenCalled();
     expect(host.textContent).toContain('1 change to make');
-    expect(host.textContent).not.toContain('text of A is not shown');
     const button = host.querySelector('button') as HTMLButtonElement;
     expect(button.textContent).toContain('Make these changes');
     act(() => button.click());
     await settle();
     expect(runAction).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain('1 change made');
+  });
+
+  it('makes nothing by itself where Kepler asks or the level is not known, and nothing at all where it watches', async () => {
+    for (const level of ['ask', null] as const) {
+      act(() => root.render(createElement(AppActionCard, { ...page, key: String(level), turnId: `level-${level}`, level })));
+      await settle();
+      expect(runAction).not.toHaveBeenCalled();
+      expect(host.querySelector('button')?.textContent).toBe('Make these changes');
+    }
+    act(() => root.render(createElement(AppActionCard, { ...page, key: 'watch', turnId: 'level-watch', level: 'watch' })));
+    await settle();
+    expect(runAction).not.toHaveBeenCalled();
+    expect(host.querySelector('button')).toBeNull();
+    expect(host.textContent).toContain('Kepler only watches');
   });
 
   it('says how many changes were left out by the limit', async () => {
@@ -134,13 +147,37 @@ describe('AppActionCard', () => {
           turnId: 'big',
           autoRun: false,
           skipped: 3,
-          actions: [{ do: 'add_note', project: 'shop', for: 'project', title: 'A', text: 't' }],
+          actions: [{ do: 'set_automation', project: 'shop', name: 'A', paused: true }],
           projects: [],
-          verticals: [],
           onDone: vi.fn(),
         }),
       ),
     );
     expect(host.textContent).toContain('3 more changes were left out');
+  });
+
+  const equip = (give: string[]) => ({ ...page, turnId: give.join() + 'x', actions: [{ do: 'equip_agent' as const, agent: 'QA', give, take: [] }] });
+
+  it('asks before an agent gets a server, and names the program that will start', async () => {
+    act(() => root.render(createElement(AppActionCard, equip(['Database']))));
+    await settle();
+    expect(runAction).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('npx db-mcp');
+    expect(host.querySelector('button')?.textContent).toBe('Confirm');
+    act(() => host.querySelector('button')!.click());
+    await settle();
+    expect(runAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a skill at once, and asks when it cannot read what starts', async () => {
+    act(() => root.render(createElement(AppActionCard, equip(['PR Review']))));
+    await settle();
+    await settle();
+    expect(runAction).toHaveBeenCalledTimes(1);
+    getStoreMcpServers.mockRejectedValueOnce(new Error('down'));
+    act(() => root.render(createElement(AppActionCard, { ...equip(['Other']), key: 'other' })));
+    await settle();
+    expect(runAction).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain('could not read what starts');
   });
 });

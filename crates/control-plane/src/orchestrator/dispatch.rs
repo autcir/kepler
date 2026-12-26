@@ -308,6 +308,22 @@ fn other_than_writer(
     reviewer
 }
 
+/// The reviewers that are not known to be silent. When that would leave nobody, the list stays as it was.
+fn that_answer(mut reviewer: AgentLaunch, silent: &[String]) -> AgentLaunch {
+    let mut left: Vec<String> = reviewer
+        .model
+        .iter()
+        .chain(&reviewer.fallbacks)
+        .filter(|model| !silent.contains(model))
+        .cloned()
+        .collect();
+    if !left.is_empty() {
+        reviewer.model = Some(left.remove(0));
+        reviewer.fallbacks = left;
+    }
+    reviewer
+}
+
 /// How many reviewers are asked before a review without a verdict counts as failed.
 pub(super) const MAX_REVIEWERS: usize = 3;
 
@@ -353,7 +369,25 @@ fn task_name(order: &Order) -> String {
         .to_string()
 }
 
-/// Builds the plan and refuses it before any work starts: duplicate task names, overlapping
+/// The names of the tasks of one plan, in the order of its orders. Two orders often start with a file of
+/// the same name (`packages/a/index.ts` and `packages/b/index.ts`), and a report names no file at all:
+/// the later one gets a number, since a name is only for reading and the files say what is owned.
+fn task_names(orders: &[Order]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::with_capacity(orders.len());
+    for order in orders {
+        let base = task_name(order);
+        let mut name = base.clone();
+        let mut number = 2;
+        while names.contains(&name) {
+            name = format!("{base}-{number}");
+            number += 1;
+        }
+        names.push(name);
+    }
+    names
+}
+
+/// Builds the plan and refuses it before any work starts: overlapping
 /// perimeters in the same wave, unknown runtimes and orders without a check are rejected here.
 pub fn plan_for_orders(goal: &str, orders: &[Order]) -> Result<SwarmPlan, String> {
     plan_for_orders_with_launches(goal, orders, &[])
@@ -367,6 +401,7 @@ pub fn plan_for_orders_with_launches(
     hints: &[Option<AgentLaunch>],
 ) -> Result<SwarmPlan, String> {
     let mut tasks = Vec::with_capacity(orders.len());
+    let names = task_names(orders);
     for (index, order) in orders.iter().enumerate() {
         if order.kind.trim() == "review" {
             return Err(
@@ -385,10 +420,10 @@ pub fn plan_for_orders_with_launches(
             None => launch_for_order(order)?,
         };
         tasks.push(PlannedTask {
-            id: task_name(order),
+            id: names[index].clone(),
             prompt: order.mandate(),
             owned_paths: order.files.clone(),
-            depends_on: Vec::new(),
+            depends_on: waits_for(index, order, &names)?,
             launch: Some(launch),
             verify: order.verify.clone(),
             // A report order changes nothing: the engine then counts "no changes" as success.
@@ -401,6 +436,30 @@ pub fn plan_for_orders_with_launches(
     };
     plan.waves().map_err(|error| error.to_string())?;
     Ok(plan)
+}
+
+/// The tasks an order waits for. Its number is where it stands in the plan the owner reads.
+fn waits_for(index: usize, order: &Order, names: &[String]) -> Result<Vec<String>, String> {
+    let mut waits: Vec<String> = Vec::new();
+    for number in &order.after {
+        let name = names.get(number.wrapping_sub(1)).ok_or_else(|| {
+            format!(
+                "Order {} waits for order {number}, and this plan has {}.",
+                index + 1,
+                names.len()
+            )
+        })?;
+        if *number > index {
+            return Err(format!(
+                "Order {} waits for order {number}: write first the one that goes first.",
+                index + 1
+            ));
+        }
+        if !waits.contains(name) {
+            waits.push(name.clone());
+        }
+    }
+    Ok(waits)
 }
 
 /// Branch prefixes are scoped to the run. A flat `work/<name>` collides with the branch a previous
@@ -647,6 +706,26 @@ async fn build_host(state: &AppState, project: Uuid) -> Result<Option<BuildHost>
     }))
 }
 
+/// Said to a worker that can write files and run nothing: left to try, it spends its time on refusals. The
+/// engine runs the check anyway, closed and without network, so no permission is widened for it.
+const ONLY_FILES: &str = "\nHere you can read and write files, and every command that runs code is refused. Do not try VERIFY, not once and not in another way: Kepler runs it when you end, and sends you its output if it fails.\n";
+
+/// Claude Code without a person in front refuses the commands nobody allowed. One that was started with
+/// permissions of its own is left alone.
+fn asks_before_commands(launch: &AgentLaunch) -> bool {
+    launch.runtime == kepler_agent_adapters::CLAUDE_CODE_RUNTIME
+        && !launch.base_args.iter().any(|arg| {
+            [
+                "--allowed",
+                "--permission-mode",
+                "--dangerously",
+                "--settings",
+            ]
+            .iter()
+            .any(|flag| arg.starts_with(flag))
+        })
+}
+
 async fn dispatch(
     state: &AppState,
     run_id: Uuid,
@@ -798,6 +877,12 @@ async fn dispatch(
     let mut plan =
         plan_for_orders_with_launches(&run.goal, &orders, &hints).map_err(ApiError::validation)?;
 
+    for task in &mut plan.tasks {
+        if task.launch.as_ref().is_some_and(asks_before_commands) {
+            task.prompt.push_str(ONLY_FILES);
+        }
+    }
+
     // The specialist's job description goes in front of the shared rules and the order.
     for (task, persona) in plan.tasks.iter_mut().zip(&personas) {
         if !persona.trim().is_empty() {
@@ -807,15 +892,19 @@ async fn dispatch(
 
     let plan_ids: Vec<String> = plan.tasks.iter().map(|task| task.id.clone()).collect();
     let mut spawned = Vec::with_capacity(orders.len());
-    let mut assignments = Vec::with_capacity(orders.len());
+    let mut assignments: Vec<Assignment> = Vec::with_capacity(orders.len());
     for (index, order) in orders.iter().enumerate() {
+        let waits = &plan.tasks[index].depends_on;
+        let waits = assignments
+            .iter()
+            .filter(|earlier| waits.contains(&earlier.plan_id));
         let task = state
             .swarm
             .create_task(
                 run_id,
                 order.model.clone(),
                 order.goal.clone(),
-                Vec::new(),
+                waits.map(|earlier| earlier.dispatched.task_id).collect(),
                 order.check.join("\n"),
             )
             .await
@@ -879,6 +968,7 @@ async fn dispatch(
         });
     }
 
+    let carried = super::cut_off::carry(run_id);
     state
         .swarm
         .update_run(run_id, "executing".into(), run.current_round)
@@ -891,6 +981,7 @@ async fn dispatch(
     let reviewer = resolve_reviewer(state, &members).await;
     let state = state.clone();
     tokio::spawn(async move {
+        let _carried = carried;
         let _held = super::cut_off::hold(&state, run_id).await;
         run_workers(
             state,
@@ -954,14 +1045,15 @@ async fn run_workers(
             Some(("unreadable, try again".to_string(), 0.0))
         }
     };
-    let output_sink = Arc::new(ControlPlaneOutputSink::new(
+    let output_sink = ControlPlaneOutputSink::new(
         state.tool_outputs.clone(),
         organization,
         project_id,
         run_id,
         task_ids,
         None,
-    ));
+    );
+    let output_sink = Arc::new(output_sink.with_screens(state.screens.clone()));
     let engine = SwarmEngine::new(
         state.runtime.clone(),
         WorktreeManager::new(&root, &worktrees).with_flat_prefix(run_branch_prefix("work", run_id)),
@@ -997,6 +1089,17 @@ async fn run_workers(
     if run_is_stopped(&state, run_id).await {
         state.run_engines.unregister(run_id, engine_token);
         return;
+    }
+    for assignment in &tasks {
+        let _ = state
+            .swarm
+            .append_event(
+                run_id,
+                "orchestrator".to_string(),
+                "order_sent".to_string(),
+                order_sent(assignment),
+            )
+            .await;
     }
     let forward = forward_swarm_events(&state, run_id, engine.subscribe(), false);
     let needs: BTreeMap<String, Vec<String>> = plan
@@ -1132,8 +1235,14 @@ async fn run_workers(
         .await;
     }
     finish_run(&state, run_id, failed, unproven, spent_usd).await;
-    if let Some(caller) = caller.filter(|_| save && failed) {
-        super::chat::lead::hear_failures(&state, caller, organization, project_id, run_id).await;
+    let sent_back = match caller.filter(|_| save && failed) {
+        Some(caller) => {
+            super::chat::lead::hear_failures(&state, caller, organization, project_id, run_id).await
+        }
+        None => false,
+    };
+    if !sent_back {
+        super::chat::report::work_ended(&state, organization, project_id).await;
     }
 }
 
@@ -1205,6 +1314,43 @@ pub(super) async fn save_work(
     uncompiled: bool,
     partial: bool,
 ) {
+    // The repair of a defect goes beside the working branch, whoever saves it.
+    match crate::defects::keep::of_run(&state.db, run_id).await {
+        Ok(None) => {}
+        Ok(Some(defect)) => {
+            let whole = !partial && !uncompiled;
+            let kept = crate::defects::keep::keep(state, defect, run_id, root, copy, whole).await;
+            let _ = state
+                .swarm
+                .append_event(
+                    run_id,
+                    "orchestrator".to_string(),
+                    "work_kept".to_string(),
+                    serde_json::json!({
+                        "accepted": kept.is_ok(),
+                        "folders": [copy.display().to_string()],
+                        "reference": kept.as_ref().ok(),
+                        "reason": kept.as_ref().err(),
+                    }),
+                )
+                .await;
+            return;
+        }
+        Err(error) => {
+            // It could be a repair: it stays in its copy rather than reach the branch.
+            tracing::error!(%error, %run_id, "it is not known whether the run repairs a defect");
+            say_kept(
+                state,
+                run_id,
+                organization,
+                project_id,
+                &[copy.to_path_buf()],
+                true,
+            )
+            .await;
+            return;
+        }
+    }
     let _saving = SAVING.lock().await;
     let saved = match crate::work_branch::chosen(&state.db, project_id).await {
         Ok(_) if uncompiled => Err(UNCOMPILED.to_string()),
@@ -1381,7 +1527,7 @@ async fn finalize_task(
     }
     if !result.succeeded() {
         let message = summary_for(result);
-        record_status(state, run_id, assignment, "failed", &message, result).await;
+        record_status(state, run_id, assignment, "failed", &message, result, false).await;
         return (false, result.cost_usd);
     }
 
@@ -1514,8 +1660,8 @@ async fn finalize_task(
         )
         .await;
 
-    // A failed review writes a draft lesson, never a rule: a person verifies it and gives it a
-    // regression test before the Brain search can return it. The notes are untrusted text. The
+    // A failed review writes a draft lesson, never a rule: only a person makes it one. The notes are
+    // untrusted text. The
     // occurrence is keyed by the review row, so re-processing this review cannot count it twice.
     if !review.verdict.ok {
         match review_id {
@@ -1553,6 +1699,15 @@ async fn finalize_task(
             latest_review_ok: false,
         });
     let done = may_complete(&gate);
+    if let (true, false, Some(review_id)) = (done, report_only, review_id) {
+        if let Err(error) = state
+            .brain
+            .prove_lessons(project_id, review_id, &result.changed_files)
+            .await
+        {
+            tracing::warn!(%error, task = %dispatched.task_id, "failed to prove the lessons of the files");
+        }
+    }
     let cost = add_money(result.cost_usd, review.cost_usd);
     let mut summary = summary_for(result);
     summary.push_str(&format!(
@@ -1587,7 +1742,9 @@ async fn finalize_task(
         }
     }
     let status = if done { "done" } else { "failed" };
-    record_status(state, run_id, assignment, status, &summary, result).await;
+    // Without an answer nobody judged the work, so it says nothing about who wrote it.
+    let refused = review.answered && !review.verdict.ok;
+    record_status(state, run_id, assignment, status, &summary, result, refused).await;
     (done, cost)
 }
 
@@ -1630,6 +1787,7 @@ pub(super) async fn run_review(
         },
     };
     let reviewer_process = other_than_writer(reviewer_process, worker, &result.models);
+    let reviewer_process = that_answer(reviewer_process, &crate::teamswarm::silent_models().await);
     let reviewer_process = read_only(reviewer_process);
     let name = reviewer_name(&reviewer_process);
 
@@ -1798,14 +1956,15 @@ async fn ask_reviewer(
         read_only: true,
     };
     let review_task_ids = BTreeMap::from([(task.id.clone(), task_id)]);
-    let review_sink = Arc::new(ControlPlaneOutputSink::new(
+    let review_sink = ControlPlaneOutputSink::new(
         state.tool_outputs.clone(),
         organization,
         project_id,
         run_id,
         review_task_ids,
         Some(task_id),
-    ));
+    );
+    let review_sink = Arc::new(review_sink.with_screens(state.screens.clone()));
     let engine = SwarmEngine::new(
         state.runtime.clone(),
         WorktreeManager::new(repo, worktrees).with_flat_prefix(run_branch_prefix("review", run_id)),
@@ -1861,7 +2020,7 @@ async fn ask_reviewer(
                         .unwrap_or_else(|| review.worker_output.clone()),
                     None => review.worker_output.clone(),
                 };
-                match parse_verdict(&full_output) {
+                match parse_verdict(&kepler_agent_adapters::final_answer(&full_output)) {
                     Some(verdict) => Ok(ReviewOutcome {
                         verdict,
                         reviewer: name,
@@ -1889,6 +2048,22 @@ async fn ask_reviewer(
     drop(engine);
     let _ = forward.await;
     outcome
+}
+
+/// What the board of a run shows of an order: what was asked and of whom. Never the launch settings of
+/// the worker: they hold keys.
+fn order_sent(assignment: &Assignment) -> serde_json::Value {
+    let order = &assignment.order;
+    serde_json::json!({
+        "task_id": assignment.dispatched.task_id,
+        "name": assignment.plan_id,
+        "worker": launch_label(&assignment.worker),
+        "goal": order.goal,
+        "files": order.files,
+        "read": order.read,
+        "steps": order.steps,
+        "check": order.check,
+    })
 }
 
 /// Persists the engine's events on the run stream. The review forwards only downgrades: its
@@ -1976,20 +2151,8 @@ const REPORT_MARK: &str = "; report: ";
 /// summary stays a summary.
 fn report_answer(worker_output: &str) -> String {
     const LIMIT: usize = 1500;
-    let mut clean = String::with_capacity(worker_output.len());
-    let mut chars = worker_output.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' && chars.peek() == Some(&'[') {
-            for next in chars.by_ref() {
-                if next.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else {
-            clean.push(c);
-        }
-    }
-    let text = clean
+    let answer = kepler_agent_adapters::final_answer(worker_output);
+    let text = super::screen::without_colours(&answer)
         .lines()
         .filter(|line| !line.trim_start().starts_with("[output "))
         .collect::<Vec<_>>()
@@ -2057,6 +2220,7 @@ async fn record_failure(state: &AppState, run_id: Uuid, assignment: &Assignment,
         "failed",
         summary,
         &empty_report(TaskOutcome::Failed(summary.to_string())),
+        false,
     )
     .await;
 }
@@ -2087,14 +2251,23 @@ struct TaskOutcomeRow {
     cost_usd: Option<f64>,
 }
 
-fn task_outcome_row(worker: &AgentLaunch, result: &TaskReport) -> TaskOutcomeRow {
-    let verify_passed = result.verify_exit_code == Some(0) && result.commit_sha.is_some();
+/// `report_only`: the order changes nothing, so it has no commit to show. `refused`: a reviewer read the
+/// work and said no. The check still passed, but the model does not get the credit of a good first try, or
+/// Kepler learns to prefer who writes work that is refused.
+fn task_outcome_row(
+    worker: &AgentLaunch,
+    result: &TaskReport,
+    report_only: bool,
+    refused: bool,
+) -> TaskOutcomeRow {
+    let verify_passed =
+        result.verify_exit_code == Some(0) && (report_only || result.commit_sha.is_some());
     TaskOutcomeRow {
         worker_model: worker_model_key(worker, result),
         attempts: result.attempts as i32,
         verify_exit_code: result.verify_exit_code,
         verify_passed,
-        passed_first_attempt: verify_passed && result.attempts <= 1,
+        passed_first_attempt: verify_passed && !refused && result.attempts <= 1,
         seconds: result.duration_ms as f64 / 1000.0,
         cost_usd: result.cost_usd,
     }
@@ -2107,6 +2280,7 @@ async fn record_status(
     status: &str,
     summary: &str,
     result: &TaskReport,
+    refused: bool,
 ) {
     let dispatched = &assignment.dispatched;
     if let Err(error) = state
@@ -2147,7 +2321,8 @@ async fn record_status(
     }
 
     // The routing row stores what this task cost in time, money and first-attempt success.
-    let row = task_outcome_row(&assignment.worker, result);
+    let report_only = assignment.order.kind.trim() == "report";
+    let row = task_outcome_row(&assignment.worker, result, report_only, refused);
     if let Err(error) = state
         .swarm
         .record_task_outcome(
@@ -2331,7 +2506,35 @@ mod tests {
             agent_id: None,
             role: None,
             vertical: None,
+            after: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_board_shows_the_order_and_never_the_settings_of_the_worker() {
+        let mut worker = launch_for_model("opencode/x/y").expect("launch");
+        worker.env.insert("PROVIDER_KEY".into(), "hidden".into());
+        let sent = order_sent(&Assignment {
+            dispatched: DispatchedTask {
+                task_id: Uuid::from_u128(1),
+                order_index: 0,
+                title: "Do the thing.".into(),
+                agent: "auto".into(),
+                plan_not_run: true,
+                code_reported_done: false,
+                test_verified: false,
+            },
+            plan_id: "a".into(),
+            order: order("auto", &["a.rs"]),
+            worker,
+            attempt_id: None,
+            save: false,
+        });
+        assert_eq!(sent["name"], "a");
+        assert_eq!(sent["worker"], "opencode/x/y");
+        assert_eq!(sent["files"], serde_json::json!(["a.rs"]));
+        assert_eq!(sent["task_id"], Uuid::from_u128(1).to_string());
+        assert!(!sent.to_string().contains("hidden"));
     }
 
     #[test]
@@ -2514,15 +2717,38 @@ mod tests {
             ],
         );
         assert!(overlap.is_err(), "overlapping perimeters must be refused");
+    }
 
-        let duplicate = plan_for_orders(
+    #[test]
+    fn two_orders_on_files_of_the_same_name_run_together() {
+        let plan = plan_for_orders(
             "goal",
             &[
-                order("opencode/a", &["src/a.rs"]),
-                order("opencode/a", &["test/a.rs"]),
+                order("opencode/a", &["packages/a/index.ts"]),
+                order("opencode/a", &["packages/b/index.ts"]),
+                order("opencode/a", &["packages/c/index.ts"]),
             ],
-        );
-        assert!(duplicate.is_err(), "two tasks cannot share a name");
+        )
+        .expect("they own different files");
+        let names: Vec<&str> = plan.tasks.iter().map(|task| task.id.as_str()).collect();
+        assert_eq!(names, ["index", "index-2", "index-3"]);
+    }
+
+    #[test]
+    fn an_order_waits_for_the_ones_it_names() {
+        let first = order("opencode/a", &["src/a.rs"]);
+        let mut second = order("opencode/a", &["src/a.rs"]);
+        second.after = vec![1, 1];
+        let plan = plan_for_orders("goal", &[first.clone(), second.clone()]).expect("a chain");
+        assert_eq!(plan.tasks[1].depends_on, [plan.tasks[0].id.clone()]);
+        assert_eq!(plan.waves().expect("waves").len(), 2);
+
+        second.after = vec![3];
+        let error = plan_for_orders("goal", &[first.clone(), second.clone()]).unwrap_err();
+        assert!(error.contains("this plan has 2"), "{error}");
+        second.after = vec![2];
+        let error = plan_for_orders("goal", &[first, second]).unwrap_err();
+        assert!(error.contains("write first"), "{error}");
     }
 
     #[test]
@@ -2641,7 +2867,7 @@ mod tests {
         };
         let worker = worker_chain("opencode/a/one,opencode/b/two").expect("chain");
         let mut finished = report();
-        let row = task_outcome_row(&worker, &finished);
+        let row = task_outcome_row(&worker, &finished, false, false);
         assert_eq!(row.worker_model, "opencode/a/one");
         assert_eq!(row.attempts, 1);
         assert_eq!(row.verify_exit_code, Some(0));
@@ -2654,11 +2880,22 @@ mod tests {
         finished.attempts = 2;
         finished.models = vec!["a/one".to_string(), "b/two".to_string()];
         finished.duration_ms = 4000;
-        let row = task_outcome_row(&worker, &finished);
+        let row = task_outcome_row(&worker, &finished, false, false);
         assert_eq!(row.worker_model, "opencode/a/one");
         assert!(row.verify_passed);
         assert!(!row.passed_first_attempt);
         assert!((row.seconds - 4.0).abs() < f64::EPSILON);
+
+        // A report commits nothing, and its check is all there is to pass.
+        let mut told = report();
+        told.commit_sha = None;
+        assert!(task_outcome_row(&worker, &told, true, false).passed_first_attempt);
+        assert!(!task_outcome_row(&worker, &told, false, false).passed_first_attempt);
+
+        // The check was green and the reviewer said no: not a good first try.
+        let row = task_outcome_row(&worker, &report(), false, true);
+        assert!(row.verify_passed);
+        assert!(!row.passed_first_attempt);
 
         // A task that never reached verification keeps the launch model label.
         let mut failed = report();
@@ -2667,7 +2904,7 @@ mod tests {
         failed.commit_sha = None;
         failed.verify_exit_code = None;
         failed.models = Vec::new();
-        let row = task_outcome_row(&worker, &failed);
+        let row = task_outcome_row(&worker, &failed, false, false);
         assert_eq!(row.worker_model, "opencode/a/one");
         assert_eq!(row.attempts, 0);
         assert!(!row.verify_passed);
@@ -2685,6 +2922,22 @@ mod tests {
 
         let untouched = other_than_writer(reviewer.clone(), &worker, &written[..1]);
         assert_eq!(untouched.model, reviewer.model);
+    }
+
+    #[test]
+    fn a_silent_model_does_not_review() {
+        let reviewers = worker_chain("opencode/a/one,opencode/b/two,opencode/c/three").unwrap();
+        let chosen = that_answer(
+            reviewers.clone(),
+            &["a/one".to_string(), "c/three".to_string()],
+        );
+        assert_eq!(chosen.model.as_deref(), Some("b/two"));
+        assert!(chosen.fallbacks.is_empty());
+
+        let all = ["a/one", "b/two", "c/three"].map(String::from);
+        let nobody_left = that_answer(reviewers.clone(), &all);
+        assert_eq!(nobody_left.model, reviewers.model);
+        assert_eq!(nobody_left.fallbacks, reviewers.fallbacks);
     }
 
     #[test]

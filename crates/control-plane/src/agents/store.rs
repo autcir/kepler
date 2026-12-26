@@ -679,16 +679,19 @@ impl AgentStore {
         Ok(count)
     }
 
-    pub async fn terminate_org_running_sessions(
+    /// `projects` are the ones the person may open; `None` is all of them.
+    pub async fn terminate_running_sessions(
         &self,
         organization_id: Uuid,
+        projects: Option<Vec<Uuid>>,
     ) -> anyhow::Result<Vec<Uuid>> {
         let now = Utc::now();
         let rows = sqlx::query(
-            "UPDATE agent_sessions SET status = 'terminated', ended_at = COALESCE(ended_at, $2), last_heartbeat_at = $2 WHERE organization_id = $1 AND status = 'running' RETURNING id",
+            "UPDATE agent_sessions SET status = 'terminated', ended_at = COALESCE(ended_at, $2), last_heartbeat_at = $2 WHERE organization_id = $1 AND status = 'running' AND ($3::uuid[] IS NULL OR project_id IS NULL OR project_id = ANY($3)) RETURNING id",
         )
         .bind(organization_id)
         .bind(now)
+        .bind(projects)
         .fetch_all(&self.pool)
         .await?;
 
@@ -778,6 +781,10 @@ mod tests {
     #[test]
     fn the_orchestrator_prompt_names_its_job() {
         let prompt = ORCHESTRATOR_SYSTEM_PROMPT;
+        assert!(
+            prompt.starts_with("You are Kepler.") && !prompt.contains("You are the Orchestrator"),
+            "the owner talks to Kepler, not to a part of it"
+        );
         assert!(
             prompt.contains("plan"),
             "the prompt says the turn becomes a plan"

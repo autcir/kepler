@@ -136,7 +136,7 @@ export function chatRows(turns: LiveTurns, sessions: ClientBrainSessionSummary[]
   const inLine = new Set(places?.waiting.map((item) => item.reference));
   const row = (id: string, projectId: string, at: string): AgentRow => {
     const waits = inLine.has(id);
-    return { key: `chat:${id}`, state: waits ? 'waiting' : 'working', name: isLead(id, projectId) ? 'Lead' : 'Orchestrator', faceId: 'orchestrator', projectId, detail: waits ? 'In line for a free agent' : 'Answering in chat', at };
+    return { key: `chat:${id}`, state: waits ? 'waiting' : 'working', name: isLead(id, projectId) ? 'Lead' : 'Kepler', faceId: 'orchestrator', projectId, detail: waits ? 'In line for a free agent' : 'Answering in chat', at };
   };
   return [
     ...Object.entries(turns).flatMap(([id, turn]) => (turn.streaming && turn.projectId ? [row(id, turn.projectId, turn.startedAt)] : [])),

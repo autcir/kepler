@@ -41,6 +41,28 @@ decision that is replaced keeps its file and gains a `Superseded by` line.
 | [0034](0034-kepler-host.md) | Accepted | Kepler reaches another server through a key that can only ask |
 | [0035](0035-kepler-keys.md) | Accepted | The keys of the servers belong to another account, and a restart asks for a password |
 | [0036](0036-deleting-an-account.md) | Accepted | A deleted account leaves the work and no trace of the person |
+| [0037](0037-server-backup.md) | Accepted | A backup counts only after it was restored |
+| [0038](0038-cloud-costs.md) | Accepted | A cost is written by a person or read from the bill, and an estimate says so |
+| [0039](0039-one-voice.md) | Accepted | One voice for the computer, in Rust, that asks before what cannot be undone |
+| [0040](0040-a-plan-lives-in-its-answer.md) | Accepted | The Plans page reads the plans of the chat; deleting marks them, and the orders can change until they start |
+| [0041](0041-the-library-is-files.md) | Accepted | Skills and prompts are the files of the machine, never a copy |
+| [0042](0042-a-lesson-is-proved-by-a-review.md) | Accepted | A later review that passes proves a lesson; a person keeps it |
+| [0043](0043-the-owner-s-rules-stay-in-their-files.md) | Accepted | The Orchestrator reads the owner's rules from their files and asks what was decided |
+| [0044](0044-one-page-for-every-agent.md) | Accepted | One page lists who works, who waits for the owner and what is done, terminals included |
+| [0045](0045-a-brain-beside-is-asked.md) | Accepted | A Brain that lives elsewhere is asked at every search and never copied |
+| [0046](0046-a-defect-of-a-product-becomes-an-order.md) | Proposed | Kepler reads the faults a product found in itself, repairs them on the usual path; the product closes them after the release |
+| [0047](0047-the-app-signs-in-as-the-owner.md) | Accepted | The credential of a computer opens the account of the person its server belongs to, so the app and the page are one |
+| [0048](0048-a-worker-is-closed-in.md) | Accepted | A worker runs behind a fence it cannot open |
+| [0049](0049-one-board-over-every-project.md) | Accepted | The task board opens on every project; done needs a proof; a private project is there for no agent |
+| [0050](0050-a-credit-that-does-not-run-out.md) | Accepted | Kepler counts a cloud credit itself, starts only what fits, and stops everything at the part to keep |
+| [0052](0052-one-browser-with-er0s.md) | Accepted | On the computer of a person, the Browser plugin uses the er0s browser with the account they pick; a server keeps the empty one |
+| [0053](0053-in-progress-means-somebody-is-at-work.md) | Proposed | In progress means that somebody is at work: work that lost its server or its terminal stops and says why |
+| [0054](0054-a-request-is-closed-with-a-proof.md) | Proposed | The owner's requests are cards of the board; an agent closes one only with what it saw, where and on which machine |
+| [0055](0055-the-level-decides-and-the-fence-holds.md) | Proposed | Four permission levels kept by the server; a conversation that works alone is in a fence, with an internet that Kepler filters and no key of its owner |
+| [0056](0056-the-owner-talks-to-kepler.md) | Accepted | The owner talks to Kepler, and Kepler runs the rest |
+| [0057](0057-folders-of-projects.md) | Accepted | The list of projects has folders, two levels deep; a folder never holds the life of a project |
+| [0058](0058-one-sentence-one-whole-job.md) | Accepted | One sentence opens the project and starts the work; orders wait for each other; the outcome comes back to the chat |
+| [0059](0059-what-is-left-is-on-the-agents-page.md) | Accepted | What is left of the plans and the skills in use are on the Agents page, asked to a program and never kept |
 
 
 Template:

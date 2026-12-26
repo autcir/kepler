@@ -86,6 +86,8 @@ async fn stop_ends_the_command_on_the_server_and_the_thread_says_so() {
     .expect("cli");
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).expect("mode");
     std::env::set_var("KEPLER_CLAUDE_BIN", &cli);
+    // The CLI here is a script of this test. The fence has its own test, in the tool server.
+    std::env::set_var("KEPLER_WORKER_FENCE", "off");
     std::env::set_var("KEPLER_ALLOW_HOST_WORKSPACE", "1");
 
     let state = AppState::new(&database_url).await.expect("database");

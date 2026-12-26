@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Folder,
   FolderOpen,
+  FolderPlus,
   Inbox,
   GitFork,
   LayoutGrid,
@@ -64,6 +65,10 @@ import { attentionLabel, projectState, type AgentRow } from '../agentStatus';
 import { projectColor } from '../projectColor';
 import { isLead } from '../liveTurns';
 import type { PluginPage } from '../ownPlugins';
+import type { ProjectFolder } from '../../../../shared/projectFolders';
+import { folderTree } from '../projectFolderTree';
+import type { ProjectFolderActions } from '../useProjectFolders';
+import { dragProject, dropZone, FolderRow, keepClosed, MoveToFolder, NameLine, readClosed } from './ProjectFolders';
 
 export interface KeplerLeftSidebarProps {
   open: boolean;
@@ -118,6 +123,9 @@ export interface KeplerLeftSidebarProps {
   onSidebarFilterChange: (value: string) => void;
   onNavigateView: (view: string, tab?: string) => void;
   onSetCenterMode: (mode: 'agent_thread' | 'workflows' | 'automations' | 'plugins' | 'board') => void;
+  /** The open chat is the one with Kepler, over every project. */
+  overAll?: boolean;
+  onOpenKepler?: () => void;
   onStartNewMission: (projectId?: string, repositoryId?: string) => void;
   onOpenMission: (kind: 'workflow' | 'plan' | 'chat', id: string) => void;
   onFocusSession: (session: HerdrSession) => void;
@@ -128,6 +136,8 @@ export interface KeplerLeftSidebarProps {
   onRenameProject?: (projectId: string, name: string) => Promise<void>;
   onArchiveProject?: (projectId: string, archived: boolean) => Promise<void>;
   onDeleteProject?: (projectId: string) => Promise<void>;
+  projectFolders?: ProjectFolder[];
+  folderActions?: ProjectFolderActions;
   onSelectVertical: (verticalId: string) => void;
   onBindVerticalCli: (verticalId: string, cliId: string) => void;
   onQuickLaunchVertical: (vertical: EngineeringVertical) => void;
@@ -181,6 +191,8 @@ export function KeplerLeftSidebar({
   onSidebarFilterChange,
   onNavigateView,
   onSetCenterMode,
+  overAll,
+  onOpenKepler,
   onStartNewMission,
   onOpenMission,
   onFocusSession,
@@ -191,6 +203,8 @@ export function KeplerLeftSidebar({
   onRenameProject,
   onArchiveProject,
   onDeleteProject,
+  projectFolders = [],
+  folderActions,
   onOpenWorkspaceOnboarding,
   pinnedSessionIds,
   onRenameConversation,
@@ -213,6 +227,9 @@ export function KeplerLeftSidebar({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [allChats, setAllChats] = useState<Record<string, boolean>>({});
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
+  const [closedFolders, setClosedFolders] = useState(readClosed);
+  /** The line for a new folder is open; with a project, the project goes in it. */
+  const [newFolder, setNewFolder] = useState<{ projectId?: string } | null>(null);
 
 
   // Deduplicated pinned conversations
@@ -266,6 +283,14 @@ export function KeplerLeftSidebar({
     archivedProjectIds,
     focusedProjectId,
   );
+
+  const tree = folderTree(projectFolders, activeProjectGroups);
+  const toggleFolder = (id: string): void => {
+    const next = new Set(closedFolders);
+    if (!next.delete(id)) next.add(id);
+    setClosedFolders(next);
+    keepClosed(next);
+  };
 
   const isNavActive = (id: string): boolean => isLeftNavActive(id, { activeView, centerMode, orchestratorOpen, inboxOpen });
 
@@ -322,7 +347,7 @@ export function KeplerLeftSidebar({
           <input
             aria-label="Conversation title"
             className="cc-input"
-            style={{ fontSize: 12, padding: '0 8px', flex: 1 }}
+            style={{ fontSize: 'var(--cc-fs-xs)', padding: '0 8px', flex: 1 }}
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
             autoFocus
@@ -463,10 +488,21 @@ export function KeplerLeftSidebar({
         </div>
 
         <nav className="kp-nav-primary" aria-label="Primary destinations">
+          {onOpenKepler && (
+            <button
+              type="button"
+              className={`kp-nav-item ${overAll && isNavActive('mission_control') ? 'active' : ''}`}
+              onClick={onOpenKepler}
+              aria-label="Kepler"
+              title="Kepler: one chat over every project"
+            >
+              <KeplerMarkSmall size={16} />
+            </button>
+          )}
           <button
             type="button"
             className="kp-nav-item"
-            onClick={() => onStartNewMission(focusedProjectId ?? undefined)}
+            onClick={() => onStartNewMission(overAll ? undefined : (focusedProjectId ?? undefined))}
             aria-label="New chat"
             title="New chat"
           >
@@ -481,6 +517,15 @@ export function KeplerLeftSidebar({
           >
             <Inbox size={16} aria-hidden="true" />
             {attentionCount > 0 && <span className="kp-nav-dot" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className={`kp-nav-item ${isNavActive('agents') ? 'active' : ''}`}
+            onClick={() => onNavigateView('agents', 'now')}
+            aria-label="Agents"
+            title="Agents: who is working and who waits for you"
+          >
+            <Bot size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -616,7 +661,11 @@ export function KeplerLeftSidebar({
 
     return (
       <div key={group.id} className={`kp-ag-ws-node${menuOpen ? ' menu-open' : ''}`}>
-        <div className={`kp-ag-ws-row ${isFocused ? 'focused' : ''}`}>
+        <div
+          className={`kp-ag-ws-row ${isFocused ? 'focused' : ''}`}
+          draggable={Boolean(folderActions && group.projectId && !isRenaming)}
+          onDragStart={(event) => group.projectId && dragProject(event, group.projectId)}
+        >
           {isRenaming ? (
             <input
               className="kp-ag-ws-rename cc-input"
@@ -779,6 +828,18 @@ export function KeplerLeftSidebar({
                 <span>Rename</span>
               </button>
             )}
+            {folderActions && !isArchived && (
+              <MoveToFolder
+                folders={projectFolders}
+                projectId={group.projectId}
+                actions={folderActions}
+                onDone={() => setOpenMenuId(null)}
+                onNew={() => {
+                  setOpenMenuId(null);
+                  setNewFolder({ projectId: group.projectId });
+                }}
+              />
+            )}
             {onArchiveProject && (
               <button
                 type="button"
@@ -891,12 +952,25 @@ export function KeplerLeftSidebar({
           </div>
         )}
 
-        {/* Two things at the top: start talking, and see what waits for you. Everything else is below. */}
+        {/* First who you talk to, then a new chat and what waits for you. Everything else is below. */}
         <nav className="kp-nav-primary kp-ag-nav-clean" aria-label="Primary navigation">
+          {onOpenKepler && (
+            <button
+              type="button"
+              className={`kp-ag-nav-row ${overAll && isNavActive('mission_control') ? 'active' : ''}`}
+              onClick={onOpenKepler}
+              title="Kepler: one chat over every project"
+            >
+              <span className="kp-ag-nav-row-left">
+                <KeplerMarkSmall size={15} />
+                <span className="kp-ag-nav-row-label">Kepler</span>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="kp-ag-nav-row kp-ag-nav-new"
-            onClick={() => onStartNewMission(focusedProjectId ?? undefined)}
+            onClick={() => onStartNewMission(overAll ? undefined : (focusedProjectId ?? undefined))}
             title="New chat"
           >
             <span className="kp-ag-nav-row-left">
@@ -919,6 +993,17 @@ export function KeplerLeftSidebar({
                 {attentionCount}
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            className={`kp-ag-nav-row ${isNavActive('agents') ? 'active' : ''}`}
+            onClick={() => onNavigateView('agents', 'now')}
+            title="Agents: who is working and who waits for you"
+          >
+            <span className="kp-ag-nav-row-left">
+              <Bot size={15} aria-hidden="true" />
+              <span className="kp-ag-nav-row-label">Agents</span>
+            </span>
           </button>
         </nav>
 
@@ -960,6 +1045,20 @@ export function KeplerLeftSidebar({
                 <ChevronDown size={12} aria-hidden="true" />
               )}
             </button>
+            {folderActions && (
+              <button
+                type="button"
+                className="kp-ag-head-icon"
+                title="New folder"
+                aria-label="New folder"
+                onClick={() => {
+                  if (collapsedGroups.workspace) onToggleGroup('workspace');
+                  setNewFolder({});
+                }}
+              >
+                <FolderPlus size={14} aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               className="kp-ag-head-icon"
@@ -972,7 +1071,31 @@ export function KeplerLeftSidebar({
           </div>
 
           {!collapsedGroups.workspace && (
-            <div className="kp-ag-tree">
+            <div className="kp-ag-tree" {...(folderActions && dropZone((id) => void folderActions.place([id], null)))}>
+              {newFolder && folderActions && (
+                <NameLine
+                  label="Folder name"
+                  onDone={(name) => {
+                    setNewFolder(null);
+                    if (name) void folderActions.create(name, undefined, newFolder.projectId);
+                  }}
+                />
+              )}
+              {folderActions && tree.folders.map((node, index) => (
+                <FolderRow
+                  key={node.folder.id}
+                  node={node}
+                  beside={tree.folders.length}
+                  at={index}
+                  actions={folderActions}
+                  closed={closedFolders}
+                  onToggle={toggleFolder}
+                  menu={openMenuId}
+                  onMenu={setOpenMenuId}
+                  renderGroup={renderProjectGroup}
+                  forceOpen={sidebarFilter.trim() !== ''}
+                />
+              ))}
               {activeProjectGroups.length === 0 && archivedProjectGroups.length === 0 ? (
                 // The + above already adds a project; this row is only for a workspace with none.
                 <button
@@ -986,7 +1109,7 @@ export function KeplerLeftSidebar({
                   </span>
                 </button>
               ) : (
-                activeProjectGroups.map(renderProjectGroup)
+                (folderActions ? tree.loose : activeProjectGroups).map(renderProjectGroup)
               )}
               {archivedProjectGroups.length > 0 && (
                 // With no active project the archived ones are the only projects there are: show them.
@@ -1005,7 +1128,7 @@ export function KeplerLeftSidebar({
 
         {flatConversations.length > 0 && (
           <details className="kp-past-chats">
-            <summary>Chats without a project ({flatConversations.length})</summary>
+            <summary>Chats with Kepler ({flatConversations.length})</summary>
             <div className="kp-ag-tree">{flatConversations.slice(0, 30).map((item) => renderConversationRow(item, 'list'))}</div>
           </details>
         )}

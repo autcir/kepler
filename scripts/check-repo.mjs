@@ -12,13 +12,15 @@ const root = resolve(import.meta.dirname, '..');
 const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
 
 // Translations of the interface, generated and vendored files, and binaries.
-const SKIP = /(^|\/)(i18n|locales|vendor|affectui|node_modules|markdownFixtures)\/|lock\.yaml$|\.lock$|\.(png|jpe?g|gif|ico|woff2?|mp4|m4a|pdf|bin|svg|html|icns|webp)$/;
+const SKIP = /(^|\/)(i18n|locales|vendor|affectui|node_modules|markdownFixtures)\/|^landing\/src\/scene\/orrery\.js$|lock\.yaml$|\.lock$|\.(png|jpe?g|gif|ico|woff2?|mp4|m4a|pdf|bin|svg|html|icns|webp)$/;
 // Code that reads Italian on purpose, because users write it: time expressions and search stop words.
 const MULTILINGUAL = new Set([
   'crates/control-plane/src/brain/phase9.rs',
   // TeamSwarm prints its state with Italian field names; the reader has to spell them.
   'desktop/src/renderer/src/command-center/teamSwarm.ts',
   'desktop/src/renderer/src/command-center/teamSwarm.test.ts',
+  // The level written after /permissions, in either language of the app.
+  'desktop/src/shared/permission.ts',
   'scripts/check-repo.mjs',
 ]);
 

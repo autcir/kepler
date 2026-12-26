@@ -1,6 +1,8 @@
 // The chat composer: where the work runs on top, what is typed in the middle, and below it the
 // pills that decide who answers and how much it may do by itself. Every choice here reaches the engine.
 import { enterSends } from '../enterSends';
+import { asMessage, searchLibrary } from '../librarySearch';
+import type { LibraryEntry } from '../../../../shared/library';
 import {
   lazy,
   Suspense,
@@ -43,7 +45,6 @@ import {
   Terminal,
   Workflow,
   X,
-  Zap,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -58,6 +59,10 @@ import type {
   Repository,
 } from '../../../../shared/commandCenter';
 import { AttachmentChip } from '../components/AttachmentChip';
+import { ConfirmDialog } from '../components/UiStates';
+import { LevelMark, PermissionMenu, useLevelText } from '../components/composer/PermissionMenu';
+import { FIXED_LIMITS, permissionCommand, type PermissionLevel } from '../../../../shared/permission';
+import type { PermissionChoice } from '../permissionLevel';
 import { fitFiles } from '../attachmentFiles';
 import { ComposerMenu, MenuItem } from '../components/composer/ComposerMenu';
 import { activeModel, CliMenu, effortLabel } from '../components/composer/ModelMenu';
@@ -79,10 +84,7 @@ import '../components/composer/composer.css';
 
 /** `planning` asks the Orchestrator; `fast` hands the prompt to one agent CLI in its own worktree. */
 export type ComposerMode = 'planning' | 'fast';
-/** `review` waits for a click before orders start; `turbo` starts the valid ones at once. */
-export type ComposerAutonomy = 'review' | 'turbo';
-
-type MenuKind = 'add' | 'machine' | 'project' | 'where' | 'model' | 'autonomy';
+type MenuKind = 'add' | 'machine' | 'project' | 'where' | 'model' | 'permission';
 
 const ICON_SM = 12;
 const ICON_MD = 14;
@@ -95,8 +97,9 @@ interface Props {
   canManage: boolean;
   composerMode: ComposerMode;
   onChangeMode: (mode: ComposerMode) => void;
-  autonomy: ComposerAutonomy;
-  onChangeAutonomy: (autonomy: ComposerAutonomy) => void;
+  permission: PermissionChoice;
+  /** The conversation has a first message already. */
+  begun: boolean;
   selectedModelId: string;
   onChangeModelId: (modelId: string) => void;
   effort: string;
@@ -112,7 +115,8 @@ interface Props {
   onChangeMachineId: (machineId: string) => void;
   projects: Project[];
   projectId: string;
-  onSelectProject: (projectId: string) => void;
+  /** `null` is every project: the chat with Kepler. */
+  onSelectProject: (projectId: string | null) => void;
   onOpenFolder?: (path: string) => void;
   selectedVerticalId: string;
   onChangeVerticalId: (verticalId: string) => void;
@@ -136,6 +140,7 @@ interface Props {
   onOpenModelSettings?: () => void;
   onOpenRepoStudy?: () => void;
   onOpenBrowser?: (url?: string) => void;
+  onToast: (message: string) => void;
 }
 
 export function AntigravityComposer({
@@ -145,8 +150,8 @@ export function AntigravityComposer({
   canManage,
   composerMode,
   onChangeMode,
-  autonomy,
-  onChangeAutonomy,
+  permission,
+  begun,
   selectedModelId,
   onChangeModelId,
   effort,
@@ -180,6 +185,7 @@ export function AntigravityComposer({
   readAloud,
   onSpawnSquad,
   onProbeCapabilities,
+  onToast,
   onOpenMandateForm,
   onOpenAgentStudio,
   onOpenModelSettings,
@@ -220,6 +226,33 @@ export function AntigravityComposer({
     'aria-expanded': menu?.kind === kind,
     onClick: (event: { currentTarget: HTMLElement }) => toggle(kind, event.currentTarget),
   });
+
+  const permissionPill = useRef<HTMLButtonElement | null>(null);
+  const [confirmFree, setConfirmFree] = useState(false);
+  const keepBrakes = useCallback(() => setConfirmFree(false), []);
+  const levelText = useLevelText(permission);
+  const [levelName, levelTime] = levelText.split(' · ');
+  const chooseLevel = (level: PermissionLevel): void => {
+    if (level === 'free') setConfirmFree(true);
+    else void permission.choose(level);
+  };
+  const showLevels = (): void => {
+    if (permissionPill.current) setMenu({ kind: 'permission', anchor: permissionPill.current });
+    else onToast('A command line of its own has its own permissions.');
+  };
+  /** A choice of level is not a message: nothing is sent. */
+  const send = (): void => {
+    const command = permissionCommand(dockPrompt);
+    if (!command) {
+      void onSubmit();
+      return;
+    }
+    onChangePrompt('');
+    if (command.unknown) onToast('Choose watch, ask, act or free.');
+    if (!command.level) showLevels();
+    else if (!permission.permission?.choices.includes(command.level)) showLevels();
+    else chooseLevel(command.level);
+  };
 
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [dismissedTrigger, setDismissedTrigger] = useState<string | null>(null);
@@ -552,7 +585,7 @@ export function AntigravityComposer({
     }
   };
 
-  const answeringId = answeringModelId(selectedModelId, dockCliId, projectId);
+  const answeringId = answeringModelId(selectedModelId, dockCliId, projectId || 'all');
   const model = activeModel(options, answeringId);
   const modelEfforts = (() => {
     const decoded = decodeChatModel(answeringId);
@@ -562,9 +595,6 @@ export function AntigravityComposer({
   const project = projects.find((p) => p.id === projectId);
   const machine = machines.find((m) => m.id === machineId);
   const cli = herdrCatalog.find((c) => c.id === dockCliId);
-  // Orders can only start by themselves in a project that has a folder to work on.
-  const canTurbo = repositories.some((r) => r.projectId === projectId && r.localPath);
-  const turbo = autonomy === 'turbo' && canTurbo;
 
   // The name read aloud starts with what is written on the button, as WCAG 2.5.3 asks.
   const modelPillName = `Model: ${
@@ -578,11 +608,21 @@ export function AntigravityComposer({
   const trigger = useMemo(() => detectComposerTrigger(dockPrompt), [dockPrompt]);
   const triggerSignature = trigger ? `${trigger.kind}:${trigger.startIndex}:${trigger.query}` : null;
 
-  const slashItems = useMemo(() => {
+  // The skills and the prompts of the machine, read each time the menu opens: the files change outside too.
+  const [library, setLibrary] = useState<LibraryEntry[]>([]);
+  const slashOpen = trigger?.kind === '/';
+  useEffect(() => {
+    if (slashOpen) api.library().then((found) => setLibrary(found.entries), () => setLibrary([]));
+  }, [slashOpen]);
+  const slashItems = useMemo((): Array<SlashWorkflowItem | LibraryEntry> => {
     if (trigger?.kind !== '/') return [];
     // `/swarm` belongs to the local engine: the Orchestrator would only read it as text.
-    return filterSlashWorkflows(trigger.query).filter((w) => w.command !== '/swarm').slice(0, 12);
-  }, [trigger]);
+    const first = dockPrompt.slice(0, trigger.startIndex).trim() === '';
+    const own = first ? filterSlashWorkflows(trigger.query).filter((w) => w.command !== '/swarm').slice(0, trigger.query ? 4 : 12) : [];
+    const found = searchLibrary(library, trigger.query);
+    // Whoever types a name wants what carries it; with nothing typed the whole library is there to scroll.
+    return trigger.query ? [...own, ...found.slice(0, 12)] : [...found, ...own];
+  }, [trigger, library, dockPrompt]);
 
   const activeSlashMode = useMemo<null | { kind: 'browser' | 'btw'; title: string; subtitle: string }>(() => {
     const trimmed = dockPrompt.trim();
@@ -632,9 +672,26 @@ export function AntigravityComposer({
     setHighlightIdx(0);
   }, [triggerSignature]);
 
-  const applySlashWorkflow = (wf: SlashWorkflowItem) => {
+  // The arrows walk a list longer than its box.
+  const optionsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    optionsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [highlightIdx, autocompleteVisible]);
+
+  const applySlashWorkflow = (wf: SlashWorkflowItem | LibraryEntry) => {
     setDismissedTrigger(null);
     setMenu(null);
+    if ('kind' in wf) {
+      const before = trigger ? dockPrompt.slice(0, trigger.startIndex) : '';
+      void api.libraryEntry(wf.kind, wf.id).then(
+        (entry) => {
+          onChangePrompt(before + asMessage(entry.kind, entry.id, entry.text));
+          textareaRef.current?.focus();
+        },
+        (cause) => onToast(cause instanceof Error ? cause.message : 'It did not open.'),
+      );
+      return;
+    }
     if (wf.mode === 'action') {
       if (wf.actionId === 'btw') {
         onChangePrompt('/btw ');
@@ -645,6 +702,7 @@ export function AntigravityComposer({
       if (wf.actionId === 'spawn_squad') void onSpawnSquad();
       else if (wf.actionId === 'probe') void onProbeCapabilities();
       else if (wf.actionId === 'mandate') onOpenMandateForm();
+      else if (wf.actionId === 'permission') showLevels();
       else if (wf.actionId === 'open_browser') onOpenBrowser?.();
       return;
     }
@@ -707,7 +765,7 @@ export function AntigravityComposer({
     if (enterSends(e, window.matchMedia('(pointer: coarse)').matches)) {
       e.preventDefault();
       if (!busy && canManage && dockPrompt.trim()) {
-        void onSubmit();
+        send();
       }
     }
   };
@@ -715,7 +773,7 @@ export function AntigravityComposer({
   const handleFormSubmit = (e: FormEvent) => {
     e.preventDefault();
     setMenu(null);
-    void onSubmit();
+    send();
   };
 
   return (
@@ -733,20 +791,21 @@ export function AntigravityComposer({
       {/* Live / Slash Workflow or @ Mention Autocomplete Menu */}
       {autocompleteVisible && trigger && (
         <div
+          ref={optionsRef}
           className="ag-autocomplete"
           role="listbox"
           aria-label={trigger.kind === '/' ? 'Slash workflows' : 'Context mentions'}
         >
           <div className="ag-autocomplete-head">
             <span>
-              {trigger.kind === '/' ? 'Slash Workflows' : 'Mention a repo, agent or CLI'}
+              {trigger.kind === '/' ? (library.length > 0 ? 'Actions, skills and prompts: type to search' : 'Actions') : 'Mention a repo, agent or CLI'}
             </span>
             <span className="cc-mono">↑↓ · Enter · Esc</span>
           </div>
           {trigger.kind === '/'
             ? slashItems.map((wf, idx) => (
                 <button
-                  key={wf.command}
+                  key={'kind' in wf ? `${wf.kind}:${wf.id}` : wf.command}
                   type="button"
                   role="option"
                   aria-selected={idx === highlightIdx}
@@ -758,8 +817,8 @@ export function AntigravityComposer({
                   }}
                 >
                   <div className="ag-autocomplete-main">
-                    <span className="ag-autocomplete-cmd">{wf.command}</span>
-                    <span className="ag-autocomplete-title">{wf.title}</span>
+                    <span className="ag-autocomplete-cmd">{'kind' in wf ? `/${wf.id}` : wf.command}</span>
+                    <span className="ag-autocomplete-title">{'kind' in wf ? (wf.kind === 'skill' ? 'Skill' : 'Prompt') : wf.title}</span>
                   </div>
                   <div className="ag-autocomplete-desc">{wf.description}</div>
                 </button>
@@ -832,6 +891,7 @@ export function AntigravityComposer({
             </div>
           ) : (
             <div className="kp-cm-scroll">
+              <MenuItem icon={<LayoutGrid size={ICON_MD} />} label="All projects" checked={!projectId} onClick={() => { onSelectProject(null); closeMenu(); }} />
               {[...projects].sort((a, b) => a.name.localeCompare(b.name)).map((p) => (
                 <MenuItem key={p.id} icon={<Folder size={ICON_MD} />} label={p.name} checked={p.id === projectId} onClick={() => { onSelectProject(p.id); closeMenu(); }} />
               ))}
@@ -865,20 +925,19 @@ export function AntigravityComposer({
       {menu?.kind === 'model' && single && (
         <CliMenu anchor={menu.anchor} onClose={closeMenu} catalog={herdrCatalog} cliId={dockCliId} onCli={(id) => { onChangeCliId(id); onChangeCliModel(''); }} model={cliModel} onModel={onChangeCliModel} effort={effort} onEffort={onChangeEffort} />
       )}
-      {menu?.kind === 'autonomy' && (
-        <ComposerMenu anchor={menu.anchor} label="Autonomy" onClose={closeMenu}>
-          <div className="kp-cm-head">Autonomy</div>
-          <MenuItem icon={<Shield size={ICON_MD} />} label="Review first" detail="Orders wait for your click, unless you ask to start them" checked={!turbo} onClick={() => { onChangeAutonomy('review'); closeMenu(); }} />
-          <MenuItem
-            icon={<Zap size={ICON_MD} />}
-            label="Turbo"
-            detail={canTurbo ? 'Valid orders start at once. Changes to Kepler itself still ask.' : 'Needs a project with a folder'}
-            disabled={!canTurbo}
-            checked={turbo}
-            onClick={() => { onChangeAutonomy('turbo'); closeMenu(); }}
-          />
-        </ComposerMenu>
+      {menu?.kind === 'permission' && (
+        <PermissionMenu anchor={menu.anchor} choice={permission} begun={begun} onClose={closeMenu} onChoose={chooseLevel} />
       )}
+      <ConfirmDialog
+        open={confirmFree}
+        title="No brakes in this conversation?"
+        description="For 8 hours Kepler goes on here without asking, merges included. Then it returns to the level it has now."
+        details={FIXED_LIMITS}
+        confirmLabel="Take the brakes off"
+        tone="danger"
+        onCancel={keepBrakes}
+        onConfirm={() => { setConfirmFree(false); void permission.choose('free', true); }}
+      />
 
       <div className="kp-composer-context">
         <button {...pill('machine')} className="kp-pill" aria-label={`Where it runs: ${single && machine ? machine.label : 'This Computer'}`}>
@@ -886,16 +945,16 @@ export function AntigravityComposer({
           <span>{single && machine ? machine.label : 'This Computer'}</span>
           <ChevronDown size={ICON_SM} aria-hidden="true" />
         </button>
-        <button {...pill('project')} className="kp-pill" aria-label={`Project: ${project?.name ?? 'No project'}`}>
+        <button {...pill('project')} className="kp-pill" aria-label={`Project: ${project?.name ?? 'All projects'}`}>
           <Folder size={ICON_MD} aria-hidden="true" />
-          <span>{project?.name ?? 'No project'}</span>
+          <span>{project?.name ?? 'All projects'}</span>
           <ChevronDown size={ICON_SM} aria-hidden="true" />
         </button>
       </div>
 
       <div className="kp-composer-input">
       {attachments.length > 0 && (
-        <div className="kp-ag-attach-row" style={{ padding: '0 4px 6px' }}>
+        <div className="kp-ag-attach-row" style={{ padding: '0 4px 8px' }}>
           {attachments.map((att, idx) => (
             <AttachmentChip key={`${att.name}-${idx}`} attachment={att} onRemove={() => onChangeAttachments?.(attachments.filter((_, i) => i !== idx))} />
           ))}
@@ -992,9 +1051,9 @@ export function AntigravityComposer({
         <span className="kp-composer-space" />
 
         {!single && (
-          <button {...pill('autonomy')} className={`kp-pill${turbo ? ' is-turbo' : ''}`} aria-label={`Autonomy: ${turbo ? 'Turbo' : 'Review'}`}>
-            {turbo ? <Zap size={ICON_MD} aria-hidden="true" /> : <Shield size={ICON_MD} aria-hidden="true" />}
-            <span>{turbo ? 'Turbo' : 'Review'}</span>
+          <button {...pill('permission')} ref={permissionPill} className={`kp-pill${permission.level === 'free' ? ' is-free' : ''}`} aria-label={`Permissions: ${levelText}`}>
+            {permission.level ? <LevelMark level={permission.level} /> : <Shield size={ICON_MD} aria-hidden="true" />}
+            <span>{levelName}{levelTime && <i className="kp-pill-time"> · {levelTime}</i>}</span>
             <ChevronDown size={ICON_SM} aria-hidden="true" />
           </button>
         )}

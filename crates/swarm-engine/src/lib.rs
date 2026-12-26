@@ -8,6 +8,7 @@ pub mod build_host;
 pub mod cost;
 mod countercheck;
 pub mod engine;
+pub mod fence;
 pub mod output;
 mod owner;
 pub mod plan;

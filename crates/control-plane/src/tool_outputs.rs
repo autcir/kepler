@@ -399,6 +399,7 @@ pub struct ControlPlaneOutputSink {
     run_id: Uuid,
     task_ids: Arc<BTreeMap<String, Uuid>>,
     default_task_id: Option<Uuid>,
+    screens: crate::orchestrator::screen::Screens,
 }
 
 impl fmt::Debug for ControlPlaneOutputSink {
@@ -429,18 +430,35 @@ impl ControlPlaneOutputSink {
             run_id,
             task_ids: Arc::new(task_ids),
             default_task_id,
+            screens: Default::default(),
         }
+    }
+
+    /// Notes here which session works on a task, so the owner can look at it.
+    pub fn with_screens(mut self, screens: crate::orchestrator::screen::Screens) -> Self {
+        self.screens = screens;
+        self
+    }
+
+    fn task(&self, plan_id: &str) -> Option<Uuid> {
+        self.task_ids.get(plan_id).copied().or(self.default_task_id)
     }
 }
 
 impl OutputSink for ControlPlaneOutputSink {
+    fn known_as(&self, task_id: &str) -> Option<String> {
+        self.task(task_id).map(|task| task.to_string())
+    }
+
+    fn started(&self, task_id: &str, session: Uuid) {
+        if let Some(task) = self.task(task_id) {
+            self.screens.put(task, session);
+        }
+    }
+
     fn store<'a>(&'a self, record: OutputRecord) -> OutputSinkFuture<'a> {
         Box::pin(async move {
-            let task_id = self
-                .task_ids
-                .get(&record.task_id)
-                .copied()
-                .or(self.default_task_id);
+            let task_id = self.task(&record.task_id);
             let created = self
                 .store
                 .create(NewToolOutput {

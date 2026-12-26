@@ -1,8 +1,7 @@
 //! Changes the Orchestrator makes for the owner from a chat turn, run by the server.
 //!
-//! The first set of chat actions (notes, cards, goals, teams) is run by the window that shows the
-//! answer. That does nothing for a client without a window: `kepler voice`, the desk widget, a script.
-//! The actions here run on the server, with the permissions of the person who sent the turn, so every
+//! What only a window can do (a theme, a page, a drawing) is run by the window that shows the answer.
+//! Everything here, with the changes to projects, teams, notes and cards (`changes.rs`), runs on the server, with the permissions of the person who sent the turn, so every
 //! client gets the same result.
 //!
 //! Two kinds exist. `stop_workers` runs at once, because the owner asked for it in the message. The
@@ -23,7 +22,7 @@ use serde_json::{json, Value};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::store;
+use super::{changes::Change, store};
 use crate::api::auth::require_auth;
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -61,6 +60,8 @@ pub struct Asker {
     pub lead: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Where the owner asked: the outcome is told there.
+    pub conversation: Option<String>,
 }
 
 /// An action the server runs. Any other `ACTION:` line is left for the window.
@@ -120,6 +121,10 @@ pub enum ServerAction {
     SessionStop {
         session: String,
     },
+    /// The changes of this answer to projects, teams, notes, goals and cards, in the order it wrote them.
+    AppChanges {
+        changes: Vec<Change>,
+    },
 }
 
 impl ServerAction {
@@ -134,6 +139,7 @@ impl ServerAction {
                 | Self::SessionRead { .. }
                 | Self::SessionKey { .. }
                 | Self::SessionStop { .. }
+                | Self::AppChanges { .. }
         )
     }
 
@@ -164,6 +170,16 @@ impl ServerAction {
             Self::SessionRead { session } => format!("Read the terminal {session}"),
             Self::SessionKey { session, key } => format!("Press {key} in the terminal {session}"),
             Self::SessionStop { session } => format!("Close the terminal {session}"),
+            Self::AppChanges { changes } => super::changes::title(changes),
+        }
+    }
+
+    /// What does not fit in one line and the owner has to read before saying yes.
+    pub fn detail(&self) -> String {
+        match self {
+            Self::AskOwner { text, .. } => text.clone(),
+            Self::AppChanges { changes } => super::changes::detail(changes),
+            _ => String::new(),
         }
     }
 }
@@ -180,7 +196,8 @@ pub fn fenced_actions(answer: &str) -> Vec<ServerAction> {
 }
 
 fn actions_in(answer: &str, in_fence: bool) -> Vec<ServerAction> {
-    let mut actions = Vec::new();
+    let mut actions: Vec<ServerAction> = Vec::new();
+    let mut read = 0;
     let mut fenced = false;
     for line in answer.lines() {
         let line = line.trim_start();
@@ -199,10 +216,20 @@ fn actions_in(answer: &str, in_fence: bool) -> Vec<ServerAction> {
         let Some(json) = line.strip_prefix("ACTION:") else {
             continue;
         };
-        if let Ok(action) = serde_json::from_str::<ServerAction>(json.trim()) {
-            if actions.len() < MAX_ACTIONS {
-                actions.push(action);
+        if read == MAX_ACTIONS {
+            break;
+        }
+        if let Ok(change) = serde_json::from_str::<Change>(json.trim()) {
+            read += 1;
+            match actions.last_mut() {
+                Some(ServerAction::AppChanges { changes }) => changes.push(change),
+                _ => actions.push(ServerAction::AppChanges {
+                    changes: vec![change],
+                }),
             }
+        } else if let Ok(action) = serde_json::from_str::<ServerAction>(json.trim()) {
+            read += 1;
+            actions.push(action);
         }
     }
     actions
@@ -226,7 +253,7 @@ pub async fn run_action(
                 asker,
                 project_id,
                 project,
-                &format!("From the Orchestrator: {}", text.trim()),
+                &format!("From Kepler: {}", text.trim()),
             )
             .await
         }
@@ -260,6 +287,9 @@ pub async fn run_action(
                 check(response).await?;
             }
             Ok(format!("Stopped {} run(s) in {project}.", live.len()))
+        }
+        ServerAction::AppChanges { changes } => {
+            super::changes::run(state, headers, organization_id, changes).await
         }
         // Answered in `confirm`, which knows the project and gives the lead the answer.
         ServerAction::AskOwner { .. } => Err("Only the owner answers this.".into()),
@@ -587,7 +617,7 @@ pub async fn list_pending_actions(
             turn_id: row.turn_id,
             index: row.payload["index"].as_i64().unwrap_or_default(),
             title: text(&row.payload["description"]),
-            detail: text(&row.payload["action"]["text"]),
+            detail: text(&row.payload["detail"]),
             project_id: row.project_id,
             conversation_id: row.conversation_id,
             created_at: row.created_at,
@@ -635,9 +665,49 @@ pub async fn confirm_action(
     Json(payload): Json<ActionDecision>,
 ) -> Response {
     match confirm(&state, &headers, turn_id, index, &payload.decision).await {
-        Ok(outcome) => Json(outcome).into_response(),
+        Ok(outcome) => {
+            // The owner read the project and what its lead has to do in one answer, and said one yes.
+            let decision = if outcome.ok {
+                payload.decision.as_str()
+            } else {
+                "cancel"
+            };
+            for next in told_after(&state, turn_id, index).await {
+                if let Err((_, error)) = confirm(&state, &headers, turn_id, next, decision).await {
+                    tracing::warn!(%error, %turn_id, "the lead was not told after its project was made");
+                }
+            }
+            Json(outcome).into_response()
+        }
         Err((status, message)) => (status, Json(json!({ "error": message }))).into_response(),
     }
+}
+
+/// The requests to a lead that waited for the changes at `index`, in the order they were written.
+async fn told_after(state: &AppState, turn_id: Uuid, index: usize) -> Vec<usize> {
+    let events = match store::list_events(&state.db, turn_id).await {
+        Ok(events) => events,
+        Err(error) => {
+            tracing::warn!(%error, %turn_id, "what waited for a change was not read");
+            return Vec::new();
+        }
+    };
+    let at = |event: &super::TurnEvent| event.payload["index"].as_u64().map(|at| at as usize);
+    let is = |event: &super::TurnEvent, what: &str| {
+        event.kind == "action_pending" && event.payload["action"]["do"] == what
+    };
+    if !events
+        .iter()
+        .any(|event| is(event, "app_changes") && at(event) == Some(index))
+    {
+        return Vec::new();
+    }
+    events
+        .iter()
+        .filter(|event| is(event, "tell_lead"))
+        .filter_map(at)
+        .filter(|next| *next > index)
+        .collect()
 }
 
 async fn confirm(
@@ -725,6 +795,7 @@ async fn confirm(
             lead: false,
             model: pending.payload["model"].as_str().map(str::to_string),
             effort: pending.payload["effort"].as_str().map(str::to_string),
+            conversation: None,
         };
         let answer = if yes { "yes" } else { "no" };
         super::lead::tell(
@@ -744,7 +815,20 @@ async fn confirm(
     } else if decision == "cancel" {
         (true, format!("Dropped: {}.", action.describe()))
     } else {
-        match run_action(state, headers, context.organization.id, None, &action).await {
+        let conversation: Option<String> =
+            sqlx::query_scalar("SELECT conversation_id FROM orchestrator_turns WHERE id = $1")
+                .bind(turn.id)
+                .fetch_one(&state.db)
+                .await
+                .map_err(|error| internal(&error))?;
+        let asker = Asker {
+            lead: pending.payload["lead"].as_bool().unwrap_or(false),
+            model: pending.payload["model"].as_str().map(str::to_string),
+            effort: pending.payload["effort"].as_str().map(str::to_string),
+            conversation,
+        };
+        let organization = context.organization.id;
+        match run_action(state, headers, organization, Some(&asker), &action).await {
             Ok(message) => (true, message),
             Err(message) => (false, message),
         }
@@ -799,7 +883,7 @@ mod tests {
         let answer = "Done.\n\
             ACTION: {\"do\":\"stop_workers\",\"project\":\"Alpha\"}\n\
             - `ACTION: {\"do\":\"merge_branch\",\"project\":\"Alpha\",\"branch\":\"work/ab/task-x\"}`\n\
-            ACTION: {\"do\":\"add_goal\",\"project\":\"Alpha\",\"title\":\"Ship\"}\n\
+            ACTION: {\"do\":\"set_theme\",\"theme\":\"dark\"}\n\
             ACTION: {\"do\":\"approve\",\"title\":\"Deploy\"}";
         assert_eq!(
             read_actions(answer),
@@ -815,6 +899,25 @@ mod tests {
                     title: "Deploy".into()
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn the_changes_of_an_answer_are_one_action_in_their_order() {
+        let answer = "ACTION: {\"do\":\"create_project\",\"name\":\"Shop\"}\n\
+            ACTION: {\"do\":\"add_note\",\"project\":\"Shop\",\"for\":\"project\",\"title\":\"Goal\",\"text\":\"Sell shoes\"}\n\
+            ACTION: {\"do\":\"stop_workers\",\"project\":\"Alpha\"}\n\
+            ACTION: {\"do\":\"add_task\",\"project\":\"Shop\",\"title\":\"Cart\"}";
+        let actions = read_actions(answer);
+        assert_eq!(actions.len(), 3);
+        assert_eq!(actions[0].describe(), "Make 2 changes");
+        assert!(actions[0].detail().contains("Sell shoes"));
+        assert!(actions[0].detail().contains("Create the project Shop"));
+        assert_eq!(actions[2].describe(), "Card in Shop: “Cart”");
+        let kept = serde_json::to_value(&actions[0]).expect("kept");
+        assert_eq!(
+            serde_json::from_value::<ServerAction>(kept).expect("read again"),
+            actions[0]
         );
     }
 

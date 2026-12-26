@@ -43,7 +43,9 @@ async fn a_lead_corrects_an_order_written_outside_a_block() {
         &["init", "-q", "--bare", "-b", "dev", "origin.git"],
     );
     git(&work, &["init", "-q", "-b", "dev"]);
-    git(&work, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    std::fs::write(work.join("seen.py"), "").expect("file");
+    git(&work, &["add", "seen.py"]);
+    git(&work, &["commit", "-q", "-m", "start"]);
     git(
         &work,
         &["remote", "add", "origin", &origin.to_string_lossy()],
@@ -71,6 +73,8 @@ async fn a_lead_corrects_an_order_written_outside_a_block() {
     .expect("cli");
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).expect("mode");
     std::env::set_var("KEPLER_CLAUDE_BIN", &cli);
+    // The CLI here is a script of this test. The fence has its own test, in the tool server.
+    std::env::set_var("KEPLER_WORKER_FENCE", "off");
     std::env::set_var("KEPLER_ALLOW_HOST_WORKSPACE", "true");
     std::env::set_var("KEPLER_AGENT_COPY_ROOT", folder.join("copies"));
     std::env::set_var("KEPLER_WORKTREE_ROOT", folder.join("worktrees"));
@@ -132,6 +136,19 @@ async fn a_lead_corrects_an_order_written_outside_a_block() {
     .execute(&state.db)
     .await
     .expect("repository");
+
+    // Nobody indexed this folder: its files reach the model all the same.
+    let id: Uuid = project.parse().expect("id");
+    let known = kepler_control_plane::orchestrator::chat::context::load(&state.db, id, "greet");
+    let known = known.await.expect("the attached folder was not read");
+    assert!(known.contains("seen.py"), "{known}");
+
+    // Only who set the server up starts from here, and in this database it can be another account.
+    let level = http
+        .put(format!("{url}/api/v1/orchestrator/permission"))
+        .bearer_auth(&token)
+        .json(&json!({ "level": "act" }));
+    assert!(level.send().await.expect("level").status().is_success());
 
     // The conversation with the lead has the id of the project.
     let body = json!({

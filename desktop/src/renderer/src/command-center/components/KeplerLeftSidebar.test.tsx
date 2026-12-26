@@ -61,7 +61,41 @@ const render = (over: Partial<KeplerLeftSidebarProps> = {}): string =>
   renderToStaticMarkup(createElement(KeplerLeftSidebar, props(over)));
 
 describe('left sidebar', () => {
-  it('opens with two entries only: a new chat and the Inbox', () => {
+  it('puts Kepler first, lit while its chat over every project is open', () => {
+    for (const open of [true, false]) {
+      const html = render({ open, onOpenKepler: noop, overAll: true });
+      const at = html.indexOf('one chat over every project');
+      expect(at).toBeGreaterThan(0);
+      expect(at).toBeLessThan(html.indexOf('title="New chat"'));
+      expect(html.slice(html.lastIndexOf('<button', at), at)).toContain('active');
+      const elsewhere = render({ open, onOpenKepler: noop, overAll: false });
+      const there = elsewhere.indexOf('one chat over every project');
+      expect(elsewhere.slice(elsewhere.lastIndexOf('<button', there), there)).not.toContain('active');
+    }
+  });
+
+  it('begins a new chat with Kepler from the chat with Kepler, and in the project from a project', () => {
+    const begin = (overAll: boolean): unknown => {
+      const started: unknown[] = [];
+      const walk = (node: unknown): void => {
+        if (Array.isArray(node)) return node.forEach(walk);
+        const element = node as { props?: { title?: string; onClick?: () => void; children?: unknown } } | null;
+        if (!element?.props) return;
+        if (element.props.title === 'New chat') element.props.onClick?.();
+        walk(element.props.children);
+      };
+      const Probe = (): null => {
+        walk(KeplerLeftSidebar(props({ overAll, focusedProjectId: 'p1', onStartNewMission: (id) => void started.push(id) })));
+        return null;
+      };
+      renderToStaticMarkup(createElement(Probe));
+      return started;
+    };
+    expect(begin(true)).toEqual([undefined]);
+    expect(begin(false)).toEqual(['p1']);
+  });
+
+  it('opens with a new chat and the Inbox, and no other place', () => {
     const html = render();
     const start = html.indexOf('<nav class="kp-nav-primary kp-ag-nav-clean"');
     const nav = html.slice(start, html.indexOf('</nav>', start));
@@ -123,5 +157,23 @@ describe('left sidebar', () => {
     expect(under).toContain('Show all 4');
     expect(html).toContain('kp-places');
     expect(render({ ...over, agentPlaces: { limit: 3, busy: 0, working: [], waiting: [] } })).not.toContain('kp-places');
+  });
+
+  it('shows a project inside its folder, and every project when folders are not there', () => {
+    const project = (id: string, name: string) => ({ id, name, status: 'active' });
+    const group = (id: string, name: string) => ({ id: `project:${id}`, name, projectId: id, missions: [] });
+    const over = {
+      projects: [project('p1', 'Alpha'), project('p2', 'Beta')],
+      workspaceGroups: [group('p1', 'Alpha'), group('p2', 'Beta')],
+      projectFolders: [{ id: 'f1', name: 'Games', parentId: null, position: 0, projectIds: ['p2'] }],
+    } as unknown as Partial<KeplerLeftSidebarProps>;
+    const html = render({ ...over, folderActions: {} as KeplerLeftSidebarProps['folderActions'] });
+    const at = (word: string): number => html.indexOf(`>${word}<`);
+    expect(at('Games')).toBeGreaterThan(0);
+    expect(at('Beta')).toBeGreaterThan(at('Games'));
+    expect(at('Alpha')).toBeGreaterThan(at('Beta'));
+    const without = render(over);
+    expect(without).not.toContain('>Games<');
+    expect(without).toContain('>Beta<');
   });
 });

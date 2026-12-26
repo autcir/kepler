@@ -114,13 +114,15 @@ async fn a_request_about_two_projects_reaches_both_leads() {
     std::fs::write(
         &cli,
         format!(
-            "#!/bin/sh\ncd '{}'\nasked=$(cat)\ncase \"$asked\" in\n*'From the owner'*) kind=plain;;\n*'From the Orchestrator'*) kind=lead;;\n*'How is it going'*) kind=plain;;\n*) kind=both;;\nesac\nfor given in \"$@\"; do [ \"$before\" = --system-prompt-file ] && cp \"$given\" \"told-$kind\"; before=$given; done\ncat \"$kind\"\n",
+            "#!/bin/sh\ncd '{}'\nasked=$(cat)\ncase \"$asked\" in\n*'From the owner'*) kind=plain;;\n*'From Kepler'*) kind=lead;;\n*'How is it going'*) kind=plain;;\n*) kind=both;;\nesac\nfor given in \"$@\"; do [ \"$before\" = --system-prompt-file ] && cp \"$given\" \"told-$kind\"; before=$given; done\ncat \"$kind\"\n",
             folder.display()
         ),
     )
     .expect("cli");
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).expect("mode");
     std::env::set_var("KEPLER_CLAUDE_BIN", &cli);
+    // The CLI here is a script of this test. The fence has its own test, in the tool server.
+    std::env::set_var("KEPLER_WORKER_FENCE", "off");
 
     let state = AppState::new(&database_url).await.expect("database");
     let router = api::router(state.clone()).with_state(state.clone());
@@ -179,8 +181,8 @@ async fn a_request_about_two_projects_reaches_both_leads() {
     let first = server.finished(&alpha).await;
     let second = server.finished(&beta).await;
     let said = |turns: &[Value]| turns[0]["content"].as_str().expect("content").to_string();
-    assert_eq!(said(&first), "From the Orchestrator: Fix the login");
-    assert_eq!(said(&second), "From the Orchestrator: Update the prices");
+    assert_eq!(said(&first), "From Kepler: Fix the login");
+    assert_eq!(said(&second), "From Kepler: Update the prices");
     let cards = server.finished(&session).await[1]["artifacts"].clone();
     let states: Vec<&Value> = cards
         .as_array()
@@ -195,6 +197,29 @@ async fn a_request_about_two_projects_reaches_both_leads() {
     let card = first[1]["artifacts"][0].clone();
     assert_eq!(card["actionState"], "failed", "{card}");
     assert_eq!(second.len(), 2, "{second:?}");
+
+    // Both answers come back where the owner asked, without the actions of the leads.
+    let told = async {
+        loop {
+            let turns = server.turns(&session).await;
+            if turns.len() == 4 {
+                break turns;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let told = tokio::time::timeout(Duration::from_secs(10), told).await;
+    let told = told.expect("the outcome of both leads");
+    let mut heard: Vec<&str> = told[2..]
+        .iter()
+        .inspect(|turn| assert_eq!(turn["state"], "done", "{turn}"))
+        .filter_map(|turn| turn["content"].as_str())
+        .collect();
+    heard.sort_unstable();
+    assert_eq!(
+        heard,
+        ["Alpha", "Beta"].map(|name| format!("**{name}** \n\nLogin fixed, tests pass."))
+    );
 
     // What the two leads ask is in one list, and the answer of the owner reaches the right one.
     let pending = "/api/v1/orchestrator/pending-actions";

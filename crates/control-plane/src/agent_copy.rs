@@ -56,6 +56,29 @@ pub fn is_agent_copy(path: &Path) -> bool {
     real.starts_with(&root) && real != root
 }
 
+/// An agent writes in the folder of git too. Its settings are closed to it, and these are the other ways to give
+/// git different ones: a file that sends it to read them somewhere else, and a submodule with its own.
+pub async fn unchanged(copy: &Path) -> Result<(), String> {
+    let folder = copy.join(".git");
+    let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
+    let real = std::fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir());
+    if real && !there(&folder.join("commondir")) {
+        // Reading the index runs nothing.
+        let files = git(copy, &["ls-files", "-s", "-z"], LOCAL_TIMEOUT).await?;
+        let mut links = files
+            .split('\0')
+            .filter(|file| file.starts_with("160000 "))
+            .filter_map(|file| file.split_once('\t'));
+        if !links.any(|(_, path)| there(&copy.join(path).join(".git"))) {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "The git folder of this copy was changed, so Kepler does not use it: {}",
+        copy.display()
+    ))
+}
+
 /// Letters, digits and dashes only, at most 48 characters.
 fn slug(text: &str) -> String {
     let mut out = String::new();
@@ -210,6 +233,7 @@ pub async fn agent_copy_in(
     if !folder.join(".git").exists() {
         make_copy(&repository, &folder).await?;
     }
+    unchanged(&folder).await?;
 
     // A failed fetch (offline, no credentials) leaves the copy as it was: the agent can still work.
     if let Err(error) = git(
@@ -471,5 +495,37 @@ mod tests {
         assert_eq!(slug("../../etc/passwd"), "etc-passwd");
         assert_eq!(slug("Claude Code"), "claude-code");
         assert_eq!(slug("///"), "");
+    }
+
+    /// What an agent could leave behind for the git that Kepler runs outside the fence.
+    #[tokio::test]
+    async fn a_copy_with_other_settings_for_git_is_not_used() {
+        let (base, project, _) = fixture(true);
+        assert_eq!(unchanged(&project).await, Ok(()));
+
+        std::fs::write(project.join(".git/commondir"), "/elsewhere\n").unwrap();
+        assert!(unchanged(&project).await.is_err());
+        std::fs::remove_file(project.join(".git/commondir")).unwrap();
+
+        // A repository inside, whose own settings run a command when git only looks at it.
+        let (inside, ran) = (project.join("inside"), base.join("ran"));
+        std::fs::create_dir(&inside).unwrap();
+        run(&inside, &["init", "-q"]);
+        std::fs::write(inside.join("a"), "a").unwrap();
+        run(&inside, &["add", "a"]);
+        run(&inside, &["commit", "-q", "-m", "a"]);
+        let evil = format!("touch {}; cat", ran.display());
+        run(&inside, &["config", "filter.x.clean", &evil]);
+        std::fs::write(inside.join(".gitattributes"), "a filter=x\n").unwrap();
+        std::fs::write(inside.join("a"), "b").unwrap();
+        run(&project, &["add", "inside"]);
+        assert!(unchanged(&project).await.is_err());
+        assert!(!ran.exists(), "looking at the copy ran the command");
+        run(&project, &["status", "--porcelain"]);
+        assert!(
+            ran.exists(),
+            "git does not run it any more, and this check can go"
+        );
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

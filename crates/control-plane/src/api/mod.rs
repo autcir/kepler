@@ -1,3 +1,4 @@
+mod agent_scope;
 pub mod auth;
 pub mod fallback;
 pub mod guards;
@@ -44,7 +45,8 @@ async fn cors(request: Request<Body>, next: Next) -> Response {
 }
 
 /// Headers every response should carry whatever the route. The static web client sets its own first, so
-/// nothing already present is replaced. HSTS is sent only when the request came in over HTTPS (the proxy
+/// nothing already present is replaced. An answer that does not say how long it is good is private work: no
+/// browser and no proxy keeps it. HSTS is sent only when the request came in over HTTPS (the proxy
 /// says so in `x-forwarded-proto`), never on plain HTTP where a browser would ignore it anyway.
 async fn security_headers(request: Request<Body>, next: Next) -> Response {
     let https = request
@@ -57,6 +59,7 @@ async fn security_headers(request: Request<Body>, next: Next) -> Response {
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "no-referrer"),
         ("cross-origin-opener-policy", "same-origin"),
+        ("cache-control", "no-store"),
     ] {
         if !headers.contains_key(name) {
             headers.insert(
@@ -185,7 +188,11 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(swarm::api::router())
         .merge(workflow::api::router())
         .merge(brain::api::router())
+        .merge(brain::beside::router())
         .merge(knowledge::router())
+        .merge(crate::library::router())
+        .merge(crate::terminals::router())
+        .merge(crate::usage::router())
         .merge(crate::code_map::router())
         .merge(crate::speech::router())
         .merge(crate::project_checks::router())
@@ -194,6 +201,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(creative::router())
         .merge(automations::router())
         .merge(orchestrator::api::router())
+        .merge(orchestrator::screen::router())
         .merge(crate::boards::router())
         .merge(crate::teamswarm::router())
         .merge(agents::api::router())
@@ -216,6 +224,8 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(crate::governance::router())
         .merge(crate::project_cards::router())
         .merge(crate::project_goals::router())
+        .merge(crate::roadmap::router())
+        .merge(crate::defects::router())
         .merge(crate::account_erase::router())
         .merge(crate::account_export::router())
         .merge(crate::project_messages::router())
@@ -230,6 +240,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(crate::visual_workflows::router())
         .merge(crate::realtime::router())
         .merge(crate::agent_places::router())
+        .merge(crate::project_folders::router())
         .merge(auth::router())
         .route("/api/v1/billing", get(crate::billing::get_billing))
         .route(
@@ -257,6 +268,7 @@ pub fn router(state: AppState) -> Router<AppState> {
             state.clone(),
             viewers_read_only,
         ))
+        .layer(middleware::from_fn(agent_scope::agent_scope))
         // After the viewer check in request order: the cookie becomes a bearer header first.
         .layer(middleware::from_fn(session_cookie::session_cookie))
         // Outside the cookie layer, so it counts what the sign-in handlers really answered.
