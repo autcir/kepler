@@ -230,6 +230,7 @@ export function AntigravityComposer({
   const [confirmFree, setConfirmFree] = useState(false);
   const keepBrakes = useCallback(() => setConfirmFree(false), []);
   const levelText = useLevelText(permission);
+  const [levelName, levelTime] = levelText.split(' · ');
   const chooseLevel = (level: PermissionLevel): void => {
     if (level === 'free') setConfirmFree(true);
     else void permission.choose(level);
@@ -1050,7 +1051,7 @@ export function AntigravityComposer({
         {!single && (
           <button {...pill('permission')} ref={permissionPill} className={`kp-pill${permission.level === 'free' ? ' is-free' : ''}`} aria-label={`Permissions: ${levelText}`}>
             {permission.level ? <LevelMark level={permission.level} /> : <Shield size={ICON_MD} aria-hidden="true" />}
-            <span>{levelText}</span>
+            <span>{levelName}{levelTime && <i className="kp-pill-time"> · {levelTime}</i>}</span>
             <ChevronDown size={ICON_SM} aria-hidden="true" />
           </button>
         )}

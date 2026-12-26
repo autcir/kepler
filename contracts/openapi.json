@@ -15204,6 +15204,128 @@
         }
       }
     },
+    "/api/v1/orchestrator/permission": {
+      "get": {
+        "tags": [
+          "orchestrator"
+        ],
+        "operationId": "read_permission",
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "query",
+            "description": "The conversation to read. Without it, the starting level of the person.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "How much Kepler does alone here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Permission"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No such conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "orchestrator"
+        ],
+        "operationId": "change_permission",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermissionChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The level that holds now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Permission"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An agent asked, or the role does not allow this level",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`free` was not confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown level or conversation, or `free` as a starting level",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orchestrator/plans": {
       "get": {
         "tags": [
@@ -40799,6 +40921,16 @@
           }
         }
       },
+      "Level": {
+        "type": "string",
+        "description": "From the most careful to the least, so the smaller of two levels is the safer one.",
+        "enum": [
+          "watch",
+          "ask",
+          "act",
+          "free"
+        ]
+      },
       "LibraryDocument": {
         "allOf": [
           {
@@ -43717,6 +43849,66 @@
             "items": {
               "$ref": "#/components/schemas/PendingAction"
             }
+          }
+        }
+      },
+      "Permission": {
+        "type": "object",
+        "required": [
+          "level",
+          "starting",
+          "choices",
+          "noFence"
+        ],
+        "properties": {
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Level"
+            },
+            "description": "What this person may choose here."
+          },
+          "freeUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When `free` ends, by the clock of the server."
+          },
+          "level": {
+            "$ref": "#/components/schemas/Level"
+          },
+          "noFence": {
+            "type": "boolean",
+            "description": "This machine cannot close a chat in, so none works alone here."
+          },
+          "starting": {
+            "$ref": "#/components/schemas/Level",
+            "description": "The level a new conversation of this person starts from."
+          }
+        }
+      },
+      "PermissionChange": {
+        "type": "object",
+        "required": [
+          "level"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "boolean",
+            "description": "`free` needs a second yes."
+          },
+          "conversationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The conversation it holds for. Without it, the level the person starts from."
+          },
+          "level": {
+            "type": "string",
+            "description": "`watch`, `ask`, `act` or `free`."
           }
         }
       },

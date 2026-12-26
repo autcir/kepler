@@ -44,6 +44,7 @@ interface Props {
 }
 
 export function PermissionMenu({ anchor, choice, begun, onClose, onChoose }: Props): ReactElement {
+  const holds = useLevelText(choice);
   return (
     <ComposerMenu anchor={anchor} label="Permissions in this conversation" onClose={onClose}>
       <div className="kp-cm-head">Permissions in this conversation</div>
@@ -53,7 +54,7 @@ export function PermissionMenu({ anchor, choice, begun, onClose, onChoose }: Pro
           <MenuItem
             key={code}
             icon={<LevelMark level={code} />}
-            label={name}
+            label={choice.level === code ? holds : name}
             detail={why ?? detail}
             disabled={!choice.permission || why !== null}
             checked={choice.level === code}

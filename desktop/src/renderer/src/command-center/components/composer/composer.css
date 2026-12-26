@@ -89,6 +89,7 @@
 .kp-pill > em { font-style: normal; color: var(--cc-text-3); white-space: nowrap; }
 .kp-pill.is-icon { width: 32px; justify-content: center; padding: 0; flex-shrink: 0; }
 .kp-pill.is-model { flex-shrink: 1; }
+.kp-pill-time { font-style: normal; }
 /* The name of a model is read whole: on two lines when one is short. */
 .kp-pill.is-model > span { display: -webkit-box; line-height: 1.2; text-align: left; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .kp-pill.is-free { color: var(--cc-warn); font-weight: 600; }
@@ -240,7 +241,7 @@
   .kp-pill > span { max-width: 150px; }
   .kp-composer-bar .kp-pill:not(.is-model) { flex-shrink: 0; }
   .kp-composer-bar .kp-pill > svg:last-child:not(:first-child) { display: none; }
-  .kp-pill.is-model > em { display: none; }
+  .kp-pill.is-model > em, .kp-pill-time { display: none; }
   .kp-pill.is-model { padding-inline: 4px; }
   .kp-pill.is-model > span { max-width: none; font-size: var(--cc-fs-xs); -webkit-line-clamp: 3; }
 }

@@ -12,7 +12,7 @@ use axum::{
 use crate::error::ApiError;
 
 /// What it reads: the work and what is known about it.
-const READS: [&str; 26] = [
+const READS: [&str; 27] = [
     "agent-catalog",
     "agent-places",
     "agents",
@@ -34,6 +34,7 @@ const READS: [&str; 26] = [
     "plan",
     "projects",
     "repositories",
+    "roadmap",
     "skills",
     "swarm",
     "team",
@@ -43,7 +44,7 @@ const READS: [&str; 26] = [
 
 /// What it writes: notes, lessons, cards, goals and proofs. `*` is one part of the path. Nothing here deletes,
 /// merges, decides for a person, opens a program or writes to one.
-const WRITES: [(&str, &str); 20] = [
+const WRITES: [(&str, &str); 26] = [
     ("POST", "goals"),
     ("PATCH", "goals/*"),
     ("POST", "brain/entries"),
@@ -58,6 +59,12 @@ const WRITES: [(&str, &str); 20] = [
     ("PATCH", "projects/*/brain-notes/*"),
     ("POST", "projects/*/lessons"),
     ("POST", "projects/*/memories"),
+    ("POST", "roadmap"),
+    ("POST", "roadmap/alive"),
+    ("POST", "roadmap/*/take"),
+    ("POST", "roadmap/*/leave"),
+    ("POST", "roadmap/*/step"),
+    ("POST", "roadmap/*/close"),
     ("POST", "runs/*/orders/validate"),
     ("POST", "skills/select"),
     ("POST", "tasks"),
@@ -117,6 +124,9 @@ mod tests {
             (Method::POST, "tasks".into()),
             (Method::PATCH, format!("tasks/{id}")),
             (Method::POST, format!("projects/{id}/lessons")),
+            (Method::GET, "roadmap".into()),
+            (Method::POST, format!("roadmap/{id}/take")),
+            (Method::POST, format!("roadmap/{id}/close")),
         ] {
             assert!(
                 opens(&method, &format!("/api/v1/{path}")),
@@ -151,6 +161,8 @@ mod tests {
                 format!("orchestrator/turns/{id}/actions/0/confirm"),
             ),
             (Method::POST, "auth/register".into()),
+            (Method::POST, "roadmap/import".into()),
+            (Method::POST, format!("roadmap/{id}/tick")),
             (Method::GET, "account/export".into()),
             (Method::POST, "tasks//move".into()),
         ] {

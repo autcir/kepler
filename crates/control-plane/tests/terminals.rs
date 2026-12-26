@@ -348,7 +348,7 @@ async fn only_the_owner_of_the_server_sees_the_terminals_and_only_from_the_page(
     }
     assert_eq!(
         server.starts(&agent, true, &shop, far.clone()).await,
-        (403, 404)
+        (403, 403)
     );
     assert_eq!(server.starts(&other, true, &shop, far.clone()).await.1, 404);
     assert_eq!(
