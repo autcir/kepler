@@ -147,16 +147,35 @@ struct Standing {
     failed: i64,
     unproven: i64,
     said: Option<String>,
+    /// The last work put on the working branch, or taken back from it.
+    saved: Option<serde_json::Value>,
 }
 
 fn compose(projects: &[(Standing, bool)]) -> String {
     let mut out = String::from(ORCHESTRATOR_PROMPT);
-    out.push_str("\n\n## Where each project stands now");
+    out.push_str("\n\n## Where each project stands now\nThis is read from the database at this moment: it is the answer to where the work is. Branches named work/ are the copies of the agents, not the place of the work.");
     for (project, answering) in projects {
         out.push_str(&format!(
             "\n- {}: {} task(s) at work, {} order(s) that have not started, {} request(s) waiting for the owner, {} run(s) failed in the last day, {} change(s) accepted in the last day but not proven.",
             project.name, project.workers, project.queued, project.waiting, project.failed, project.unproven
         ));
+        if let Some(saved) = &project.saved {
+            let branch = saved["branch"].as_str();
+            out.push_str(&match (saved["kind"].as_str(), branch) {
+                (Some("work_taken_back"), Some(branch)) => {
+                    format!(" Its last accepted work was taken back from the branch {branch}.")
+                }
+                (_, Some(branch)) if saved["safe"] == true => {
+                    format!(" Kepler merged its last accepted work into the branch {branch} and pushed it.")
+                }
+                (_, Some(branch)) => {
+                    format!(
+                        " Kepler merged its last accepted work into the branch {branch}, only on this computer."
+                    )
+                }
+                _ => " Its last accepted work is on no branch yet.".to_string(),
+            });
+        }
         if *answering {
             out.push_str(" Its lead is answering now.");
         } else if let Some(said) = &project.said {
@@ -228,7 +247,10 @@ async fn standings(
            (SELECT o.content FROM orchestrator_turns o \
              WHERE o.organization_id = p.organization_id AND o.project_id = p.id \
                AND o.conversation_id = p.id::text AND o.role = 'assistant' \
-               AND o.content <> '' AND ($4 OR NOT o.owner_rules) ORDER BY o.created_at DESC LIMIT 1) AS said \
+               AND o.content <> '' AND ($4 OR NOT o.owner_rules) ORDER BY o.created_at DESC LIMIT 1) AS said, \
+           (SELECT e.payload || jsonb_build_object('kind', e.kind) FROM events e JOIN runs r ON r.id = e.run_id \
+             WHERE r.project_id = p.id AND e.kind IN ('work_saved', 'work_taken_back') \
+             ORDER BY e.id DESC LIMIT 1) AS saved \
          FROM projects p WHERE p.organization_id = $1 AND p.status <> 'archived' AND NOT p.private \
          ORDER BY p.updated_at DESC",
     )
@@ -599,6 +621,7 @@ mod tests {
             failed: 0,
             unproven: 3,
             said,
+            saved: Some(serde_json::json!({"kind": "work_saved", "branch": "dev", "safe": false})),
         };
         let long = format!("{} Tests pass.", "word ".repeat(400));
         let block = compose(&[
@@ -608,6 +631,9 @@ mod tests {
         assert!(block.contains("- Alpha: 2 task(s) at work, 4 order(s) that have not started, 1 request(s) waiting for the owner"));
         assert!(block.contains("3 change(s) accepted in the last day but not proven"));
         assert!(block.contains("Tests pass.\""), "the end is what is kept");
+        assert!(block.contains(
+            "Kepler merged its last accepted work into the branch dev, only on this computer."
+        ));
         assert!(block.contains("Its lead is answering now."));
         assert!(!block.contains("Old"));
         assert!(block.len() < 3_500, "{}", block.len());

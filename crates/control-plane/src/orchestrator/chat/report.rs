@@ -65,6 +65,20 @@ pub async fn lead_answered(state: &AppState, organization_id: Uuid, project_id: 
     }
 }
 
+/// Where the last work of these runs is: the branch, and why it is not safe when it is not. A sign and a
+/// name, so it reads the same in the language of the owner.
+fn place(payload: &serde_json::Value) -> String {
+    let branch = payload["branch"].as_str();
+    let reason = payload["reason"]
+        .as_str()
+        .map(|text| one_line(text, REASON));
+    match (branch, reason) {
+        (Some(branch), None) => format!("→ `{branch}`"),
+        (Some(branch), Some(reason)) => format!("→ `{branch}` ({reason})"),
+        (None, reason) => format!("→ ✗ {}", reason.unwrap_or_default()),
+    }
+}
+
 /// The orders of the project ended and nobody sends them back: what passed and what did not.
 pub async fn work_ended(state: &AppState, organization_id: Uuid, project_id: Uuid) {
     let orders: Result<Vec<Order>, sqlx::Error> = sqlx::query_as(
@@ -78,10 +92,27 @@ pub async fn work_ended(state: &AppState, organization_id: Uuid, project_id: Uui
     .bind(project_id)
     .fetch_all(&state.db)
     .await;
+    let saved: Result<Option<serde_json::Value>, sqlx::Error> = sqlx::query_scalar(
+        "SELECT e.payload FROM events e JOIN runs r ON r.id = e.run_id \
+         WHERE r.project_id = $1 AND e.kind = 'work_saved' AND r.created_at >= \
+           (SELECT min(asked_at) FROM lead_requests WHERE project_id = $1 AND told_at IS NULL) \
+         ORDER BY e.id DESC LIMIT 1",
+    )
+    .bind(project_id)
+    .fetch_optional(&state.db)
+    .await;
+    let saved = saved.unwrap_or_else(|error| {
+        tracing::warn!(%error, %project_id, "the place of the work was not told");
+        None
+    });
     match orders {
         Ok(orders) => {
             tell(state, organization_id, project_id, |since| {
-                outcome(orders.iter().filter(|order| order.created_at >= since))
+                let told = outcome(orders.iter().filter(|order| order.created_at >= since))?;
+                Some(match &saved {
+                    Some(saved) => format!("{told}\n\n{}", place(saved)),
+                    None => told,
+                })
             })
             .await
         }
@@ -255,6 +286,23 @@ mod tests {
             "1/2\n\n- ✓ a multiplies\n- ✗ b squares, corrected (the check {})"
         );
         assert_eq!(outcome([].iter()), None);
+    }
+
+    #[test]
+    fn the_outcome_says_on_which_branch_the_work_is_and_why_it_is_not_safe() {
+        let said = |payload: serde_json::Value| place(&payload);
+        assert_eq!(
+            said(serde_json::json!({ "branch": "dev", "reason": null })),
+            "→ `dev`"
+        );
+        assert_eq!(
+            said(serde_json::json!({ "branch": "dev", "reason": "No remote." })),
+            "→ `dev` (No remote.)"
+        );
+        assert_eq!(
+            said(serde_json::json!({ "branch": null, "reason": "The folder has other changes." })),
+            "→ ✗ The folder has other changes."
+        );
     }
 
     #[test]

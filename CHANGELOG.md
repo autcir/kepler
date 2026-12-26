@@ -59,6 +59,8 @@ heading when you cut a release (see [docs/releasing.md](docs/releasing.md)).
 
 ### Fixed
 
+- Chat: Kepler says on which branch the accepted work of a project is, and the outcome of a job names it.
+- A worker on Claude Code no longer spends its time on commands it may not run: Kepler runs the check of the order.
 - The verdict of a reviewer that runs on Claude Code was never read, so all the work it checked was refused.
 - Agents that run on Claude Code no longer start with the personal connections of the owner's account.
 - A question in chat no longer leaves an empty run behind, and an old run that never started no longer hides new work.
