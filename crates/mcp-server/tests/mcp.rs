@@ -160,6 +160,7 @@ fn the_families_the_order_names_are_present() {
 #[test]
 fn a_tag_filter_leaves_no_way_around_it() {
     let config = Config {
+        read_only: false,
         base_url: check_base_url("http://127.0.0.1:1").unwrap(),
         timeout: Duration::from_secs(1),
         auth: AuthSource::Token("t".into()),
@@ -325,6 +326,7 @@ async fn fake_api(router: Router) -> (String, Arc<Mutex<Vec<Seen>>>) {
 
 fn server(url: &str, auth: AuthSource, timeout: Duration) -> Server {
     let config = Config {
+        read_only: false,
         base_url: check_base_url(url).unwrap(),
         timeout,
         auth,
@@ -515,9 +517,33 @@ async fn a_stream_returns_what_arrived_within_the_window() {
     assert!(seen.lock().unwrap()[0].headers.contains("last-event-id: 6"));
 }
 
+#[tokio::test]
+async fn a_server_that_only_reads_has_no_tool_that_changes_something() {
+    let config = Config {
+        read_only: true,
+        base_url: check_base_url("http://127.0.0.1:1").unwrap(),
+        timeout: Duration::from_secs(1),
+        auth: AuthSource::Token("t".into()),
+        tags: Some(vec!["projects".into(), "runs".into()]),
+        agent: None,
+    };
+    let server = Server::new(Client::new(config).unwrap()).unwrap();
+    assert!(server.tools().iter().all(|tool| tool.read_only));
+    assert!(server
+        .tools()
+        .iter()
+        .any(|tool| tool.name == "kepler_list_projects"));
+    // One that is not offered is refused by name too.
+    let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "kepler_create_project", "arguments": {"body": {"name": "No"}}}});
+    let answer = server.handle(ask).await.unwrap();
+    assert_eq!(answer["error"]["code"], -32602, "{answer}");
+}
+
 /// Serves the doctrine-only server on a free port and returns its address.
 async fn over_http(token: &str) -> String {
     let config = Config {
+        read_only: false,
         base_url: check_base_url("http://127.0.0.1:1").unwrap(),
         timeout: Duration::from_secs(1),
         auth: AuthSource::Token("t".into()),
@@ -574,6 +600,7 @@ fn http_stays_on_this_machine_and_wants_a_real_token() {
     assert!(check_address("192.0.2.1:18081").is_err());
     assert!(check_address("18081").is_err());
     let config = Config {
+        read_only: false,
         base_url: check_base_url("http://127.0.0.1:1").unwrap(),
         timeout: Duration::from_secs(1),
         auth: AuthSource::Token("t".into()),

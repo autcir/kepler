@@ -43,6 +43,8 @@ pub struct Config {
     pub auth: AuthSource,
     /// Only tools whose contract tag is listed (`KEPLER_MCP_TAGS`); `None` keeps all.
     pub tags: Option<Vec<String>>,
+    /// Only the tools that change nothing (`KEPLER_MCP_READ_ONLY=1`).
+    pub read_only: bool,
     /// Which agent this is, for the Roadmap (`KEPLER_AGENT`).
     pub agent: Option<String>,
 }
@@ -87,6 +89,7 @@ impl Config {
             timeout,
             auth,
             tags,
+            read_only: get("KEPLER_MCP_READ_ONLY").is_some_and(|value| value.trim() == "1"),
             agent: get("KEPLER_AGENT"),
         })
     }

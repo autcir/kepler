@@ -31,6 +31,10 @@ impl Server {
                 None => false,
             });
         }
+        if client.config().read_only {
+            // A tool outside the list cannot be called either: `tools/call` looks it up here.
+            tools.retain(|tool| tool.read_only);
+        }
         Ok(Self { tools, client })
     }
 

@@ -20,6 +20,7 @@ carry the method, the path and the status, never a header, a body or a query str
 | `KEPLER_MCP_TIMEOUT_SECS` | Timeout of one call, default 30 (1 to 300). A step of the Browser plugin waits up to 6 minutes, because a person may have to answer. Connecting has its own 5 s limit. |
 | `KEPLER_MCP_HTTP_TOKEN` | Required with `--http`: what each client sends as `Authorization: Bearer`. At least 32 characters. |
 | `KEPLER_MCP_TAGS` | Comma-separated contract tags to expose (for example `projects,agents`); unset exposes all. With tags set, `kepler_request` is not offered. |
+| `KEPLER_MCP_READ_ONLY` | `1` offers only the tools that change nothing. |
 
 The first credential found wins, in the order of the table. Put the value in the environment from a
 secret store when the server starts; never write it in a config file.
