@@ -302,8 +302,12 @@ async fn only_the_owner_of_the_server_sees_the_terminals_and_only_from_the_page(
     assert_eq!(read["options"], json!(["1. Yes", "2. No"]));
     let mark = &read["mark"];
     let before = written();
-    for (token, page) in [(&owner, false), (&agent, true), (&other, true)] {
-        assert_eq!(server.answers(token, page, "asks", mark, 1).await, 404);
+    for (token, page, refused) in [
+        (&owner, false, 404),
+        (&agent, true, 403),
+        (&other, true, 404),
+    ] {
+        assert_eq!(server.answers(token, page, "asks", mark, 1).await, refused);
     }
     assert_eq!(server.answers(&owner, true, "t1", mark, 1).await, 409);
     assert_eq!(server.answers(&owner, true, "asks", mark, 2).await, 422);

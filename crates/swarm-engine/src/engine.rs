@@ -190,6 +190,10 @@ pub(crate) fn hidden_host(home: &str) -> Vec<String> {
         ".nvm/versions",
     ] {
         let path = format!("{home}/{tool}");
+        // The settings of cargo can hold the token of a registry.
+        if std::fs::read_to_string(&path).is_ok_and(|text| text.contains("token")) {
+            continue;
+        }
         push(&["--ro-bind-try", &path, &path]);
     }
     // Crates already downloaded stay readable; what a test writes there is thrown away.

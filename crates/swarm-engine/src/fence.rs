@@ -208,8 +208,9 @@ pub fn for_chat() -> ChatFence {
 
 /// Where the folder of the turn is seen from inside: the socket of the network and the shell.
 pub const TURN: &str = "/run/kepler";
-/// The shell of the turn. Its commands do not see the other processes, whose environment holds the login.
-pub const SHELL: &str = "#!/bin/sh\nexec bwrap --dev-bind / / --unshare-pid --proc /proc --die-with-parent -- /usr/bin/bash \"$@\"\n";
+/// The shell of the turn. Its commands have no login in their environment, and do not see the other processes,
+/// which do.
+pub const SHELL: &str = "#!/bin/sh\nunset CLAUDE_CODE_OAUTH_TOKEN\nexec bwrap --dev-bind / / --unshare-pid --proc /proc --die-with-parent -- /usr/bin/bash \"$@\"\n";
 
 /// What the CLI of a chat can reach.
 pub struct ChatRoom<'a> {
@@ -263,7 +264,8 @@ pub fn around_chat(room: &ChatRoom) -> Vec<String> {
     // mount of its own, so it cannot be moved away either.
     let git = format!("{copy}/.git");
     push(&["--bind", &git, &git]);
-    for name in ["config", "hooks"] {
+    // `modules` holds the settings of the submodules, which git reads the same way.
+    for name in ["config", "hooks", "modules"] {
         let path = format!("{git}/{name}");
         push(&["--ro-bind", &path, &path]);
     }

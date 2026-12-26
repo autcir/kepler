@@ -22,6 +22,8 @@ pub struct Closed {
     relay: PathBuf,
     settings: PathBuf,
     login: String,
+    /// Who signs the commits: the settings that say it are in the home, which is not there.
+    signs: Vec<(&'static str, String)>,
 }
 
 /// Opens the fence for a turn in `copy`. `None` only where whoever runs the server chose to work without.
@@ -34,12 +36,14 @@ pub async fn open(copy: &Path) -> Result<Option<Closed>, String> {
         }
         ChatFence::Closed => {}
     }
-    crate::agent_copy::unchanged(copy)?;
+    crate::agent_copy::unchanged(copy).await?;
     let relay = super::direct::mcp_binary().ok_or("The tool server of Kepler was not found.")?;
     let failed =
         |error: std::io::Error| format!("The fence of the chat could not be made: {error}");
     // Each has to be there to be closed.
-    std::fs::create_dir_all(copy.join(".git/hooks")).map_err(failed)?;
+    for name in ["hooks", "modules"] {
+        std::fs::create_dir_all(copy.join(".git").join(name)).map_err(failed)?;
+    }
     let settings = settings_of(copy).ok_or("HOME is not set, so the chat has no settings.")?;
     std::fs::create_dir_all(&settings).map_err(failed)?;
     let kepler = super::direct::local_api_url();
@@ -49,6 +53,7 @@ pub async fn open(copy: &Path) -> Result<Option<Closed>, String> {
         relay,
         settings,
         login: login::token().await?,
+        signs: signs(copy).await,
     }))
 }
 
@@ -58,6 +63,22 @@ pub async fn open(_copy: &Path) -> Result<Option<Closed>, String> {
         ChatFence::Open => Ok(None),
         _ => Err("This machine cannot close a chat in, so none works alone here.".into()),
     }
+}
+
+#[cfg(unix)]
+async fn signs(copy: &Path) -> Vec<(&'static str, String)> {
+    let mut all = Vec::new();
+    for (key, names) in [
+        ("user.name", ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"]),
+        ("user.email", ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"]),
+    ] {
+        let found = crate::workspace::git_output(copy, &["config", key], 10).await;
+        let value = found.unwrap_or_default().trim().to_string();
+        if !value.is_empty() {
+            all.extend(names.map(|name| (name, value.clone())));
+        }
+    }
+    all
 }
 
 /// One folder for each copy: the sessions of the chat, and none of whoever runs this server.
@@ -119,6 +140,7 @@ impl Closed {
         for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
             all.push((name, proxy.clone()));
         }
+        all.extend(self.signs.iter().cloned());
         for name in ["NO_PROXY", "no_proxy"] {
             all.push((name, String::new()));
         }
@@ -208,6 +230,31 @@ mod tests {
             "it ends during the answer"
         );
         assert_eq!(login::current("{}", 0), None);
+    }
+
+    #[tokio::test]
+    async fn the_commits_are_signed_by_the_owner_of_the_project() {
+        let copy = std::env::temp_dir().join(format!("kepler-signs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&copy).expect("folder");
+        for args in [
+            vec!["init", "-q"],
+            vec!["config", "user.name", "Ada"],
+            vec!["config", "user.email", "ada@example.invalid"],
+        ] {
+            let git = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&copy)
+                .args(args)
+                .status();
+            assert!(git.expect("git").success());
+        }
+        let found = signs(&copy).await;
+        assert!(
+            found.contains(&("GIT_AUTHOR_NAME", "Ada".to_string())),
+            "{found:?}"
+        );
+        assert!(found.contains(&("GIT_COMMITTER_EMAIL", "ada@example.invalid".to_string())));
+        std::fs::remove_dir_all(&copy).expect("clean");
     }
 
     #[test]

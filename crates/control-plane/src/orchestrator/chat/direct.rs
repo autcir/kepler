@@ -146,7 +146,7 @@ pub async fn working_copy(
 
 /// Pushes what an answer committed, by the server: the chat has no key for it. `None` when there is nothing new.
 pub async fn push(copy: &Path, branch: &str) -> Option<Result<(), String>> {
-    if let Err(error) = crate::agent_copy::unchanged(copy) {
+    if let Err(error) = crate::agent_copy::unchanged(copy).await {
         return Some(Err(error));
     }
     let git = |args: Vec<String>| async move {

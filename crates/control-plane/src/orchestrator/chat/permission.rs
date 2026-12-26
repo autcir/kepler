@@ -197,6 +197,7 @@ pub async fn of(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PermissionQuery {
     /// The conversation to read. Without it, the starting level of the person.
     pub conversation_id: Option<String>,

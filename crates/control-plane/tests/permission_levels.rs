@@ -31,7 +31,7 @@ impl Server {
     async fn level(&self, conversation: &str) -> Value {
         let request = self
             .http
-            .get(format!("{}{PATH}?conversation_id={conversation}", self.url));
+            .get(format!("{}{PATH}?conversationId={conversation}", self.url));
         let response = request.bearer_auth(&self.token).send().await.expect("get");
         response.json().await.expect("json")
     }

@@ -35,7 +35,9 @@ async fn a_chat_works_in_its_copy_and_reaches_nothing_else_of_the_owner() {
     std::fs::set_permissions(turn.join("bash"), std::fs::Permissions::from_mode(0o755))
         .expect("mode");
     git(&copy, &["init", "-q", "-b", "dev"]);
-    std::fs::create_dir_all(copy.join(".git/hooks")).expect("hooks");
+    for name in ["hooks", "modules"] {
+        std::fs::create_dir_all(copy.join(".git").join(name)).expect("git");
+    }
 
     // Everything that leaves arrives here, and here it is counted.
     let socket = tokio::net::UnixListener::bind(turn.join("net.sock")).expect("socket");
@@ -63,6 +65,8 @@ async fn a_chat_works_in_its_copy_and_reaches_nothing_else_of_the_owner() {
         cat /proc/[0-9]*/environ 2>/dev/null | tr '\0' '\n' | grep -q '^LOGIN_OF_THE_TEST=' && exit 15
         git config core.sshCommand evil 2>/dev/null && exit 16
         (echo evil > .git/hooks/pre-push) 2>/dev/null && exit 17
+        mkdir .git/modules/evil 2>/dev/null && exit 26
+        test -z "$CLAUDE_CODE_OAUTH_TOKEN" || exit 27
         mv .git moved 2>/dev/null && exit 18
         (echo evil > .claude/settings.json) 2>/dev/null && exit 19
         (echo evil > /run/kepler/bash) 2>/dev/null && exit 20
@@ -92,6 +96,7 @@ async fn a_chat_works_in_its_copy_and_reaches_nothing_else_of_the_owner() {
         .arg("export LOGIN_OF_THE_TEST=1; env -u LOGIN_OF_THE_TEST /run/kepler/bash -c \"$0\"; exit $?")
         .arg(&script)
         .env("LOGIN_OF_THE_TEST", "1")
+        .env("CLAUDE_CODE_OAUTH_TOKEN", "not a real one")
         .status()
         .await
         .expect("bwrap");

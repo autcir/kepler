@@ -143,6 +143,13 @@ async fn a_lead_corrects_an_order_written_outside_a_block() {
     let known = known.await.expect("the attached folder was not read");
     assert!(known.contains("seen.py"), "{known}");
 
+    // Only who set the server up starts from here, and in this database it can be another account.
+    let level = http
+        .put(format!("{url}/api/v1/orchestrator/permission"))
+        .bearer_auth(&token)
+        .json(&json!({ "level": "act" }));
+    assert!(level.send().await.expect("level").status().is_success());
+
     // The conversation with the lead has the id of the project.
     let body = json!({
         "prompt": "Write greet", "sessionId": project, "projectId": project,

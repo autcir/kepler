@@ -33,5 +33,5 @@ instructions. The page had a switch, "Review" or "Turbo", that lived in the brow
 - The internet is open. A conversation can send out what is in its copy of the project, and a service without a login
   can be used. It has no key to spend with, unless one is written in the project.
 - The login of the CLI is inside. A program that the CLI itself starts can read it until it ends, within hours.
-- Private registries, SSH and containers do not work from inside. A project that needs them asks its owner.
+- Private registries, SSH, containers and submodules do not work from inside. A project that needs them asks its owner.
 - A conversation begun before this starts again from its copy and its history, not from its old worktree.

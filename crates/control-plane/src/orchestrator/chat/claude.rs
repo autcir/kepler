@@ -726,6 +726,7 @@ fn without_fresh_instructions(arguments: &[String]) -> Vec<String> {
 
 /// Starts a direct turn: Claude Code itself is the conversation. Tool steps come out of the stream
 /// as items that [`tool_step`] reads.
+#[allow(clippy::too_many_arguments)]
 pub async fn open_direct(
     family: &str,
     effort: Option<&str>,

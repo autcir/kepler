@@ -12,7 +12,8 @@ use tokio::net::{TcpStream, UnixListener, UnixStream};
 
 const HEAD: usize = 32 * 1024;
 const PATIENCE: Duration = Duration::from_secs(20);
-const REFUSED: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const REFUSED: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n\
+Kepler did not open this address. A chat that works alone reaches the internet, and not this machine or its networks.\n";
 
 /// The folder of one turn and the listener in it. Dropping it closes both.
 pub struct Gate {

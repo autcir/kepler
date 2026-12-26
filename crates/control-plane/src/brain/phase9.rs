@@ -609,7 +609,8 @@ async fn inspect_workspace_diff(
         };
     }
     if is_copy {
-        if !crate::agent_copy::is_agent_copy(&path) {
+        let ours = crate::agent_copy::is_agent_copy(&path);
+        if !ours || crate::agent_copy::unchanged(&path).await.is_err() {
             return DiffInspection {
                 changed_files: workspace.changed_files.clone(),
                 diff: stored_diff,
