@@ -25498,6 +25498,38 @@
         ]
       }
     },
+    "/api/v1/usage": {
+      "get": {
+        "tags": [
+          "terminals"
+        ],
+        "summary": "What is left of the plans and which skills are used.",
+        "operationId": "read_usage",
+        "responses": {
+          "200": {
+            "description": "Plans and skills, both empty when there is nothing for who asks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "503": {
+            "description": "The program that knows them does not answer"
+          }
+        },
+        "security": [
+          {
+            "bearer_token": []
+          }
+        ]
+      }
+    },
     "/api/v1/verticals": {
       "get": {
         "tags": [
@@ -44259,6 +44291,33 @@
           }
         }
       },
+      "Plan": {
+        "type": "object",
+        "description": "One account the agents run on.",
+        "required": [
+          "name",
+          "windows"
+        ],
+        "properties": {
+          "late": {
+            "type": "boolean",
+            "description": "Whether what it says is old, because the account did not answer."
+          },
+          "name": {
+            "type": "string"
+          },
+          "next": {
+            "type": "boolean",
+            "description": "Whether it is the one to use now."
+          },
+          "windows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanWindow"
+            }
+          }
+        }
+      },
       "PlanListResponse": {
         "type": "object",
         "required": [
@@ -44487,6 +44546,35 @@
             "items": {
               "$ref": "#/components/schemas/PlanTaskStatusRecord"
             }
+          }
+        }
+      },
+      "PlanWindow": {
+        "type": "object",
+        "description": "One window of a plan: five hours, a week.",
+        "required": [
+          "hours",
+          "left"
+        ],
+        "properties": {
+          "hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many hours it lasts.",
+            "minimum": 0
+          },
+          "left": {
+            "type": "number",
+            "format": "double",
+            "description": "What is left of it, from 0 to 100."
+          },
+          "resets": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it starts again, in seconds since 1970. None when it has not started."
           }
         }
       },
@@ -48677,6 +48765,24 @@
           "skill": {}
         }
       },
+      "SkillUse": {
+        "type": "object",
+        "description": "A skill and how often it was opened in the last seven days.",
+        "required": [
+          "name",
+          "times"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "times": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "SkippedStepRecord": {
         "type": "object",
         "required": [
@@ -51136,6 +51242,27 @@
           },
           "note": {
             "type": "string"
+          }
+        }
+      },
+      "UsageResponse": {
+        "type": "object",
+        "required": [
+          "plans",
+          "skills"
+        ],
+        "properties": {
+          "plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Plan"
+            }
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillUse"
+            }
           }
         }
       },

@@ -12,6 +12,7 @@ heading when you cut a release (see [docs/releasing.md](docs/releasing.md)).
 
 ### Added
 
+- Agents: what is left of the plans the agents run on, and the skills they opened in seven days, beside the list. Set `KEPLER_USAGE` to the program that knows them ([decision 0059](docs/decisions/0059-what-is-left-is-on-the-agents-page.md)).
 - Projects: folders in the sidebar, with folders inside. Drag a project into one, or use "Move to folder" in its menu. Removing a folder keeps its projects ([decision 0057](docs/decisions/0057-folders-of-projects.md)).
 - Browser: on your own computer agents can use the er0s browser, signed in with the account you pick. The sites, the three levels and your yes in the Inbox stay. Set `KEPLER_ACCOUNT_BROWSER` to its program ([decision 0052](docs/decisions/0052-one-browser-with-er0s.md)).
 - Task board: an order that lost its server no longer reads "in progress". Its card says that it stopped and in which folder its work is. Kepler looks every minute, not only when it starts.

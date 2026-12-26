@@ -20,3 +20,16 @@ export interface TerminalMachine {
   name: string;
   state: string;
 }
+
+/** One window of a plan: five hours, a week. `resets` is in seconds, empty when it has not started. */
+export interface PlanWindow {
+  hours: number;
+  left: number;
+  resets?: number | null;
+}
+
+/** What is left of the plans the agents run on, and the skills they opened in seven days. */
+export interface Usage {
+  plans: Array<{ name: string; next: boolean; late: boolean; windows: PlanWindow[] }>;
+  skills: Array<{ name: string; times: number }>;
+}

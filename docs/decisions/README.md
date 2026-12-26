@@ -61,6 +61,7 @@ decision that is replaced keeps its file and gains a `Superseded by` line.
 | [0055](0055-the-level-decides-and-the-fence-holds.md) | Proposed | Four permission levels kept by the server; a conversation that works alone is in a fence, with an internet that Kepler filters and no key of its owner |
 | [0056](0056-the-owner-talks-to-kepler.md) | Accepted | The owner talks to Kepler, and Kepler runs the rest |
 | [0057](0057-folders-of-projects.md) | Accepted | The list of projects has folders, two levels deep; a folder never holds the life of a project |
+| [0059](0059-what-is-left-is-on-the-agents-page.md) | Accepted | What is left of the plans and the skills in use are on the Agents page, asked to a program and never kept |
 
 
 Template:

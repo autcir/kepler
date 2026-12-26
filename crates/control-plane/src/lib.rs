@@ -68,6 +68,7 @@ pub mod terminal_cards;
 pub mod terminal_question;
 pub mod terminals;
 pub mod tool_outputs;
+pub mod usage;
 pub mod visual_workflows;
 pub mod webhooks;
 pub mod work_branch;

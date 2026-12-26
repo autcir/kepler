@@ -8,6 +8,7 @@ import { AgentsNow } from './AgentsNow';
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
+beforeEach(() => { vi.spyOn(api, 'usage').mockResolvedValue({ plans: [], skills: [] }); });
 afterEach(() => vi.restoreAllMocks());
 
 const page = async (status: string, writable: boolean): Promise<HTMLElement> => {
@@ -89,4 +90,28 @@ it('answers with a line of the question that is on the screen', async () => {
   expect(at.textContent).toContain('It asks something else now.');
   await act(async () => { lines(at)[1].click(); });
   expect(answer).toHaveBeenCalledTimes(2);
+});
+
+it('shows what is left while no agent is open, and the agents stay when it does not answer', async () => {
+  vi.spyOn(api, 'terminals').mockResolvedValue({ available: true, writable: false, terminals: [{ id: 't1', name: 'baker', status: 'idle' }] } as never);
+  vi.spyOn(api, 'terminalScreen').mockResolvedValue({ text: 'bread' });
+  const show = async (): Promise<HTMLElement> => {
+    const at = document.createElement('div');
+    await act(async () => { createRoot(at).render(createElement(AgentsNow, { rows: [], projects: [], onOpenRow: () => undefined })); });
+    return at;
+  };
+  vi.spyOn(api, 'usage').mockResolvedValue({
+    plans: [{ name: 'Flour', next: true, late: false, windows: [{ hours: 5, left: 60, resets: null }, { hours: 168, left: 12, resets: 1_900_000_000 }] }],
+    skills: [{ name: 'knead', times: 7 }],
+  });
+  const at = await show();
+  expect(at.querySelector('.kp-use-plans')?.textContent).toMatch(/Flour.*Use this one.*5 hours.*60%.*7 days.*12%/);
+  expect(at.querySelectorAll('.kp-use .is-tight')).toHaveLength(1);
+  expect(at.querySelector('.kp-use-skills')?.textContent).toBe('knead7');
+  await act(async () => { at.querySelector<HTMLButtonElement>('.kp-now-list li button')?.click(); });
+  expect(at.querySelector('.kp-use')).toBeNull();
+  vi.spyOn(api, 'usage').mockRejectedValue(new Error('late'));
+  const without = await show();
+  expect(without.textContent).toContain('baker');
+  expect(without.textContent).toContain('Pick an agent');
 });

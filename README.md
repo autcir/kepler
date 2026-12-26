@@ -182,6 +182,9 @@ With
 `KEPLER_TERMINALS_WRITE=on` you can also write to one, except when it asks something. Set it only on your own computer, never on a server
 ([decision 0044](docs/decisions/0044-one-page-for-every-agent.md)).
 
+`KEPLER_USAGE` names a program that prints what is left of the plans your agents run on and the skills they open. The Agents
+page shows both beside the list, for you alone ([decision 0059](docs/decisions/0059-what-is-left-is-on-the-agents-page.md)).
+
 `KEPLER_BRAIN_BESIDE`, as `name=program`, lets the Brain page ask a Brain that lives elsewhere. Its notes are shown under
 yours and never copied ([decision 0045](docs/decisions/0045-a-brain-beside-is-asked.md)).
 

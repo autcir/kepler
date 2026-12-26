@@ -8,7 +8,7 @@ import type { TeamSwarmResponse } from './teamSwarm';
 import type { BrainNoteRecord, BrainNoteScope, BrainNotesView } from '../../../shared/brainNotes';
 import type { Permission, PermissionLevel } from '../../../shared/permission';
 import type { Roadmap, RoadmapRow } from '../../../shared/roadmap';
-import type { AgentTerminal, TerminalMachine, TerminalQuestion } from '../../../shared/terminals';
+import type { AgentTerminal, TerminalMachine, TerminalQuestion, Usage } from '../../../shared/terminals';
 import type { ChatPlan } from '../../../shared/chatPlans';
 import type { LibraryDocument, LibraryEntry, LibraryKind, SkillTrialCase } from '../../../shared/library';
 import type { AwayReport, Routine } from '../../../shared/routines';
@@ -973,6 +973,8 @@ export const api = {
   askBrainBeside: (q: string) => request<{ name: string | null; problem: string | null; found: Array<{ title: string; text: string; when: string | null }> }>(`/brain/beside?${new URLSearchParams({ q })}`),
   /** The agents in terminals of the machine of the server, for who set it up. */
   terminals: () => request<{ available: boolean; writable: boolean; terminals: AgentTerminal[] }>('/terminals'),
+  /** What is left of the plans and which skills are used, for who set the server up. */
+  usage: () => request<Usage>('/usage'),
   writeTerminal: (id: string, text: string) => request<void>('/terminals/message', { method: 'POST', body: JSON.stringify({ id, text }) }),
   /** The other machines where a project can live. */
   answerTerminal: (id: string, mark: string, option: number) => request<void>('/terminals/answer', { method: 'POST', body: JSON.stringify({ id, mark, option }) }),

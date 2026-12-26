@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ArrowLeft, ArrowUp } from 'lucide-react';
 import type { Project } from '../../../../shared/commandCenter';
-import type { AgentTerminal, TerminalQuestion } from '../../../../shared/terminals';
+import type { AgentTerminal, TerminalQuestion, Usage } from '../../../../shared/terminals';
 import { ATTENTION_STATES, type AgentRow } from '../agentStatus';
 import { nowItems, type NowItem } from '../agentsNow';
 import { api } from '../apiClient';
+import { AgentsUsage } from '../components/AgentsUsage';
 import { AttentionBadge, AttentionGlyph } from '../components/AttentionBadge';
 import './agentsNow.css';
 
 const LIST_EVERY = 4000;
 const SCREEN_EVERY = 2500;
+const USAGE_EVERY = 60_000;
 
 /** Reads at once and then every so often, only while the page is in view. A slow answer is not asked twice. */
 function useReading(read: () => Promise<void>, every: number): void {
@@ -187,6 +189,10 @@ export function AgentsNow({ rows, projects, onOpenRow }: AgentsNowProps): ReactE
     setRead(true);
   }, []);
   useReading(load, LIST_EVERY);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  // Beside the agents, never instead of them: when it does not answer, the page is as it was.
+  const loadUsage = useCallback(() => api.usage().then(setUsage, () => setUsage(null)), []);
+  useReading(loadUsage, USAGE_EVERY);
 
   const items = useMemo(() => nowItems(rows, terminals, projects), [rows, terminals, projects]);
   const homes = useMemo(() => projects.filter((project) => project.homeFolder && project.status !== 'archived'), [projects]);
@@ -254,6 +260,8 @@ export function AgentsNow({ rows, projects, onOpenRow }: AgentsNowProps): ReactE
             <TerminalScreen key={open.key} terminal={open.terminal} writable={writable} />
             {writable && <WriteToTerminal key={`write-${open.key}`} terminal={open.terminal} />}
           </>
+        ) : usage && usage.plans.length + usage.skills.length > 0 ? (
+          <AgentsUsage usage={usage} />
         ) : (
           <div className="kp-now-empty">
             <strong>Pick an agent</strong>

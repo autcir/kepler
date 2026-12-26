@@ -6,7 +6,7 @@ use crate::{
     governance, herdr, inbox, integrations, knowledge, library, library_trial, orchestrator,
     production, project_cards, project_checks, project_goals, project_messages, push, questions,
     realtime, repositories, research, roadmap, routines, skills, speech, store_core, swarm,
-    swarm_boards, teams, terminal_question, terminals, visual_workflows, webhooks, workflow,
+    swarm_boards, teams, terminal_question, terminals, usage, visual_workflows, webhooks, workflow,
     workspace,
 };
 
@@ -421,6 +421,7 @@ use crate::{
         terminals::answer_terminal,
         terminals::list_machines,
         terminals::start_terminal,
+        usage::read_usage,
         skills::list_skills,
         skills::import_skill,
         skills::review_skill,
@@ -895,6 +896,10 @@ use crate::{
         terminals::MachinesResponse,
         terminals::NewTerminal,
         terminals::StartedTerminal,
+        usage::PlanWindow,
+        usage::Plan,
+        usage::SkillUse,
+        usage::UsageResponse,
         skills::SkillDto,
         skills::ImportSkillPayload,
         skills::ReviewSkillPayload,
