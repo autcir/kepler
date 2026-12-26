@@ -1405,6 +1405,7 @@ impl BackgroundTurn {
                         "index": index,
                         "action": action,
                         "description": action.describe(),
+                        "detail": action.detail(),
                         "lead": self.asker.lead,
                         "model": self.asker.model,
                         "effort": self.asker.effort,

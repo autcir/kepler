@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Check, TriangleAlert } from 'lucide-react';
-import type { EngineeringVertical, Project } from '../../../../shared/commandCenter';
+import type { Project } from '../../../../shared/commandCenter';
 import type { PermissionLevel } from '../../../../shared/permission';
 import { api } from '../apiClient';
 import { actionDetail, needsConfirmation, runAction, summarizeAction, whatStarts, type AppAction } from '../appActions';
@@ -17,7 +17,6 @@ interface AppActionCardProps {
   /** Already made, from this window or from another device. */
   made?: boolean;
   projects: Project[];
-  verticals: EngineeringVertical[];
   onDone: (projectId: string) => void;
 }
 
@@ -32,7 +31,7 @@ const readDone = (): string[] => {
 };
 
 /** Changes Kepler was asked for in chat: they run directly where it works alone. Human-first automations, installs, deletions and a tool server given to an agent wait for Confirm. */
-export function AppActionCard({ turnId, actions, skipped = 0, autoRun: mayRun = true, level = null, made = false, projects, verticals, onDone }: AppActionCardProps): ReactElement {
+export function AppActionCard({ turnId, actions, skipped = 0, autoRun: mayRun = true, level = null, made = false, projects, onDone }: AppActionCardProps): ReactElement {
   const [ran, setDone] = useState(() => readDone().includes(turnId));
   const done = made || ran;
   /** Another window took them at the same moment. */
@@ -74,7 +73,7 @@ export function AppActionCard({ turnId, actions, skipped = 0, autoRun: mayRun = 
       for (; index < actions.length; index += 1) {
         const action = actions[index]!;
         if (!throughConfirm && asks(index)) break;
-        projectId = await runAction(action, projects, verticals);
+        projectId = await runAction(action, projects);
         setFinished(index + 1);
       }
       if (index >= actions.length) {

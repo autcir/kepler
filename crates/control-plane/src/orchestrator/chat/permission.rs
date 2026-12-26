@@ -85,8 +85,12 @@ impl Level {
             // A CLI in a terminal is not closed in, and asks there before it touches the files of the owner:
             // what is written to it can be the yes, and only a person says that.
             (A::SessionSend { .. } | A::SessionKey { .. }, _) => Verdict::Wait,
-            (A::SessionStart { .. } | A::SessionStop { .. }, Self::Ask) => Verdict::Wait,
-            (A::SessionStart { .. } | A::SessionStop { .. }, _) => Verdict::Run,
+            (A::SessionStart { .. } | A::SessionStop { .. } | A::AppChanges { .. }, Self::Ask) => {
+                Verdict::Wait
+            }
+            (A::SessionStart { .. } | A::SessionStop { .. } | A::AppChanges { .. }, _) => {
+                Verdict::Run
+            }
         }
     }
 

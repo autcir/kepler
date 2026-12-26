@@ -27,16 +27,19 @@ Brain. The program said otherwise in four places:
 4. **What Kepler learns from is true.** A report that passes counts as a success, work that a reviewer refused does
    not, and a skill whose text changed loses the yes given to the text before.
 
+5. **The server makes the changes** to projects, teams, notes, goals and cards, through the handlers of the buttons
+   (`orchestrator/chat/changes.rs`). A request by voice, or a lead with no page open, does the same as one in the
+   window. The changes of one answer are one action: where Kepler asks first, one yes covers the list. A theme, a
+   page, a drawing, an install and an automation are still made by the window.
+
 ## Not done yet, in this order
 
 1. Over every project Kepler has no tools of its own: it reads the state and writes to the leads. It needs the tools
    of Kepler there, with no folder of a project.
-2. The changes of the window move to the server. Today a request by voice, or a lead that works with no page open,
-   cannot make a project, a team or a note.
-3. A worker of a plan has no session that can be opened. Each becomes one, under its project, with its trade and its
+2. A worker of a plan has no session that can be opened. Each becomes one, under its project, with its trade and its
    screen, live and afterwards.
-4. The three sources of sessions (Herdr, the terminals of Kepler, `hc`) become one list.
-5. The improvement loop, by the method of [Harness²](https://github.com/google-research/harness2): change one part
+3. The three sources of sessions (Herdr, the terminals of Kepler, `hc`) become one list.
+4. The improvement loop, by the method of [Harness²](https://github.com/google-research/harness2): change one part
    (instructions, skill, memory, script), try it and the part of today on the same orders, keep it only if it
    repairs and breaks nothing, and go back by itself when the results fall. Today Kepler has the lessons, a person's
    yes, and the choice of the model by results. It has no fixed orders to be measured on, no comparison of two

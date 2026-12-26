@@ -8,6 +8,7 @@ pub mod actions;
 pub mod api;
 mod app;
 mod board;
+mod changes;
 pub mod claude;
 mod closed;
 pub mod codex;

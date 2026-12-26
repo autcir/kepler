@@ -374,7 +374,7 @@ fn action_artifacts(turn_id: Uuid, events: &[StoredEvent]) -> Vec<Value> {
                 {
                     ("expired", String::new())
                 }
-                _ => ("pending", String::new()),
+                _ => ("pending", text(pending, "detail")),
             };
             let title = match pending {
                 Some(_) => text(pending, "description"),

@@ -754,6 +754,7 @@ export function ArtifactCard({
   onSteerWithComment,
   onRewindCheckpoint,
   onCheckpointCreated,
+  onAppChanged,
   onOpenFile,
   onToast,
   autoLaunch = false,
@@ -775,6 +776,7 @@ export function ArtifactCard({
   onSteerWithComment?: (steerPrompt: string) => void;
   onRewindCheckpoint?: (checkpointId: string, truncateThread: boolean, onlyIfUnchanged?: boolean) => Promise<RewindOutcome>;
   onCheckpointCreated?: () => void;
+  onAppChanged?: (projectId: string) => void;
   onOpenFile?: (filePath: string, line?: number) => void;
   onToast: (msg: string) => void;
 }): ReactElement {
@@ -882,7 +884,7 @@ export function ArtifactCard({
     }
   }
 
-  if (artifact.kind === 'action') return <ServerActionCard artifact={artifact} turnId={turnId} onToast={onToast} />;
+  if (artifact.kind === 'action') return <ServerActionCard artifact={artifact} turnId={turnId} onToast={onToast} onDone={onAppChanged} />;
 
   if (artifact.kind === 'plan' && artifact.orders?.length) {
     const comparing = launched.some((task) => task.model);
@@ -1797,7 +1799,6 @@ export function AntigravityThreadView({
                     level={permissionLevel}
                     made={turn.appChanges === 'done'}
                     projects={projects}
-                    verticals={verticals}
                     onDone={(touched) => onAppChanged?.(touched)}
                   />
                 )}
@@ -1813,6 +1814,7 @@ export function AntigravityThreadView({
 
                 {turn.artifacts.map((art) => (
                   <ArtifactCard
+                    onAppChanged={onAppChanged}
                     key={art.id}
                     verticals={verticals}
                     artifact={art}
@@ -1909,6 +1911,7 @@ export function AntigravityThreadView({
             {liveDelta && <SafeMarkdownBlocks text={liveDelta} onOpenFile={onOpenFile} />}
             {liveArtifacts.map((art) => (
               <ArtifactCard
+                onAppChanged={onAppChanged}
                 key={art.id}
                 verticals={verticals}
                 artifact={art}

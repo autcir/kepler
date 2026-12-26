@@ -1,7 +1,8 @@
 //! What the Orchestrator may change in the app itself, and the names it needs to do it.
 //!
-//! The model only writes the request. The interface shows it to the owner and, on their click, runs it
-//! with their own session and the same calls as the buttons: text read from a project can never act.
+//! The model only writes the request. The server runs it with the permissions of the person who asked and
+//! under the level of the conversation (`actions.rs`, `changes.rs`); a theme, a page and a drawing are left
+//! to the window.
 
 use uuid::Uuid;
 

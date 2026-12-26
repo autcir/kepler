@@ -21,10 +21,13 @@ export function ServerActionCard({
   artifact,
   turnId,
   onToast,
+  onDone,
 }: {
   artifact: ClientBrainArtifact;
   turnId?: string;
   onToast?: (message: string) => void;
+  /** The server made it: what the page shows of the projects is old. */
+  onDone?: (projectId: string) => void;
 }): ReactElement {
   const [answer, setAnswer] = useState<{ state: State; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,6 +45,7 @@ export function ServerActionCard({
     try {
       const result = await api.confirmChatAction(turnId, index, decision);
       setAnswer({ state: decision === 'cancel' ? 'dropped' : result.ok ? 'done' : 'failed', message: result.message });
+      if (decision === 'confirm') onDone?.('');
     } catch (error) {
       onToast?.(error instanceof Error ? error.message : 'The server did not answer.');
     } finally {
