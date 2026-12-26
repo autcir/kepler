@@ -52,9 +52,9 @@ function Row({ row, busy, onTick }: { row: RoadmapRow; busy: boolean; onTick: (r
         <strong id={title} translate="no">{row.title}</strong>
         <small>
           <span className={`kp-road-state is-${row.state}`}>{STATE_WORDS[row.state]}</span>
-          {row.waitingForOwner && <b>Waiting for me</b>}
+          {row.waitingForOwner && <b>Waits for me</b>}
           {row.personal && <span>Personal</span>}
-          {row.follower ? <span translate="no">{row.follower}</span> : !row.closed && <span>Followed by nobody</span>}
+          {row.follower ? <span translate="no">{row.follower}</span> : !row.closed && <span>Nobody follows it</span>}
           {row.followerStopped && <b>Stopped</b>}
         </small>
       </button>
