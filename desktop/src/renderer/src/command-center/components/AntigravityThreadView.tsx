@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { askToOpenWork } from '../openWork';
 import { useAsk } from './InstallConfirm';
 import { rewindRemoval, undoRemoval } from '../installSummary';
 import { AttachmentChip } from './AttachmentChip';
@@ -1764,7 +1765,7 @@ export function AntigravityThreadView({
                   <Bot size={13} style={{ color: 'var(--cc-accent)' }} />
                   <span>Kepler</span>
                   {turn.model && <span className="cc-mono kp-ag-sec-pill" title={turn.model}>{turn.model.split('/').pop()}</span>}
-                  {turn.metrics?.durationMs && (
+                  {turn.metrics?.durationMs !== undefined && turn.metrics.durationMs >= 50 && (
                     <span className="cc-mono kp-ag-thought-ms">
                       {(turn.metrics.durationMs / 1000).toFixed(1)}s
                       {turn.metrics.outputTokens ? ` · ${turn.metrics.outputTokens} tok` : ''}
@@ -1901,6 +1902,11 @@ export function AntigravityThreadView({
                     <li key={task.taskId || task.title}>
                       <span className="kp-ag-dispatch-agent">{task.agent || 'worker'}</span>
                       <span className="kp-ag-dispatch-title">{task.title}</span>
+                      {task.taskId && (
+                        <button type="button" className="cc-btn" aria-label={`Watch this agent: ${task.title}`} onClick={() => askToOpenWork({ taskId: task.taskId, title: task.title })}>
+                          Watch
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>

@@ -8,7 +8,7 @@ import type { TeamSwarmResponse } from './teamSwarm';
 import type { BrainNoteRecord, BrainNoteScope, BrainNotesView } from '../../../shared/brainNotes';
 import type { Permission, PermissionLevel } from '../../../shared/permission';
 import type { Roadmap, RoadmapRow } from '../../../shared/roadmap';
-import type { AgentTerminal, TerminalMachine, TerminalQuestion, Usage } from '../../../shared/terminals';
+import type { AgentTerminal, TaskScreen, TerminalMachine, TerminalQuestion, Usage } from '../../../shared/terminals';
 import type { ChatPlan } from '../../../shared/chatPlans';
 import type { LibraryDocument, LibraryEntry, LibraryKind, SkillTrialCase } from '../../../shared/library';
 import type { AwayReport, Routine } from '../../../shared/routines';
@@ -982,6 +982,8 @@ export const api = {
   /** Starts an agent where the project lives. It goes on when the app is closed. */
   startTerminal: (projectId: string, task: string) => request<{ id: string }>('/terminals', { method: 'POST', body: JSON.stringify({ projectId, task }) }),
   terminalScreen: (id: string) => request<{ text: string; question?: TerminalQuestion }>(`/terminals/screen?${new URLSearchParams({ id })}`),
+  /** What an agent of Kepler writes now, and what it wrote before. */
+  taskScreen: (taskId: string) => request<TaskScreen>(`/tasks/${encodeURIComponent(taskId)}/screen`),
   /** The skills and the prompts kept as files on the machine of the server. */
   library: () => request<{ entries: LibraryEntry[] }>('/library'),
   libraryEntry: (kind: LibraryKind, id: string) => request<LibraryDocument>(`/library/entry?${new URLSearchParams({ kind, id })}`),

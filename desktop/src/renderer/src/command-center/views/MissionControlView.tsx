@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { withEachAgent } from '../agentStatus';
 import {
   useCallback,
   useEffect,
@@ -40,6 +41,7 @@ import {
   type PendingAction,
 } from '../apiClient';
 import { answeringModelId } from '../composerCliChoices';
+import { OPEN_WORK_EVENT, type OpenWork } from '../openWork';
 import {
   groupMissionsByWorkspace,
   groupPlanStepsByLane,
@@ -2476,6 +2478,18 @@ export function MissionControlView({
     return () => window.removeEventListener(OPEN_SESSION_EVENT, openSession);
   }, [activeView, centerMode, hubTabs.agents, onNavigate]);
 
+  // The chat, or any card, can ask to see one agent of Kepler at work.
+  const [openWork, setOpenWork] = useState<OpenWork | null>(null);
+  useEffect(() => {
+    const show = (event: Event): void => {
+      setOpenWork((event as CustomEvent<OpenWork>).detail);
+      onNavigate('agents', 'now');
+      if (leftIsOverlay()) setSidebarOpen(false);
+    };
+    window.addEventListener(OPEN_WORK_EVENT, show);
+    return () => window.removeEventListener(OPEN_WORK_EVENT, show);
+  }, [onNavigate]);
+
   const openTaskFromInbox = useCallback(
     (task: Task) => onOpenContext({ kind: 'tasks', projectId: task.projectId, taskId: task.id }),
     [onOpenContext],
@@ -2742,6 +2756,7 @@ export function MissionControlView({
               <ContextBar
                 projects={contextProjects}
                 activeProjectId={effectiveFocusedProjectId}
+                overAll={overAll && centerMode === 'agent_thread'}
                 onSelectProject={handleSelectProjectContext}
                 onOpenTarget={onOpenContext}
                 agentPicker={centerMode !== 'agent_thread'}
@@ -2854,9 +2869,11 @@ export function MissionControlView({
             {centerMode === 'agents' && hubTabs.agents === 'now' && (
               <div className="vdo-center-view">
                 <AgentsNow
-                  rows={agentStates}
+                  rows={withEachAgent(agentStates, agentPlaces)}
                   projects={projects}
                   onOpenRow={(row) => (row.sessionId ? askToOpenSession(row.sessionId) : openBoard())}
+                  work={openWork}
+                  onOpenWork={setOpenWork}
                 />
               </div>
             )}

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ArrowLeft, ArrowUp } from 'lucide-react';
 import type { Project } from '../../../../shared/commandCenter';
-import type { AgentTerminal, TerminalQuestion, Usage } from '../../../../shared/terminals';
+import type { AgentTerminal, TaskScreen, TerminalQuestion, Usage } from '../../../../shared/terminals';
 import { ATTENTION_STATES, type AgentRow } from '../agentStatus';
 import { nowItems, type NowItem } from '../agentsNow';
 import { api } from '../apiClient';
 import { AgentsUsage } from '../components/AgentsUsage';
 import { AttentionBadge, AttentionGlyph } from '../components/AttentionBadge';
+import type { OpenWork } from '../openWork';
 import './agentsNow.css';
 
 const LIST_EVERY = 4000;
@@ -33,6 +34,8 @@ function useReading(read: () => Promise<void>, every: number): void {
     };
   }, [read, every]);
 }
+
+const FINISHED = new Set(['done', 'failed', 'stopped', 'cancelled']);
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : 'The server did not answer');
 
@@ -73,6 +76,61 @@ function TerminalScreen({ terminal, writable }: { terminal: AgentTerminal; writa
       </pre>
       {writable && question && <AnswerTerminal key={question.mark} id={id} question={question} onAnswered={() => { setQuestion(null); void read(); }} />}
     </>
+  );
+}
+
+const STEP_NAMES: Record<string, string> = { worker: 'What it wrote', verify: 'The check', review: 'The review' };
+
+/** One agent of Kepler: what it writes now, then each attempt, check and review that ended. */
+function WorkScreen({ taskId, onRead }: { taskId: string; onRead: (screen: TaskScreen) => void }): ReactElement {
+  const [screen, setScreen] = useState<TaskScreen | null>(null);
+  const [error, setError] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  const read = useCallback(async () => {
+    try {
+      const next = await api.taskScreen(taskId);
+      setScreen(next);
+      onRead(next);
+      setError('');
+    } catch (failure) {
+      setError(reason(failure));
+    }
+  }, [taskId, onRead]);
+  useReading(read, SCREEN_EVERY);
+  // It follows the end, until the person scrolls up to read.
+  useEffect(() => {
+    if (box.current && atEnd.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [screen]);
+  const ended = screen && !screen.live && FINISHED.has(screen.status);
+  return (
+    <div
+      ref={box}
+      className="kp-now-work"
+      tabIndex={0}
+      role="region"
+      aria-label="What this agent does"
+      onScroll={({ currentTarget: at }) => {
+        atEnd.current = at.scrollHeight - at.scrollTop - at.clientHeight < 40;
+      }}
+    >
+      {error && <p className="kp-now-error" role="alert">{error}</p>}
+      {!screen && !error && <p>Reading the screen…</p>}
+      {screen?.steps.map((step) => (
+        <section key={`${step.kind}-${step.at}`}>
+          <h3>{STEP_NAMES[step.kind] ?? 'Output'}</h3>
+          <pre>{step.text || 'It wrote nothing.'}</pre>
+        </section>
+      ))}
+      {screen?.live && (
+        <section>
+          <h3>Now</h3>
+          <pre>{screen.now || 'It has started and has not written yet.'}</pre>
+        </section>
+      )}
+      {screen && !screen.live && !ended && <p>Nobody writes at this moment: it waits for its turn, its check or its review.</p>}
+      {ended && screen.steps.length === 0 && <p>It ended and left no output.</p>}
+    </div>
   );
 }
 
@@ -168,10 +226,13 @@ interface AgentsNowProps {
   rows: AgentRow[];
   projects: Project[];
   onOpenRow: (row: AgentRow) => void;
+  /** The agent of Kepler that is open, also when it is no longer in the list. */
+  work?: OpenWork | null;
+  onOpenWork?: (work: OpenWork | null) => void;
 }
 
 /** Who is working, who waits for you and what is finished, in one place: Kepler's agents and the ones in terminals. */
-export function AgentsNow({ rows, projects, onOpenRow }: AgentsNowProps): ReactElement {
+export function AgentsNow({ rows, projects, onOpenRow, work = null, onOpenWork }: AgentsNowProps): ReactElement {
   const [terminals, setTerminals] = useState<AgentTerminal[]>([]);
   const [writable, setWritable] = useState(false);
   const [read, setRead] = useState(false);
@@ -197,13 +258,17 @@ export function AgentsNow({ rows, projects, onOpenRow }: AgentsNowProps): ReactE
   const items = useMemo(() => nowItems(rows, terminals, projects), [rows, terminals, projects]);
   const homes = useMemo(() => projects.filter((project) => project.homeFolder && project.status !== 'archived'), [projects]);
   const open = items.find((item) => item.key === openKey && item.terminal);
+  const [told, setTold] = useState<TaskScreen | null>(null);
+  const seen = work && told?.task_id === work.taskId ? told : null;
   const pick = (item: NowItem): void => {
+    onOpenWork?.(item.row?.taskId ? { taskId: item.row.taskId, title: item.title } : null);
     if (item.terminal) setOpenKey(item.key);
-    else if (item.row) onOpenRow(item.row);
+    else if (item.row && !item.row.taskId) onOpenRow(item.row);
   };
+  const isOpen = (item: NowItem): boolean => (work ? item.row?.taskId === work.taskId : item.key === open?.key);
 
   return (
-    <div className={`kp-now${open ? ' is-open' : ''}`}>
+    <div className={`kp-now${open || work ? ' is-open' : ''}`}>
       <section className="kp-now-list" aria-label="Agents">
         <header>
           <h1>Agents</h1>
@@ -217,7 +282,7 @@ export function AgentsNow({ rows, projects, onOpenRow }: AgentsNowProps): ReactE
           </p>
         </header>
         {error && <p className="kp-now-error" role="alert">{error}</p>}
-        {writable && homes.length > 0 && <StartAgent projects={homes} onStarted={(id) => { setOpenKey(`terminal:${id}`); void load(); }} />}
+        {writable && homes.length > 0 && <StartAgent projects={homes} onStarted={(id) => { onOpenWork?.(null); setOpenKey(`terminal:${id}`); void load(); }} />}
         {ATTENTION_STATES.map(({ state, label }) => {
           const group = items.filter((item) => item.state === state);
           return group.length > 0 && (
@@ -226,7 +291,7 @@ export function AgentsNow({ rows, projects, onOpenRow }: AgentsNowProps): ReactE
               <ul>
                 {group.map((item) => (
                   <li key={item.key}>
-                    <button type="button" aria-current={item.key === open?.key || undefined} onClick={() => pick(item)}>
+                    <button type="button" aria-current={isOpen(item) || undefined} onClick={() => pick(item)}>
                       <AttentionGlyph state={state} label={label} />
                       <strong>{item.title}</strong>
                       <small>{item.where}</small>
@@ -245,7 +310,21 @@ export function AgentsNow({ rows, projects, onOpenRow }: AgentsNowProps): ReactE
         )}
       </section>
       <section className="kp-now-screen" aria-label="Terminal">
-        {open?.terminal ? (
+        {work ? (
+          <>
+            <header>
+              <button type="button" className="ag-icon-btn kp-now-back" onClick={() => onOpenWork?.(null)} aria-label="Back to the agents">
+                <ArrowLeft size={16} aria-hidden="true" />
+              </button>
+              <div>
+                <h2>{seen?.title ?? work.title}</h2>
+                <small>{[seen?.agent, projects.find((project) => project.id === seen?.project_id)?.name].filter(Boolean).join(' · ')}</small>
+              </div>
+              {seen && <AttentionBadge state={seen.live ? 'working' : seen.status === 'failed' ? 'needs_you' : FINISHED.has(seen.status) ? 'done' : 'idle'} />}
+            </header>
+            <WorkScreen key={work.taskId} taskId={work.taskId} onRead={setTold} />
+          </>
+        ) : open?.terminal ? (
           <>
             <header>
               <button type="button" className="ag-icon-btn kp-now-back" onClick={() => setOpenKey(null)} aria-label="Back to the agents">
@@ -265,7 +344,7 @@ export function AgentsNow({ rows, projects, onOpenRow }: AgentsNowProps): ReactE
         ) : (
           <div className="kp-now-empty">
             <strong>Pick an agent</strong>
-            <p>One in a terminal shows its screen here, as it moves. One of Kepler opens where its work is.</p>
+            <p>Its screen shows here as it moves, and stays when it has ended.</p>
           </div>
         )}
       </section>

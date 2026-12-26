@@ -1,3 +1,4 @@
+import { askToOpenWork } from '../openWork';
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { runStory, shortTime } from '../../../../shared/runJobs';
@@ -118,6 +119,11 @@ export function PlanDecisionCard({ orders, verticals, progress, action, onAskCha
                   {now?.outcome && !report && <span className="kp-job-why">{firstLine(now.outcome)}</span>}
                 </summary>
                 <div className="kp-job-body">
+                  {now?.taskId && (
+                    <button type="button" className="cc-btn kp-job-open" onClick={() => askToOpenWork({ taskId: now.taskId!, title: jobTitle(order) })}>
+                      Watch this agent
+                    </button>
+                  )}
                   {report ? (
                     <div className="kp-decision-report-body">
                       <MarkdownView markdown={report} />

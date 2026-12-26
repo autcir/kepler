@@ -1,4 +1,5 @@
 // Who is doing what, the way Herdr tells it: needs you, working, waiting, done, idle.
+import type { AgentPlacesView } from './apiClient';
 import type { Agent, AgentRun, EngineeringVertical, HerdrSession, Project, Repository, Task, TaskStatus } from '../../../shared/commandCenter';
 
 export type AttentionState = 'needs_you' | 'working' | 'waiting' | 'done' | 'idle';
@@ -91,6 +92,8 @@ export interface AgentRow {
   detail: string;
   /** A terminal session opens on the Agents screen; a task opens on the Board. */
   sessionId?: string;
+  /** The task its agent works on: its screen can be opened. */
+  taskId?: string;
   at: string;
 }
 
@@ -175,7 +178,7 @@ export function agentRows(
     if (!found || !projects.some((p) => p.id === task.projectId)) continue;
     // "auto" says how the worker was chosen, not who it is.
     const who = name(task.verticalId, task.workerName && task.workerName !== 'auto' ? task.workerName : task.key);
-    rows.push({ key: task.id, ...found, name: who, faceId: task.verticalId || task.id, projectId: task.projectId, at: task.updatedAt });
+    rows.push({ key: task.id, ...found, name: who, faceId: task.verticalId || task.id, projectId: task.projectId, taskId: task.controlPlaneTaskId || undefined, at: task.updatedAt });
   }
   // A run that a board card already shows (the card lists it) is one agent, not two.
   const shown = new Set(tasks.flatMap((task) => task.linkedRunIds ?? []));
@@ -192,6 +195,22 @@ export function agentRows(
     rows.filter((row) => row.state === 'done' && now - Date.parse(row.at) < DONE_WINDOW_MS).slice(0, DONE_SHOWN).map((row) => row.key),
   );
   return rows.filter((row) => row.state !== 'done' || recent.has(row.key));
+}
+
+/** The rows with each worker and reviewer by its own name, in the place of the run they belong to. */
+export function withEachAgent(rows: AgentRow[], places: AgentPlacesView | null): AgentRow[] {
+  const one = (state: AttentionState) => (place: AgentPlacesView['working'][number]): AgentRow[] => {
+    if ((place.kind !== 'worker' && place.kind !== 'review') || !place.projectId) return [];
+    const name = place.kind === 'review' ? 'Reviewer' : 'Worker';
+    const key = `place:${place.kind}:${place.reference ?? place.label}`;
+    return [{ key, state, name, faceId: key, projectId: place.projectId, detail: place.label, taskId: place.reference, at: place.since }];
+  };
+  const agents = [...(places?.working ?? []).flatMap(one('working')), ...(places?.waiting ?? []).flatMap(one('waiting'))];
+  const busy = new Set(agents.map((row) => row.projectId));
+  const shown = new Set(agents.map((row) => row.taskId).filter(Boolean));
+  // Between one agent and the next nobody has a place: the run stands for them.
+  const rest = rows.filter((row) => !(row.key.startsWith('run:') && row.state === 'working' && busy.has(row.projectId)) && !(row.taskId && shown.has(row.taskId)));
+  return [...agents, ...rest];
 }
 
 /** The state a whole project shows: the most urgent one among its agents. */

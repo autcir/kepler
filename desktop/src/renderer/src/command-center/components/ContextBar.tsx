@@ -11,6 +11,8 @@ import { CascadeMenu } from './CascadeMenu';
 export interface ContextBarProps {
   projects: Project[];
   activeProjectId: string | null;
+  /** The page is about every project: no single one is named. */
+  overAll?: boolean;
   onSelectProject: (projectId: string) => void;
   onOpenTarget: (target: ContextTarget) => void;
   /** False where the screen picks the agent itself, as the chat composer does. */
@@ -19,7 +21,7 @@ export interface ContextBarProps {
 
 type Crumb = 'project' | 'team' | 'agent';
 
-export function ContextBar({ projects, activeProjectId, onSelectProject, onOpenTarget, agentPicker = true }: ContextBarProps): ReactElement | null {
+export function ContextBar({ projects, activeProjectId, overAll = false, onSelectProject, onOpenTarget, agentPicker = true }: ContextBarProps): ReactElement | null {
   const [teams, setTeams] = useState<ContextTeams>({});
   const [selectedAgents, setSelectedAgents] = useState<Record<string, string>>({});
   const [open, setOpen] = useState<{ crumb: Crumb; anchor: HTMLElement } | null>(null);
@@ -74,14 +76,14 @@ export function ContextBar({ projects, activeProjectId, onSelectProject, onOpenT
   };
 
   const crumbs: Array<{ id: Crumb; kind: string; value: string; dot: string }> = [
-    { id: 'project', kind: 'Project', value: project.name, dot: 'project' },
+    { id: 'project', kind: 'Project', value: overAll ? 'All projects' : project.name, dot: 'project' },
     { id: 'team', kind: 'Team', value: team === undefined ? '…' : team?.length ? `${team.length} agents` : 'Not set up', dot: 'team' },
     { id: 'agent', kind: 'Agent', value: agent?.name ?? (team === undefined ? '…' : 'None'), dot: 'agent' },
   ];
 
   return (
     <nav className="kp-context" aria-label="Project, team and agent">
-      {crumbs.filter((crumb) => agentPicker || crumb.id === 'project').map((crumb) => (
+      {crumbs.filter((crumb) => (agentPicker && !overAll) || crumb.id === 'project').map((crumb) => (
         <button
           key={crumb.id}
           type="button"
@@ -94,7 +96,7 @@ export function ContextBar({ projects, activeProjectId, onSelectProject, onOpenT
           {crumb.id === 'agent' && agent ? (
             <AgentFace id={agent.agentId} name={agent.name} size={18} paused />
           ) : (
-            <span className={`kp-cascade-dot is-${crumb.dot}`} style={crumb.id === 'project' ? { background: projectColor(projects, project.id) } : undefined} aria-hidden="true" />
+            <span className={`kp-cascade-dot is-${crumb.dot}`} style={crumb.id === 'project' && !overAll ? { background: projectColor(projects, project.id) } : undefined} aria-hidden="true" />
           )}
           <span className="kp-context-kind">{crumb.kind}</span>
           <span className="kp-context-value">{crumb.value}</span>

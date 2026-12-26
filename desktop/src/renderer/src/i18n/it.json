@@ -5041,6 +5041,19 @@
   "Move down": "Sposta giù",
   "Remove folder, keep the projects": "Togli la cartella, tieni i progetti",
   "Drag a project here": "Trascina qui un progetto",
-  "The folder was not changed": "La cartella non è stata cambiata"
+  "The folder was not changed": "La cartella non è stata cambiata",
+  "Watch this agent": "Guarda questo agente",
+  "Watch": "Guarda",
+  "Watch this agent: {0}": "Guarda questo agente: {0}",
+  "What it wrote": "Cosa ha scritto",
+  "The check": "Il controllo",
+  "The review": "La revisione",
+  "Now": "Adesso",
+  "What this agent does": "Cosa fa questo agente",
+  "It wrote nothing.": "Non ha scritto niente.",
+  "It has started and has not written yet.": "È partito e non ha ancora scritto.",
+  "Nobody writes at this moment: it waits for its turn, its check or its review.": "In questo momento non scrive nessuno: aspetta il suo turno, il controllo o la revisione.",
+  "It ended and left no output.": "È finito e non ha lasciato niente di scritto.",
+  "Its screen shows here as it moves, and stays when it has ended.": "Qui vedi il suo schermo mentre lavora, e resta anche quando ha finito."
  }
 }

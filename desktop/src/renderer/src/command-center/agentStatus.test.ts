@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Agent, AgentRun, HerdrSession, Project, Repository, Task } from '../../../shared/commandCenter';
-import { attentionRank, agentNews, agentRows, newsText, projectState, sessionAttention, taskAttention } from './agentStatus';
+import { attentionRank, agentNews, agentRows, newsText, projectState, sessionAttention, taskAttention, withEachAgent } from './agentStatus';
 
 const now = Date.parse('2026-01-02T12:00:00Z');
 const projects = [{ id: 'p', name: 'shop' }] as Project[];
@@ -98,4 +98,24 @@ test('an agent that waits for its owner is not announced as finished', () => {
   const working = new Map(row('running').map((r) => [r.key, r.state] as const));
   expect(newsText(agentNews(working, row('awaiting_input')))).toBe('Needs your answer is waiting for you');
   expect(newsText(agentNews(working, row('running')))).toBeNull();
+});
+
+test('each worker has its own row in the place of the run it belongs to', () => {
+  const run = { key: 'run:1', state: 'working', name: 'Kepler', faceId: '1', projectId: 'p', detail: 'The whole job', at: '' } as const;
+  const other = { ...run, key: 'run:2', projectId: 'q' };
+  const place = (kind: string, reference: string, projectId?: string) => ({ kind, label: `goal ${reference}`, projectId, reference, since: '' });
+  const rows = withEachAgent([run, other], {
+    limit: 3,
+    busy: 3,
+    working: [place('worker', 'a', 'p'), place('review', 'b', 'p'), place('chat', 'c', 'p')],
+    waiting: [place('worker', 'd', 'p')],
+  });
+
+  expect(rows.map((row) => [row.name, row.state, row.taskId ?? row.key])).toEqual([
+    ['Worker', 'working', 'a'],
+    ['Reviewer', 'working', 'b'],
+    ['Worker', 'waiting', 'd'],
+    ['Kepler', 'working', 'run:2'],
+  ]);
+  expect(withEachAgent([run], null)).toEqual([run]);
 });

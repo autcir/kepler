@@ -585,7 +585,7 @@ export function AntigravityComposer({
     }
   };
 
-  const answeringId = answeringModelId(selectedModelId, dockCliId, projectId);
+  const answeringId = answeringModelId(selectedModelId, dockCliId, projectId || 'all');
   const model = activeModel(options, answeringId);
   const modelEfforts = (() => {
     const decoded = decodeChatModel(answeringId);

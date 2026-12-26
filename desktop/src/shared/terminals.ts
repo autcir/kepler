@@ -33,3 +33,16 @@ export interface Usage {
   plans: Array<{ name: string; next: boolean; late: boolean; windows: PlanWindow[] }>;
   skills: Array<{ name: string; times: number }>;
 }
+
+/** The task of an agent of Kepler, as a screen: what it writes while it works, and what it wrote when it has ended. */
+export interface TaskScreen {
+  task_id: string;
+  project_id: string;
+  title: string;
+  agent: string;
+  status: string;
+  result: string | null;
+  live: boolean;
+  now: string | null;
+  steps: { kind: string; text: string; at: string }[];
+}
