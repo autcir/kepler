@@ -77,11 +77,7 @@ impl Order {
             out.push_str(&format!("- {check}\n"));
         }
         if let Some(verify) = &self.verify {
-            // A runtime that asks before each command refuses this one, and the worker tried it again and
-            // again. The engine runs it closed and without network: no permission is widened for it.
-            out.push_str(&format!(
-                "\nVERIFY: {verify}\nKepler runs VERIFY by itself when you end, and sends you its output if it fails. If you may not run it, do not try again: end your work.\n"
-            ));
+            out.push_str(&format!("\nVERIFY: {verify}\n"));
         }
         out
     }

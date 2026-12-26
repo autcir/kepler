@@ -706,6 +706,26 @@ async fn build_host(state: &AppState, project: Uuid) -> Result<Option<BuildHost>
     }))
 }
 
+/// Said to a worker that can write files and run nothing: left to try, it spends its time on refusals. The
+/// engine runs the check anyway, closed and without network, so no permission is widened for it.
+const ONLY_FILES: &str = "\nHere you can read and write files, and every command that runs code is refused. Do not try VERIFY, not once and not in another way: Kepler runs it when you end, and sends you its output if it fails.\n";
+
+/// Claude Code without a person in front refuses the commands nobody allowed. One that was started with
+/// permissions of its own is left alone.
+fn asks_before_commands(launch: &AgentLaunch) -> bool {
+    launch.runtime == kepler_agent_adapters::CLAUDE_CODE_RUNTIME
+        && !launch.base_args.iter().any(|arg| {
+            [
+                "--allowed",
+                "--permission-mode",
+                "--dangerously",
+                "--settings",
+            ]
+            .iter()
+            .any(|flag| arg.starts_with(flag))
+        })
+}
+
 async fn dispatch(
     state: &AppState,
     run_id: Uuid,
@@ -856,6 +876,12 @@ async fn dispatch(
 
     let mut plan =
         plan_for_orders_with_launches(&run.goal, &orders, &hints).map_err(ApiError::validation)?;
+
+    for task in &mut plan.tasks {
+        if task.launch.as_ref().is_some_and(asks_before_commands) {
+            task.prompt.push_str(ONLY_FILES);
+        }
+    }
 
     // The specialist's job description goes in front of the shared rules and the order.
     for (task, persona) in plan.tasks.iter_mut().zip(&personas) {
