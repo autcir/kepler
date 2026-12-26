@@ -318,9 +318,9 @@ export function AgentsNow({ rows, projects, onOpenRow, work = null, onOpenWork }
               </button>
               <div>
                 <h2>{seen?.title ?? work.title}</h2>
-                <small>{[seen?.agent, projects.find((project) => project.id === seen?.project_id)?.name].filter(Boolean).join(' · ')}</small>
+                <small>{[seen?.agent === 'auto' ? '' : seen?.agent, projects.find((project) => project.id === seen?.project_id)?.name].filter(Boolean).join(' · ')}</small>
               </div>
-              {seen && <AttentionBadge state={seen.live ? 'working' : seen.status === 'failed' ? 'needs_you' : FINISHED.has(seen.status) ? 'done' : 'idle'} />}
+              {seen && <AttentionBadge state={seen.live ? 'working' : seen.status === 'failed' ? 'needs_you' : FINISHED.has(seen.status) ? 'done' : 'waiting'} />}
             </header>
             <WorkScreen key={work.taskId} taskId={work.taskId} onRead={setTold} />
           </>

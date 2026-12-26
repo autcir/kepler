@@ -33,6 +33,10 @@ it('shows what it writes now, and what it wrote when it has ended', async () => 
     return at.querySelector('.kp-now-screen')?.textContent ?? '';
   };
   expect(await show()).toContain('reading the cart');
+  read.mockResolvedValue({ ...screen, agent: 'auto', live: false, now: null, steps: [] });
+  const between = await show();
+  expect(between).toContain('Waiting');
+  expect(between).not.toContain('auto');
   read.mockResolvedValue({ ...screen, status: 'done', live: false, now: null, steps: [{ kind: 'worker', text: 'cart done', at: '2026-01-01T00:00:00Z' }] });
   const ended = await show();
   expect(ended).toContain('cart done');
